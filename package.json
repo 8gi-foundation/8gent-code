@@ -103,7 +103,8 @@
     "debug": "bun --no-env-file --config=bin/bunfig.empty.toml run bin/debug.ts",
     "preflight:parse": "node scripts/excluded-parse-check.mjs",
     "check:local-first": "bun scripts/local-first-gate.ts",
-    "check:foreign-runtimes": "node scripts/check-foreign-runtimes.mjs"
+    "check:foreign-runtimes": "node scripts/check-foreign-runtimes.mjs",
+    "control:crons": "node scripts/register-control-crons.mjs"
   },
   "workspaces": [
     "apps/*",

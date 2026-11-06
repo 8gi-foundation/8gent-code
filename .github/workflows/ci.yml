@@ -64,6 +64,14 @@ jobs:
       - name: Control suites must be able to fail
         run: bun test scripts/*.test.mjs
 
+      # The scheduler these controls register on is real: packages/daemon/cron.ts
+      # persists to ~/.8gent/cron.json and runs `shell` jobs from `payload`.
+      # This suite pins that the registrar writes that exact shape, so a control
+      # registered for the near loop actually executes instead of silently
+      # existing. It is also the one place the six payload strings are pinned.
+      - name: Control cron registration
+        run: bun test scripts/register-control-crons.test.mjs
+
       # The foreign runtimes are DECLARED, not discovered: 23 Swift and 30
       # Python files at ee46f63a, the tree this check ships on. This fails if
       # the tree and the declaration disagree, and fails explicitly if it
