@@ -1,0 +1,47 @@
+{
+	"$comment": "Declared controls and the file each is defined in. `scripts/check-invocations.mjs` requires every entry to be invoked from outside its own defining file; see that script's header for what counts. Add a control here when a check is declared, not when it is wired - the point is that an unwired one is visible.",
+	"controls": [
+		{
+			"name": "check-freshness.sh",
+			"file": "scripts/check-freshness.sh",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "excluded-parse-check.mjs",
+			"file": "scripts/excluded-parse-check.mjs",
+			"kind": "entrypoint",
+			"$comment": "ci.yml runs `bun run preflight:parse`, which is this file's package.json script name. The workflow never spells the filename, so without this alias the one gate ci.yml runs on every commit reads as unwired.",
+			"aliases": ["preflight:parse"]
+		},
+		{
+			"name": "preflight:parse",
+			"file": "package.json",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "preflight:native",
+			"file": "package.json",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "closeWorkspaceDb",
+			"file": "packages/db/src/workspace-db.ts",
+			"kind": "symbol"
+		},
+		{
+			"name": "escalates_to",
+			"file": "config/board-vessels.yaml",
+			"kind": "symbol"
+		},
+		{
+			"name": "repoRootFrom",
+			"file": "scripts/excluded-parse-check.mjs",
+			"kind": "symbol"
+		},
+		{
+			"name": "parseDiagnostics",
+			"file": "scripts/excluded-parse-check.mjs",
+			"kind": "symbol"
+		}
+	]
+}

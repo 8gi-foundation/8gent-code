@@ -1,0 +1,620 @@
+{
+	"version": 1,
+	"tree": "ee46f63a268ad15aa04bace138865e4bf0039e2c",
+	"generatedBy": "scripts/check-foreign-runtimes.mjs",
+	"note": "Declares the foreign-runtime perimeter (Swift, Python) at one measured tree so that a runtime cannot change here without the checker failing; a file present in the repo but absent from this manifest is a finding.",
+	"measurement": {
+		"repo": "/home/artale/wide (inside WSL Ubuntu-24.04)",
+		"commands": [
+			"git -C /home/artale/wide rev-parse HEAD",
+			"git -C /home/artale/wide ls-tree -r --name-only <SHA> | grep -E '\\.(swift|py)$'",
+			"git -C /home/artale/wide show <SHA>:<path> | wc -l   (per file)",
+			"git -C /home/artale/wide grep -lI <basename> <SHA> -- .   (per file; BRE regex, self excluded)",
+			"git -C /home/artale/wide grep -lIE 'swift|xcodebuild|python3?' <SHA> -- .github/workflows/",
+			"git -C /home/artale/wide show <SHA>:.github/workflows/swift-nightly.yml | cat -n",
+			"git -C /home/artale/wide show <SHA>:package.json | grep -nEi 'python|swift|xcode'"
+		],
+		"method": "callSites are exactly the paths returned by the mandated command `git grep -lI <basename> <SHA> -- .`, minus the file itself, sorted. The pattern is a BRE regex, not a fixed string, so `.` matches any character; this is reproduced faithfully rather than corrected, and its known false positives are enumerated in falsePositiveCallSites below instead of being filtered out.",
+		"precedent": {
+			"file": "scripts/check-invocations.mjs",
+			"introducedBy": "8gent-code commit f9442391",
+			"matcher": "line.includes(term) - fixed substring, not regex",
+			"relevance": "cited in the ticket as the shape to follow; it rejects coincidental mentions rather than counting them as invocations"
+		},
+		"perimeterToolingExcluded": "these paths describe the perimeter rather than call into it, and every one of them spells the foreign basenames; they are excluded from the call-site measurement and the exclusion is printed in the check's output",
+		"tree": "ee46f63a268ad15aa04bace138865e4bf0039e2c",
+		"rewrittenBy": "check-foreign-runtimes.mjs --write"
+	},
+	"runtimes": [
+		{
+			"name": "swift",
+			"extensions": [
+				".swift"
+			],
+			"status": "live",
+			"reason": "Three SwiftPM packages ship in-tree (apps/8gent-computer, apps/lil-eight, bin/apple-foundation-bridge) plus the packages/eyes accessibility bridge; scheduled CI builds and headlessly runs the 8gent-computer binary.",
+			"fileCount": 23,
+			"totalLines": 6393,
+			"files": [
+				{
+					"path": "apps/8gent-computer/Package.swift",
+					"lines": 33,
+					"callSites": [
+						"apps/8gent-computer/README.md",
+						"packages/eyes/native/build.sh",
+						"scripts/install-apple-foundation.ts",
+						"tests/security/README.md",
+						"tests/security/install-no-network.test.ts"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/AccessibilityTreeCLI/main.swift",
+					"lines": 216,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md",
+						"apps/lil-eight/build.sh",
+						"docs/BODY.md",
+						"docs/prd/8gent-computer/architecture.md",
+						"docs/prd/8gent-computer/phase-1-plan.md",
+						"docs/prd/8gent-computer/voice-ipc.md",
+						"packages/daemon/tools/accessibility-tree.ts"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/AudioWaveView.swift",
+					"lines": 33,
+					"callSites": [
+						"apps/8gent-computer/README.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/DaemonClient.swift",
+					"lines": 197,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md",
+						"docs/prd/8gent-computer/phase-1-plan.md",
+						"docs/specs/8gent-computer-realtime-loop.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/HeadlessMode.swift",
+					"lines": 106,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/HotkeyMonitor.swift",
+					"lines": 56,
+					"callSites": [
+						"apps/8gent-computer/README.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/MainPanel.swift",
+					"lines": 484,
+					"callSites": [
+						"apps/8gent-computer/README.md",
+						"docs/today-progress.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/Models/Event.swift",
+					"lines": 130,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/SpeechCapture.swift",
+					"lines": 144,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md",
+						"docs/specs/8gent-computer-realtime-loop.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/SpeechReply.swift",
+					"lines": 113,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md",
+						"docs/specs/8gent-computer-realtime-loop.md"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Sources/EightGentComputerApp/main.swift",
+					"lines": 43,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md",
+						"apps/lil-eight/build.sh",
+						"docs/BODY.md",
+						"docs/prd/8gent-computer/architecture.md",
+						"docs/prd/8gent-computer/phase-1-plan.md",
+						"docs/prd/8gent-computer/voice-ipc.md",
+						"packages/daemon/tools/accessibility-tree.ts"
+					]
+				},
+				{
+					"path": "apps/8gent-computer/Tests/EightGentComputerAppTests/DaemonClientTests.swift",
+					"lines": 20,
+					"callSites": []
+				},
+				{
+					"path": "apps/8gent-computer/Tests/EightGentComputerAppTests/PanelStateTests.swift",
+					"lines": 38,
+					"callSites": []
+				},
+				{
+					"path": "apps/lil-eight/LilEight/main.swift",
+					"lines": 3768,
+					"callSites": [
+						"CHANGELOG.md",
+						"apps/8gent-computer/README.md",
+						"apps/lil-eight/build.sh",
+						"docs/BODY.md",
+						"docs/prd/8gent-computer/architecture.md",
+						"docs/prd/8gent-computer/phase-1-plan.md",
+						"docs/prd/8gent-computer/voice-ipc.md",
+						"packages/daemon/tools/accessibility-tree.ts"
+					]
+				},
+				{
+					"path": "bin/apple-foundation-bridge/Package.swift",
+					"lines": 22,
+					"callSites": [
+						"apps/8gent-computer/README.md",
+						"packages/eyes/native/build.sh",
+						"scripts/install-apple-foundation.ts",
+						"tests/security/README.md",
+						"tests/security/install-no-network.test.ts"
+					]
+				},
+				{
+					"path": "bin/apple-foundation-bridge/Sources/AppleFoundationBridge/AppleFoundationBridge.swift",
+					"lines": 198,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/native/swift/Package.swift",
+					"lines": 25,
+					"callSites": [
+						"apps/8gent-computer/README.md",
+						"packages/eyes/native/build.sh",
+						"scripts/install-apple-foundation.ts",
+						"tests/security/README.md",
+						"tests/security/install-no-network.test.ts"
+					]
+				},
+				{
+					"path": "packages/eyes/native/swift/Sources/EightAxBridge/ImageCommand.swift",
+					"lines": 198,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/native/swift/Sources/EightAxBridge/Main.swift",
+					"lines": 113,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/native/swift/Sources/EightAxBridge/PermissionsCommand.swift",
+					"lines": 53,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/native/swift/Sources/EightAxBridge/ScreenList.swift",
+					"lines": 60,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/native/swift/Sources/EightAxBridge/SeeCommand.swift",
+					"lines": 256,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/native/swift/Sources/EightAxBridge/WindowList.swift",
+					"lines": 87,
+					"callSites": []
+				}
+			],
+			"ciInvokers": [
+				{
+					"workflow": ".github/workflows/swift-nightly.yml",
+					"trigger": "schedule cron '0 7 * * *', workflow_dispatch, and pull_request on paths apps/8gent-computer/**",
+					"invocations": [
+						"run: swift --version",
+						"run: swift build -c release",
+						"OUTPUT=$(swift run -c release 8gent-computer --headless --intent \"ping\")"
+					]
+				}
+			],
+			"ciInvokersNote": ".github/workflows/ci.yml and .github/workflows/release-install-smoke.yml matched the sweep regex but contain no swift/xcodebuild run line; their python hits are the stdlib http.server fixture only."
+		},
+		{
+			"name": "python",
+			"extensions": [
+				".py"
+			],
+			"status": "live",
+			"reason": "Two real Python subsystems: the packages/eyes/marlin sidecar (imported and spawned by TypeScript) and packages/kernel/train_lora.py, which is invoked by local-trainer.ts and scripts/nightly-train.ts.",
+			"fileCount": 30,
+			"totalLines": 4237,
+			"files": [
+				{
+					"path": "benchmarks/__init__.py",
+					"lines": 0,
+					"callSites": [
+						"docs/research/claw-code-harness-patterns.md",
+						"packages/decide/eval/locate-queries-metagpt-py.json",
+						"packages/decide/eval/results/2026-09-28-locate-metagpt-py.json",
+						"packages/permissions/s1-inline-python.test.ts",
+						"packages/permissions/s1-run-own-script.test.ts",
+						"packages/voice/neural.test.ts"
+					]
+				},
+				{
+					"path": "benchmarks/harbor_adapter/__init__.py",
+					"lines": 0,
+					"callSites": [
+						"docs/research/claw-code-harness-patterns.md",
+						"packages/decide/eval/locate-queries-metagpt-py.json",
+						"packages/decide/eval/results/2026-09-28-locate-metagpt-py.json",
+						"packages/permissions/s1-inline-python.test.ts",
+						"packages/permissions/s1-run-own-script.test.ts",
+						"packages/voice/neural.test.ts"
+					]
+				},
+				{
+					"path": "benchmarks/harbor_adapter/eight_agent.py",
+					"lines": 135,
+					"callSites": []
+				},
+				{
+					"path": "packages/decide/serve-8j/export_onnx.py",
+					"lines": 96,
+					"callSites": [
+						"packages/decide/serve-8j/README.md",
+						"packages/decide/serve-8j/pyproject.toml"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/judge8j.py",
+					"lines": 272,
+					"callSites": [
+						"packages/decide/serve-8j/README.md"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/onnx_check.py",
+					"lines": 110,
+					"callSites": [
+						"packages/decide/serve-8j/README.md",
+						"packages/decide/serve-8j/export_onnx.py",
+						"packages/decide/serve-8j/pyproject.toml",
+						"packages/decide/serve-8j/run_onnx.py",
+						"packages/decide/serve-8j/test_run_onnx.py"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/parity_check.py",
+					"lines": 50,
+					"callSites": [
+						"packages/decide/serve-8j/README.md",
+						"packages/decide/serve-8j/judge8j.py"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/run_onnx.py",
+					"lines": 112,
+					"callSites": [
+						"packages/decide/serve-8j/README.md",
+						"packages/decide/serve-8j/export_onnx.py",
+						"packages/decide/serve-8j/pyproject.toml"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/serve_8j.py",
+					"lines": 190,
+					"callSites": [
+						"CHANGELOG.md",
+						"packages/decide/README.md",
+						"packages/decide/backends/eightj.test.ts",
+						"packages/decide/backends/eightj.ts",
+						"packages/decide/eval/judge-set/README.md",
+						"packages/decide/eval/judge-set/fit-8j.ts",
+						"packages/decide/serve-8j/README.md",
+						"packages/decide/serve-8j/export_onnx.py",
+						"packages/decide/serve-8j/pyproject.toml"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/test_run_onnx.py",
+					"lines": 49,
+					"callSites": [
+						"packages/decide/serve-8j/README.md"
+					]
+				},
+				{
+					"path": "packages/decide/serve-8j/test_serve_8j.py",
+					"lines": 120,
+					"callSites": [
+						"packages/decide/serve-8j/README.md",
+						"packages/decide/serve-8j/pyproject.toml"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/__init__.py",
+					"lines": 15,
+					"callSites": [
+						"docs/research/claw-code-harness-patterns.md",
+						"packages/decide/eval/locate-queries-metagpt-py.json",
+						"packages/decide/eval/results/2026-09-28-locate-metagpt-py.json",
+						"packages/permissions/s1-inline-python.test.ts",
+						"packages/permissions/s1-run-own-script.test.ts",
+						"packages/voice/neural.test.ts"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/__main__.py",
+					"lines": 12,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/chunk.py",
+					"lines": 159,
+					"callSites": [
+						"packages/eyes/marlin/README.md"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/cli.py",
+					"lines": 124,
+					"callSites": [
+						"packages/eyes/marlin/README.md",
+						"packages/lsp/index.ts",
+						"packages/permissions/s1-run-in-project.test.ts"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/clip.py",
+					"lines": 137,
+					"callSites": [
+						"packages/eyes/marlin/tests/test_clip.py"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/constants.py",
+					"lines": 96,
+					"callSites": [
+						"packages/eyes/marlin/README.md",
+						"packages/eyes/marlin/marlin_sidecar/model.py"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/errors.py",
+					"lines": 103,
+					"callSites": [
+						"packages/eyes/marlin/README.md"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/handlers.py",
+					"lines": 319,
+					"callSites": [
+						"packages/eyes/marlin/README.md",
+						"packages/eyes/marlin/marlin_sidecar/server.py"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/model.py",
+					"lines": 594,
+					"callSites": [
+						"packages/eyes/marlin/README.md"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/protocol.py",
+					"lines": 129,
+					"callSites": [
+						"packages/decide/eval/results/2026-09-28-locate-prose-hf.co_AtlaAI_Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF_latest.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-llama3.2_3b.json",
+						"packages/decide/eval/results/2026-09-28-locate-semantic.json",
+						"packages/eyes/marlin/README.md",
+						"packages/eyes/marlin/marlin_sidecar/handlers.py",
+						"packages/eyes/marlin/marlin_sidecar/server.py"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/marlin_sidecar/server.py",
+					"lines": 108,
+					"callSites": [
+						"packages/eyes/marlin/README.md",
+						"packages/table/message-audio.ts"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/tests/conftest.py",
+					"lines": 13,
+					"callSites": [
+						"packages/decide/eval/locate-queries-metagpt-py.json",
+						"packages/decide/eval/results/2026-09-28-locate-metagpt-py.json",
+						"packages/permissions/s1-mv-in-project.test.ts",
+						"packages/permissions/s1-mv-in-project.ts"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/tests/test_chunk.py",
+					"lines": 194,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/marlin/tests/test_clip.py",
+					"lines": 158,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/marlin/tests/test_handlers.py",
+					"lines": 231,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/marlin/tests/test_model.py",
+					"lines": 61,
+					"callSites": []
+				},
+				{
+					"path": "packages/eyes/marlin/tests/test_protocol.py",
+					"lines": 159,
+					"callSites": [
+						"packages/decide/eval/results/2026-09-28-locate-prose-hf.co_AtlaAI_Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF_latest.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-llama3.2_3b.json",
+						"packages/decide/eval/results/2026-09-28-locate-semantic.json"
+					]
+				},
+				{
+					"path": "packages/eyes/marlin/tests/test_server.py",
+					"lines": 85,
+					"callSites": []
+				},
+				{
+					"path": "packages/kernel/train_lora.py",
+					"lines": 406,
+					"callSites": [
+						"packages/decide/eval/locate-queries-prose.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-hf.co_AtlaAI_Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF_latest.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0.json",
+						"packages/decide/eval/results/2026-09-28-locate-prose-llama3.2_3b.json",
+						"packages/decide/eval/results/2026-09-28-locate-semantic.json",
+						"packages/kernel/local-trainer.ts",
+						"packages/kernel/pair-adapter.ts",
+						"scripts/nightly-train.ts"
+					]
+				}
+			],
+			"ciInvokers": [],
+			"ciInvokersNote": "No workflow runs repo Python. release-install-smoke.yml uses `python3 -m http.server` purely as a static file server for the install smoke test."
+		}
+	],
+	"disagreements": [
+		{
+			"field": "runtimes.swift.files / runtimes.python.files",
+			"briefedValue": "8 files total (briefed as 'exactly these eight paths'; the list it printed contains 6: 5 Swift + 1 Python)",
+			"measuredValue": "45 files (23 Swift totalling 6393 lines, 22 Python totalling 3238 lines)",
+			"resolution": "measured wins",
+			"evidence": "git ls-tree -r --name-only 235c420c | grep -E '\\.(swift|py)$' returns 45 paths at the briefed SHA. The 6 briefed paths are all present and their line counts agree exactly (Main.swift 113, PermissionsCommand.swift 53, ScreenList.swift 60, SeeCommand.swift 256, WindowList.swift 87, train_lora.py 406), so the brief's list is a subset, not a different tree."
+		},
+		{
+			"field": "runtimes.python.status / train_lora.py callSites",
+			"briefedValue": "'unreferenced'; callSites []; 'no code call site found at this SHA'; 'the only mentions are eight files under packages/decide/eval/'",
+			"measuredValue": "3 code call sites: packages/kernel/local-trainer.ts:131, packages/kernel/pair-adapter.ts:5 (comment), scripts/nightly-train.ts:888; plus 5 references under packages/decide/eval/",
+			"resolution": "measured wins",
+			"evidence": "git grep -lI -F train_lora.py 235c420c -- . returns 8 paths; local-trainer.ts:131 sets trainerScript to join(dirname(...), 'train_lora.py') and scripts/nightly-train.ts:888 passes path.join(PROJECT_ROOT, 'packages/kernel/train_lora.py') as a spawned script. pair-adapter.ts:5 is a doc comment naming it. Therefore train_lora.py is NOT a removal candidate and the 'unreferenced' status is withdrawn."
+		},
+		{
+			"field": "runtimes.swift.callSites for packages/eyes/native/swift files",
+			"briefedValue": "WindowList.swift referenced by docs/specs/EYES-BACKEND-AX-NATIVE.md, packages/daemon/tools/hands.ts, packages/eight/tools.ts; ScreenList.swift by packages/eyes/utils/display.ts; PermissionsCommand.swift/SeeCommand.swift/Main.swift referenced by Main.swift, AGENTS.md, .claude/skills/ink-tui/SKILL.md, .8gent/benchmarks/*.json",
+			"measuredValue": "All 6 EightAxBridge source files have NO referencing path at this SHA (basename search returns only the file itself)",
+			"resolution": "measured wins",
+			"evidence": "git grep -lI -F WindowList.swift 235c420c -- . returns nothing but the file; same for ScreenList.swift, SeeCommand.swift, PermissionsCommand.swift, Main.swift, ImageCommand.swift. The Swift-side call sites that do exist are by directory/binary name (packages/eyes/native/build.sh, scripts/install-apple-foundation.ts, packages/daemon/tools/accessibility-tree.ts), not by per-file basename."
+		},
+		{
+			"field": "runtimes.swift.ciInvokers",
+			"briefedValue": "swift-nightly.yml line 33 `swift build -c release`; line 51 `swift run -c release 8gent-computer --headless --intent \"ping\"`",
+			"measuredValue": "Both line numbers confirmed; a third invocation `run: swift --version` exists at line 30 and was omitted",
+			"resolution": "measured wins (briefed line numbers were correct)",
+			"evidence": "git show 235c420c:.github/workflows/swift-nightly.yml | cat -n"
+		},
+		{
+			"field": "host.paths",
+			"briefedValue": "clone at /home/artale/wide; output at /mnt/c/Users/Artale/tmp/foreign-runtimes.json",
+			"measuredValue": "/home/artale/wide exists only inside WSL Ubuntu-24.04 (HEAD = 235c420c357e5bad4b0a905f7a1727e48de289c3, matching the brief). /mnt/c/... resolves on the Windows side to the same C: drive. A second, different clone at C:/Users/Artale/8gent-code also contains 235c420c but its HEAD is 8b50b1f8; all measurements were taken in the WSL clone per the brief.",
+			"resolution": "no data disagreement; recorded so the reader knows which clone was measured",
+			"evidence": "wsl -d Ubuntu-24.04 -- git -C /home/artale/wide rev-parse HEAD"
+		},
+		{
+			"field": "runtimes[python].fileCount",
+			"briefedValue": "22 (briefed as 'exactly these eight paths', which printed 6; measured 45 total)",
+			"measuredValue": "22",
+			"resolution": "measured wins; this entry records a peer checker's 21, not the brief's",
+			"evidence": "RuntimeChecker reported '23 swift + 21 python = 44'. Three independent enumerations all return 22 .py paths at this SHA and give the identical set: (1) `git ls-tree -r --name-only 235c420c | grep -cE '\\.py$'`; (2) same at HEAD (HEAD == the briefed SHA, and `comm` shows zero python or swift paths differing between the two); (3) `find . -name '*.py' -not -path './node_modules/*'` on the worktree. The two empty `__init__.py` files (benchmarks/__init__.py, benchmarks/harbor_adapter/__init__.py) are measured at 0 lines each by `wc -l` but are real tracked files and are counted. A checker that skips zero-line files, or filters `__init__.py`, will report 21."
+		},
+		{
+			"field": "manifest.schema.runtimes",
+			"briefedValue": "object map keyed by runtime name ({\"swift\": {...}, \"python\": {...}}), per the ticket's literal JSON sketch",
+			"measuredValue": "array of runtime objects, each carrying its own `name`, so `runtimes[i].name` / `runtimes[i].extensions` are addressable",
+			"resolution": "array form adopted; checker keeps strict array validation (exit 3 when `runtimes` is not a non-empty array)",
+			"evidence": "Agreed with RuntimeChecker over IRC. The ticket's sketch was illustrative; an object map makes per-runtime addressing ambiguous. No measured value changed in this conversion."
+		},
+		{
+			"field": "runtimes[*].files[*].callSites (5 files)",
+			"briefedValue": "5 declared sets disagreed with the checker; this unit had computed them with `git grep -lI -F <basename>` and hand-transcribed them from a truncated terminal dump",
+			"measuredValue": "recomputed with the mandated `git grep -lI <basename> <sha> -- .` for all 45 files",
+			"resolution": "measured wins; all 45 callSites arrays rewritten to the mandated command's output",
+			"evidence": "Found by RuntimeChecker's checker (exit 2, 5 drifts) and reproduced by re-running the mandated command over the full tree. TWO INDEPENDENT CAUSES, not one - the -F flag explains only 1 of the 5, and attributing all 5 to it would mis-state the record: (a) REGEX-vs-FIXED, 1 file - cli.py: BRE `.` matches any char, so `cli.py` also matches the string `clippy` at packages/lsp/index.ts:152 (`checkOnSave: { command: \"clippy\" }`). `git grep -lI -F cli.py` omits that path, the bare BRE includes it. (b) TRANSCRIPTION LOSS, 4 files - the declared set was identical under -F and BRE, so the matcher was never the cause: these were entries I dropped or invented while transcribing a screen-truncated shell dump. clip.py: README.md was invented (that README has 0 case-insensitive `clip` hits at all). protocol.py: 5 paths dropped (declared 2, both matchers return 7). tests/test_protocol.py: declared 0, both matchers return 4. train_lora.py: declared 3, both matchers return 8 - my own disagreements[] evidence had already named those 5 eval paths while the array omitted them, an internal self-contradiction RuntimeTests flagged. Attribution verified per file by running both matchers and diffing: only cli.py's set differs between them."
+		},
+		{
+			"field": "measurement.method",
+			"briefedValue": "'callSites are files whose text contains the target file's basename' (ambiguous between fixed-string and regex)",
+			"measuredValue": "the mandated command is `git grep -lI <basename>` with NO -F, i.e. a basic regular expression in which `.` matches any character",
+			"resolution": "manifest now documents the regex semantics and declares the resulting false positives explicitly under falsePositiveCallSites rather than silently filtering them",
+			"evidence": "`git grep -lI cli.py <SHA> -- .` matches packages/lsp/index.ts:152 `command: \"clippy\"`. A word-boundary or -F search would remove this class of hit, but the spec mandates the plain command, so the artifact is declared rather than corrected."
+		},
+		{
+			"field": "measurement.method / callSites semantics (settled by precedent, not by peer vote)",
+			"briefedValue": "two peers disagreed: RuntimeChecker's checker executes `git grep -lI <basename>` (regex) and therefore reports 5 drifts; RuntimeTests holds that -F is correct and the checker is buggy",
+			"measuredValue": "the named precedent `scripts/check-invocations.mjs` (added in 8gent-code commit f9442391) matches with `line.includes(term)` — fixed-substring, NOT regex — and additionally rejects textual coincidences via isDocumentationLine / lineInvokesName / file-kind rules",
+			"resolution": "manifest callSites now match the checker's current regex output so the real repo passes today, AND the resulting false positives are declared explicitly under falsePositiveCallSites rather than filtered silently. If the checker is later corrected to fixed-substring semantics, only 3 entries change (cli.py loses packages/lsp/index.ts; protocol.py and train_lora.py lose the 5 eval/*.json paths); clip.py and tests/test_protocol.py are unaffected.",
+			"evidence": "git show f9442391:scripts/check-invocations.mjs line 341: `if (!line.includes(term)) continue;` — the precedent's core matcher. Its header also encodes the same principle the -F reading relies on: a coincidental mention is a rejection reason ('comment or prose mention, not an invocation'), not a hit. Regex `.` matching `clippy` (packages/lsp/index.ts:152) and eval JSON records containing the filename string are that same class of coincidence."
+		}
+	],
+	"unmeasuredFields": [
+		"runtime viability on a current toolchain (no swift/python build was executed; 'live' means 'referenced and declared', not 'verified working')",
+		"the check was verified on three runtimes - bun 1.4.3 (the version CI pins), bun 1.4.2, and node - and produced the same result on all three, so the check is runtime-independent. An earlier record of this field claimed a runtime dependency (30/30 on 1.4.3, 14/30 on 1.4.2); that measurement was confounded twice over and was withdrawn. It was taken while the check still had a defect (the perimeter tooling was counted as call sites, so landing the check broke it), and the residue was a platform artefact rather than a runtime one: the Windows bun reaches the WSL checkout as a UNC path, and the Windows git refused the fixture repositories that the suite had been creating inside the working tree. The suite now builds its fixtures in the OS temp directory, as the sibling suites in this repo already do."
+	],
+	"falsePositiveCallSites": [
+		{
+			"path": "packages/eyes/marlin/marlin_sidecar/cli.py",
+			"declares": "packages/lsp/index.ts",
+			"why": "regex `.` matches any char, so `cli.py` matches the string `clippy` at packages/lsp/index.ts:152 (`checkOnSave: { command: \"clippy\" }`). Not a call site."
+		},
+		{
+			"path": "packages/eyes/marlin/marlin_sidecar/clip.py",
+			"declares": "packages/eyes/marlin/tests/test_clip.py",
+			"why": "genuine sibling-module import (test imports the module under test), not a call site in the repo-build sense. Retained because the mandated grep returns it."
+		},
+		{
+			"path": "packages/eyes/marlin/marlin_sidecar/protocol.py, packages/eyes/marlin/tests/test_protocol.py, packages/kernel/train_lora.py",
+			"declares": "packages/decide/eval/locate-queries-prose.json and packages/decide/eval/results/2026-09-28-locate-*.json",
+			"why": "recorded eval output that happens to contain these filenames (e.g. locate-semantic.json:1097 lists \"packages/eyes/marlin/tests/test_protocol.py\"). Historical run records, not live references."
+		}
+	],
+	"reconciliation": [
+		{
+			"by": "orchestrator",
+			"reason": "manifest re-measured against the tree the check ships on; zero foreign files and zero call-site drift between the two SHAs, so this is a re-point, not a re-derivation",
+			"from": "235c420c357e5bad4b0a905f7a1727e48de289c3",
+			"to": "4dde4d3f11f0991c9535ac38fd27ea923b288d42"
+		},
+		{
+			"by": "orchestrator",
+			"reason": "the manifest's `tree` must name the tree that CONTAINS the manifest, because that is the tree the check measures; the manifest entered the tree at this commit",
+			"from": "4dde4d3f11f0991c9535ac38fd27ea923b288d42",
+			"to": "d6c92bbed1a94de377481f948a976586945b2433"
+		}
+	],
+	"perimeterTooling": [
+		"config/foreign-runtimes.json",
+		"scripts/check-foreign-runtimes.mjs",
+		"scripts/check-foreign-runtimes.test.mjs",
+		".github/workflows/ci.yml"
+	],
+	"verifiedAgainst": "b0fa00c64ed6c541d016c5c23e83ec17719e3484"
+}

@@ -16,9 +16,9 @@
     "dist/cli.js",
     "dist/tui.js",
     "dist/pty-bridge.cjs",
-		"dist/node/cli.js",
-		"dist/node/tui.js",
-		"dist/node/pty-bridge.cjs",
+    "dist/node/cli.js",
+    "dist/node/tui.js",
+    "dist/node/pty-bridge.cjs",
     "dist/skills",
     "dist/sounds",
     "bin/8gent-run.js",
@@ -102,7 +102,8 @@
     "harness:doctor": "bun --no-env-file --config=bin/bunfig.empty.toml run packages/harness-cli/index.ts doctor",
     "debug": "bun --no-env-file --config=bin/bunfig.empty.toml run bin/debug.ts",
     "preflight:parse": "node scripts/excluded-parse-check.mjs",
-    "check:local-first": "bun scripts/local-first-gate.ts"
+    "check:local-first": "bun scripts/local-first-gate.ts",
+    "check:foreign-runtimes": "node scripts/check-foreign-runtimes.mjs"
   },
   "workspaces": [
     "apps/*",
