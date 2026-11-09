@@ -6,24 +6,32 @@
  * already there". Every test below pins one of those: idempotency, refusing a
  * malformed file, leaving foreign jobs alone, and never writing on a dry run.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
 	CONTROLS,
+	EXIT_DAEMON,
 	EXIT_EMPTY,
 	EXIT_MALFORMED,
 	EXIT_NO_DATA_DIR,
 	EXIT_USAGE,
+	isDaemonRunning,
 	main,
 } from "./register-control-crons.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./register-control-crons.mjs", import.meta.url));
 const dirs = [];
+// `ps` shims outlive individual tests (the quiet one is cached), so they get
+// their own list and are removed once, at the end of the file.
+const shimDirs = [];
+
+// The guard reads `ps`, which tests fake by putting a script first on PATH.
+const posixIt = process.platform === "win32" ? it.skip : it;
 
 /** A fresh, empty data dir per test, removed afterwards. */
 function freshDir() {
@@ -36,11 +44,53 @@ afterEach(() => {
 	while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true });
 });
 
-function run(dataDir, ...args) {
+afterAll(() => {
+	while (shimDirs.length > 0) rmSync(shimDirs.pop(), { recursive: true, force: true });
+});
+
+function runWith(env, dataDir, ...args) {
 	return spawnSync(process.execPath, [SCRIPT, ...args], {
 		encoding: "utf8",
-		env: { ...process.env, EIGHT_DATA_DIR: dataDir },
+		env: { ...process.env, EIGHT_DATA_DIR: dataDir, ...env },
 	});
+}
+
+/**
+ * A `ps` shim that prints one command line, so the guard's real detection path
+ * is exercised without needing (or forbidding) an actual daemon.
+ */
+function psShim(line) {
+	const bin = mkdtempSync(join(tmpdir(), "control-crons-bin-"));
+	shimDirs.push(bin);
+	const file = join(bin, "ps");
+	writeFileSync(file, `#!/bin/sh\necho ${JSON.stringify(line)}\n`, "utf8");
+	chmodSync(file, 0o755);
+	return { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` };
+}
+
+/** `ps` that reports no daemon: the spawn tests must not race a live one. */
+let quietPs;
+function noDaemon() {
+	if (process.platform === "win32") return {};
+	quietPs ??= psShim("  1  1 ? 00:00:00 init");
+	return quietPs;
+}
+
+function run(dataDir, ...args) {
+	return runWith(noDaemon(), dataDir, ...args);
+}
+
+/** Run `fn` with `EIGHT_DATA_DIR` pointed at `dir`, then put the env back. */
+function withDataDir(dir, fn) {
+	const had = Object.hasOwn(process.env, "EIGHT_DATA_DIR");
+	const before = process.env.EIGHT_DATA_DIR;
+	process.env.EIGHT_DATA_DIR = dir;
+	try {
+		return fn();
+	} finally {
+		if (had) process.env.EIGHT_DATA_DIR = before;
+		else delete process.env.EIGHT_DATA_DIR;
+	}
 }
 
 function cronFile(dataDir) {
@@ -168,6 +218,70 @@ describe("register-control-crons", () => {
 		const before = readFileSync(cronFile(dir), "utf8");
 		expect(run(dir, "--dry-run").status).toBe(0);
 		expect(readFileSync(cronFile(dir), "utf8")).toBe(before);
+	});
+
+	it("exits 6 when a daemon is detected, and writes nothing", () => {
+		const dir = freshDir();
+		const code = withDataDir(dir, () => main([], CONTROLS, () => true));
+		expect(code).toBe(EXIT_DAEMON);
+		expect(existsSync(cronFile(dir))).toBe(false);
+	});
+
+	it("writes through a detected daemon when --force is passed", () => {
+		const dir = freshDir();
+		const code = withDataDir(dir, () => main(["--force"], CONTROLS, () => true));
+		expect(code).toBe(0);
+		expect(readJobs(dir).map((job) => job.id)).toEqual(EXPECTED_IDS);
+	});
+
+	it("does not block --dry-run on a detected daemon", () => {
+		const dir = freshDir();
+		const code = withDataDir(dir, () => main(["--dry-run"], CONTROLS, () => true));
+		expect(code).toBe(0);
+		expect(existsSync(cronFile(dir))).toBe(false);
+	});
+
+	it("fails open when ps cannot be run", () => {
+		expect(
+			isDaemonRunning(() => {
+				throw new Error("spawn ps ENOENT");
+			}),
+		).toBe(false);
+	});
+
+	it("reads a running daemon out of ps output", () => {
+		expect(isDaemonRunning(() => "bun packages/daemon/index.ts\n")).toBe(true);
+		expect(isDaemonRunning(() => "nginx: worker process\n")).toBe(false);
+	});
+
+	posixIt("refuses a CLI run whose `ps` reports a daemon", () => {
+		const dir = freshDir();
+		const result = runWith(psShim("  1  1 ? 00:00:00 bun packages/daemon/index.ts"), dir);
+		expect(result.status).toBe(EXIT_DAEMON);
+		expect(existsSync(cronFile(dir))).toBe(false);
+		expect(result.stderr).toContain("--force");
+	});
+
+	posixIt("lets a CLI run with --force through a detected daemon", () => {
+		const dir = freshDir();
+		const result = runWith(
+			psShim("  1  1 ? 00:00:00 bun packages/daemon/index.ts"),
+			dir,
+			"--force",
+		);
+		expect(result.status).toBe(0);
+		expect(readJobs(dir)).toHaveLength(6);
+	});
+
+	posixIt("lets a CLI --dry-run through a detected daemon", () => {
+		const dir = freshDir();
+		const result = runWith(
+			psShim("  1  1 ? 00:00:00 bun packages/daemon/index.ts"),
+			dir,
+			"--dry-run",
+		);
+		expect(result.status).toBe(0);
+		expect(existsSync(cronFile(dir))).toBe(false);
 	});
 
 	it("exits 4 when the data dir cannot be created", () => {

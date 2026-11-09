@@ -36,6 +36,16 @@
  * The schedules are staggered across the hour so six suites do not start in
  * the same minute and fight for the same CPU.
  *
+ * The daemon owns cron.json
+ * -------------------------
+ * `packages/daemon/index.ts` keeps the job list in memory and rewrites
+ * `cron.json` on every `saveJobs()`, so a write made while it runs is lost
+ * within one scheduler tick. Before writing, this script looks for a running
+ * `packages/daemon/index.ts` in `ps -eo args` on Linux and refuses when it
+ * finds one - unless `--force` is passed. The check fails open: a missing or
+ * unusable `ps` is not evidence of a running daemon and never blocks a write.
+ * `--dry-run` writes nothing, so the guard does not apply to it.
+ *
  * Exit codes
  * ----------
  *   0  registered / updated (or `--dry-run` reported, which writes nothing)
@@ -43,12 +53,15 @@
  *   3  existing cron.json is not valid JSON - nothing written
  *   4  cannot resolve or create the data dir / cannot write cron.json
  *   5  nothing to register (empty control list) - never reported as success
+ *   6  a daemon is running and would overwrite this write - nothing written;
+ *      stop it and re-run, or pass `--force` to accept the overwrite
  *
  * Usage
  * -----
- *   node scripts/register-control-crons.mjs [--dry-run] [--json]
+ *   node scripts/register-control-crons.mjs [--dry-run] [--json] [--force]
  */
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -59,6 +72,7 @@ export const EXIT_USAGE = 2;
 export const EXIT_MALFORMED = 3;
 export const EXIT_NO_DATA_DIR = 4;
 export const EXIT_EMPTY = 5;
+export const EXIT_DAEMON = 6;
 
 /**
  * The six governance controls, each already runnable via `package.json` or an
@@ -118,6 +132,35 @@ export function dataDir(env = process.env) {
 /** Path of the scheduler's job file, mirroring `cronPath()`. */
 export function cronPath(env = process.env) {
 	return join(dataDir(env), "cron.json");
+}
+
+/** Process whose in-memory job list wins over anything we write here. */
+const DAEMON_ENTRY = "packages/daemon/index.ts";
+
+/**
+ * Is the daemon running?
+ *
+ * The daemon rewrites `cron.json` on every `saveJobs()`, so writing while it
+ * runs destroys the write within one tick. Linux exposes the full command line
+ * for every process through `ps -eo args`; a line mentioning the daemon entry
+ * point means it holds the file. The check fails open: if `ps` is missing or
+ * fails, that is not evidence of a daemon and the write proceeds.
+ *
+ * `exec` is a seam for callers that already know the answer (tests); it has
+ * the `execFileSync(file, args, options)` shape and returns stdout as a string.
+ */
+export function isDaemonRunning(exec = execFileSync) {
+	try {
+		const output = exec("ps", ["-eo", "args"], {
+			encoding: "utf8",
+			// A busy machine can carry a lot of command lines; the default 1 MiB
+			// buffer would trip, fail open, and silently disarm the guard.
+			maxBuffer: 16 * 1024 * 1024,
+		});
+		return output.split("\n").some((line) => line.includes(DAEMON_ENTRY));
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -267,21 +310,38 @@ function report(file, jobs, summary, { dryRun, json }) {
 }
 
 /** Run the registrar. Returns the exit code; never calls `process.exit`. */
-export function main(argv = process.argv.slice(2), controls = CONTROLS) {
-	const known = new Set(["--dry-run", "--json"]);
+export function main(
+	argv = process.argv.slice(2),
+	controls = CONTROLS,
+	daemonCheck = isDaemonRunning,
+) {
+	const known = new Set(["--dry-run", "--json", "--force"]);
 	const unknown = argv.filter((arg) => !known.has(arg));
 	if (unknown.length > 0) {
 		console.error(`[cron-register] unknown argument: ${unknown.join(" ")}`);
-		console.error("[cron-register] usage: register-control-crons.mjs [--dry-run] [--json]");
+		console.error(
+			"[cron-register] usage: register-control-crons.mjs [--dry-run] [--json] [--force]",
+		);
 		return EXIT_USAGE;
 	}
 	const dryRun = argv.includes("--dry-run");
 	const json = argv.includes("--json");
+	const force = argv.includes("--force");
 
 	// An empty control list is a bug upstream, never a success.
 	if (controls.length === 0) {
 		console.error("[cron-register] refusing: control list is empty, nothing would run");
 		return EXIT_EMPTY;
+	}
+
+	// A dry run writes nothing, so a live daemon cannot undo it - never block it.
+	if (!dryRun && !force && daemonCheck()) {
+		console.error("[cron-register] refusing: a daemon is running and holds cron.json in memory");
+		console.error("[cron-register] the daemon rewrites it from memory on every tick");
+		console.error("[cron-register] so this write would be lost within one tick");
+		console.error("[cron-register] stop the daemon (Ctrl-C it, or kill packages/daemon/index.ts)");
+		console.error("[cron-register] and re-run, or pass --force if you accept the overwrite");
+		return EXIT_DAEMON;
 	}
 
 	let file;

@@ -285,7 +285,7 @@ import {
 // Workflow validation — BMAD plan-validate loop + Kanban tracking
 // (PlanValidateLoop import removed in v0.11.1 — was never used at runtime.)
 import {
-	type BMadTask,
+	type Mad8Task,
 	PROACTIVE_SYSTEM_ADDITION,
 	type Step,
 	classifyTaskSize,
@@ -546,7 +546,7 @@ export class Agent {
 	// the ctor but never invoked (only referenced in a comment). Eager init was
 	// pulling tree-sitter + 3 sub-modules into cold start for nothing.
 	private kanban = getKanbanBoard();
-	private currentBmadTask: BMadTask | null = null;
+	private currentMad8Task: Mad8Task | null = null;
 	private heartbeat: HeartbeatAgents;
 	private onboarding: OnboardingManager;
 	private infiniteRunner: InfiniteRunner | null = null;
@@ -3228,11 +3228,11 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// Classify the task and create a BMAD Kanban card for tracking
 		const taskSize = classifyTaskSize(textForAgent);
 		if (taskSize !== "trivial") {
-			this.currentBmadTask = this.kanban.createTask(textForAgent.slice(0, 80), textForAgent, {
+			this.currentMad8Task = this.kanban.createTask(textForAgent.slice(0, 80), textForAgent, {
 				size: taskSize,
 			});
-			this.kanban.moveTask(this.currentBmadTask.id, "ready");
-			this.kanban.moveTask(this.currentBmadTask.id, "in_progress");
+			this.kanban.moveTask(this.currentMad8Task.id, "ready");
+			this.kanban.moveTask(this.currentMad8Task.id, "in_progress");
 		}
 
 		// ── Pre-Tool Router (issue #2471) ─────────────────────────────
@@ -3822,13 +3822,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 
 						// Parse into workflow validation steps and update BMAD Kanban
 						const validationSteps = parsePlanFromResponse(event.text);
-						if (validationSteps.length > 0 && this.currentBmadTask) {
+						if (validationSteps.length > 0 && this.currentMad8Task) {
 							// Update the BMAD task's steps with the parsed plan
 							for (const vs of validationSteps) {
-								const bmadStep = this.currentBmadTask.steps.find((s) => s.status === "pending");
-								if (bmadStep) {
-									bmadStep.action = vs.action;
-									this.kanban.updateStep(this.currentBmadTask.id, bmadStep.id, "in_progress");
+								const mad8Step = this.currentMad8Task.steps.find((s) => s.status === "pending");
+								if (mad8Step) {
+									mad8Step.action = vs.action;
+									this.kanban.updateStep(this.currentMad8Task.id, mad8Step.id, "in_progress");
 								}
 							}
 							console.log(
@@ -4582,13 +4582,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			await this.compactIfNeeded(providerConfig);
 
 			// Move BMAD task to review/done if we had one
-			if (this.currentBmadTask) {
-				this.kanban.moveTask(this.currentBmadTask.id, "review");
+			if (this.currentMad8Task) {
+				this.kanban.moveTask(this.currentMad8Task.id, "review");
 				// If evidence looks good, move to done
 				if (this.sessionEvidence.length > 0) {
 					const verifiedCount = this.sessionEvidence.filter((e) => e.verified).length;
 					if (verifiedCount > 0) {
-						this.kanban.moveTask(this.currentBmadTask.id, "done");
+						this.kanban.moveTask(this.currentMad8Task.id, "done");
 					}
 				}
 			}

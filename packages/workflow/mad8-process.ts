@@ -13,16 +13,16 @@ import type { Step } from "./plan-validate";
 // Types
 // ============================================
 
-export type BMadTaskSize = "trivial" | "small" | "medium" | "large" | "epic";
+export type Mad8TaskSize = "trivial" | "small" | "medium" | "large" | "epic";
 
-export interface BMadTask {
+export interface Mad8Task {
 	id: string;
 	title: string;
 	description: string;
-	size: BMadTaskSize;
-	status: BMadStatus;
+	size: Mad8TaskSize;
+	status: Mad8Status;
 	acceptanceCriteria: AcceptanceCriterion[];
-	steps: BMadStep[];
+	steps: Mad8Step[];
 	createdAt: Date;
 	updatedAt: Date;
 	completedAt?: Date;
@@ -35,7 +35,7 @@ export interface BMadTask {
 	actualTokens?: number;
 }
 
-export type BMadStatus =
+export type Mad8Status =
 	| "backlog" // Not started, in queue
 	| "ready" // Ready to pick up
 	| "in_progress" // Currently being worked on
@@ -51,7 +51,7 @@ export interface AcceptanceCriterion {
 	evidence?: Evidence;
 }
 
-export interface BMadStep {
+export interface Mad8Step {
 	id: string;
 	action: string;
 	status: "pending" | "in_progress" | "done" | "skipped";
@@ -61,17 +61,17 @@ export interface BMadStep {
 	completedAt?: Date;
 }
 
-export interface BMadColumn {
-	id: BMadStatus;
+export interface Mad8Column {
+	id: Mad8Status;
 	name: string;
-	tasks: BMadTask[];
+	tasks: Mad8Task[];
 	wipLimit?: number;
 }
 
-export interface BMadBoard {
+export interface Mad8Board {
 	id: string;
 	name: string;
-	columns: BMadColumn[];
+	columns: Mad8Column[];
 	createdAt: Date;
 	updatedAt: Date;
 }
@@ -87,7 +87,7 @@ export function classifyTaskSize(
 		complexity?: string;
 		dependencies?: number;
 	},
-): BMadTaskSize {
+): Mad8TaskSize {
 	const desc = description.toLowerCase();
 
 	// Check explicit hints first
@@ -154,7 +154,7 @@ export function classifyTaskSize(
  */
 export function generateAcceptanceCriteria(
 	task: string,
-	size: BMadTaskSize,
+	size: Mad8TaskSize,
 ): AcceptanceCriterion[] {
 	const criteria: AcceptanceCriterion[] = [];
 	const taskLower = task.toLowerCase();
@@ -211,8 +211,8 @@ export function generateAcceptanceCriteria(
 /**
  * Break down a task into steps based on size
  */
-export function decomposeTask(task: string, size: BMadTaskSize): BMadStep[] {
-	const steps: BMadStep[] = [];
+export function decomposeTask(task: string, size: Mad8TaskSize): Mad8Step[] {
+	const steps: Mad8Step[] = [];
 	let idCounter = 0;
 
 	const addStep = (action: string, tool?: string) => {
@@ -277,8 +277,8 @@ export function decomposeTask(task: string, size: BMadTaskSize): BMadStep[] {
 // ============================================
 
 export class KanbanBoard extends EventEmitter {
-	private board: BMadBoard;
-	private taskIndex: Map<string, BMadTask> = new Map();
+	private board: Mad8Board;
+	private taskIndex: Map<string, Mad8Task> = new Map();
 	private idCounter = 0;
 
 	constructor(name = "8gent Board") {
@@ -306,14 +306,14 @@ export class KanbanBoard extends EventEmitter {
 		title: string,
 		description: string,
 		options?: {
-			size?: BMadTaskSize;
+			size?: Mad8TaskSize;
 			priority?: number;
 			labels?: string[];
 			parentTaskId?: string;
 		},
-	): BMadTask {
+	): Mad8Task {
 		const size = options?.size || classifyTaskSize(description);
-		const task: BMadTask = {
+		const task: Mad8Task = {
 			id: `task_${Date.now()}_${++this.idCounter}`,
 			title,
 			description,
@@ -349,7 +349,7 @@ export class KanbanBoard extends EventEmitter {
 	/**
 	 * Move task to a new status column
 	 */
-	moveTask(taskId: string, newStatus: BMadStatus): boolean {
+	moveTask(taskId: string, newStatus: Mad8Status): boolean {
 		const task = this.taskIndex.get(taskId);
 		if (!task) return false;
 
@@ -389,7 +389,7 @@ export class KanbanBoard extends EventEmitter {
 	updateStep(
 		taskId: string,
 		stepId: string,
-		status: BMadStep["status"],
+		status: Mad8Step["status"],
 		evidence?: Evidence[],
 	): boolean {
 		const task = this.taskIndex.get(taskId);
@@ -461,14 +461,14 @@ export class KanbanBoard extends EventEmitter {
 	/**
 	 * Get task by ID
 	 */
-	getTask(taskId: string): BMadTask | undefined {
+	getTask(taskId: string): Mad8Task | undefined {
 		return this.taskIndex.get(taskId);
 	}
 
 	/**
 	 * Get tasks by status
 	 */
-	getTasksByStatus(status: BMadStatus): BMadTask[] {
+	getTasksByStatus(status: Mad8Status): Mad8Task[] {
 		const column = this.board.columns.find((c) => c.id === status);
 		return column?.tasks || [];
 	}
@@ -476,14 +476,14 @@ export class KanbanBoard extends EventEmitter {
 	/**
 	 * Get all tasks for an agent
 	 */
-	getTasksByAgent(agentId: string): BMadTask[] {
+	getTasksByAgent(agentId: string): Mad8Task[] {
 		return Array.from(this.taskIndex.values()).filter((t) => t.assignedAgent === agentId);
 	}
 
 	/**
 	 * Get next ready task (highest priority)
 	 */
-	getNextReadyTask(): BMadTask | undefined {
+	getNextReadyTask(): Mad8Task | undefined {
 		const readyTasks = this.getTasksByStatus("ready");
 		if (readyTasks.length === 0) return undefined;
 
@@ -495,15 +495,15 @@ export class KanbanBoard extends EventEmitter {
 	 */
 	getSummary(): {
 		total: number;
-		byStatus: Record<BMadStatus, number>;
-		bySize: Record<BMadTaskSize, number>;
+		byStatus: Record<Mad8Status, number>;
+		bySize: Record<Mad8TaskSize, number>;
 		completionRate: number;
 		avgCycleTime: number;
 	} {
 		const tasks = Array.from(this.taskIndex.values());
 		const completed = tasks.filter((t) => t.status === "done");
 
-		const byStatus: Record<BMadStatus, number> = {
+		const byStatus: Record<Mad8Status, number> = {
 			backlog: 0,
 			ready: 0,
 			in_progress: 0,
@@ -512,7 +512,7 @@ export class KanbanBoard extends EventEmitter {
 			done: 0,
 		};
 
-		const bySize: Record<BMadTaskSize, number> = {
+		const bySize: Record<Mad8TaskSize, number> = {
 			trivial: 0,
 			small: 0,
 			medium: 0,
@@ -578,7 +578,7 @@ export class KanbanBoard extends EventEmitter {
 		return lines.join("\n");
 	}
 
-	private getSizeIcon(size: BMadTaskSize): string {
+	private getSizeIcon(size: Mad8TaskSize): string {
 		switch (size) {
 			case "trivial":
 				return "·";
@@ -593,7 +593,7 @@ export class KanbanBoard extends EventEmitter {
 		}
 	}
 
-	private estimateTokens(size: BMadTaskSize): number {
+	private estimateTokens(size: Mad8TaskSize): number {
 		switch (size) {
 			case "trivial":
 				return 500;
