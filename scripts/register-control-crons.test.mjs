@@ -310,6 +310,15 @@ describe("register-control-crons", () => {
 		expect(existsSync(cronFile(dir))).toBe(false);
 	});
 
+	it("reports a second run as unchanged, not updated", () => {
+		const dir = freshDir();
+		expect(run(dir).status).toBe(0);
+		const payload = JSON.parse(run(dir, "--json").stdout);
+		expect(payload.added).toBe(0);
+		expect(payload.updated).toBe(0);
+		expect(payload.unchanged).toBe(CONTROLS.length);
+	});
+
 	it("declares the six controls the product actually ships", () => {
 		expect(CONTROLS.map((control) => control.command)).toEqual([
 			"bun run preflight:parse",

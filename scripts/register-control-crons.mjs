@@ -288,8 +288,8 @@ function withSentinels(jobs, dir) {
  * not ours is passed through untouched. Only the definition is ours to
  * rewrite; `lastRun`/`nextRun` belong to the daemon and survive.
  */
-export function mergeJobs(existing, controls) {
-	const desired = controls.map(toJob);
+export function mergeJobs(existing, controls, dir) {
+	const desired = withSentinels(controls.map(toJob), dir);
 	const byId = new Map(desired.map((job) => [job.id, job]));
 	const placed = new Set();
 	const seenOnce = new Set();
@@ -446,7 +446,7 @@ export function main(
 		return EXIT_MALFORMED;
 	}
 
-	const merged = mergeJobs(existing, controls);
+	const merged = mergeJobs(existing, controls, dirname(file));
 	const jobs = withSentinels(merged.jobs, dirname(file));
 	const summary = merged.summary;
 
