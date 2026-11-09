@@ -54,6 +54,31 @@ jobs:
       - name: Excluded-parse gate unit tests
         run: bun test scripts/excluded-parse-check.test.mjs
 
+      # #33 and #34 added four control suites, and `bun run test` is
+      # `bun test packages/ apps/ tests/preload-temp-dirs.test.ts`, which does
+      # not include scripts/. A gate whose own failure modes never run is
+      # indistinguishable from `|| true`: check-foreign-runtimes has five exit
+      # codes, and if the code producing 2/3/4/5 regressed to always returning
+      # 0, CI would stay green. The glob is shell-expanded, so a new suite is
+      # picked up without editing this file.
+      - name: Control suites must be able to fail
+        run: bun test scripts/*.test.mjs
+
+      # The scheduler these controls register on is real: packages/daemon/cron.ts
+      # persists to ~/.8gent/cron.json and runs `shell` jobs from `payload`.
+      # This suite pins that the registrar writes that exact shape, so a control
+      # registered for the near loop actually executes instead of silently
+      # existing. It is also the one place the six payload strings are pinned.
+      - name: Control cron registration
+        run: bun test scripts/register-control-crons.test.mjs
+
+      # The foreign runtimes are DECLARED, not discovered: 23 Swift and 30
+      # Python files at ee46f63a, the tree this check ships on. This fails if
+      # the tree and the declaration disagree, and fails explicitly if it
+      # measured nothing - a perimeter that cannot fail is documentation.
+      - name: Foreign runtimes must stay declared
+        run: bun run check:foreign-runtimes
+
       - name: Check for merge conflict markers
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' -lE '^<<<<<<< |^>>>>>>> ' \

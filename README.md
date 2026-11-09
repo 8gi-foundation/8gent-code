@@ -538,14 +538,14 @@ brew install sox whisper-cpp
 
 ```
 User prompt
-  -> BMAD planner (structured task decomposition)
+  -> 8mad planner (structured task decomposition)
   -> Multi-agent orchestration (sub-agents in worktrees)
   -> Toolshed (MCP, LSP, shell, AST, filesystem)
   -> Execution + validation (self-healing loop)
   -> Result
 ```
 
-<sub>The agent decomposes work, delegates to sub-agents, validates output against test suites, and reports back. It uses the BMAD method for planning and AST-level symbol retrieval to keep token usage minimal.</sub>
+<sub>The agent decomposes work, delegates to sub-agents, validates output against test suites, and reports back. It uses the 8mad method for planning and AST-level symbol retrieval to keep token usage minimal.</sub>
 
 <br />
 

@@ -13,7 +13,7 @@ We are the open, local-first alternative to Claude Code. The Linux to their Wind
 - **Local First**: Runs on your machine via Ollama (offline) or OpenRouter (cloud, your choice). No vendor lock-in.
 - **No Caps, No Throttling**: Your hardware, your limits. Never get cut off mid-task.
 - **Model Freedom**: Use any model — Llama, Mistral, Qwen, DeepSeek, or Claude/GPT via OpenRouter. Swap anytime.
-- **Structured Methodology (BMAD)**: Not just a chat interface — a disciplined planning→execution→verification loop that cloud agents don't have.
+- **Structured Methodology (8mad)**: Not just a chat interface — a disciplined planning→execution→verification loop that cloud agents don't have.
 - **Self-Improving**: Autoresearch and kernel fine-tuning mean 8gent gets better over time, not just when the vendor ships an update.
 - **Beautiful Terminal Experience**: Rich TUI with animations, ADHD mode, voice, kanban — because developers deserve delight, not a bare prompt.
 - **Fully Open**: MIT licensed, community-driven, nothing hidden.
@@ -21,7 +21,7 @@ We are the open, local-first alternative to Claude Code. The Linux to their Wind
 ## What We Do (Function)
 
 8gent is an autonomous coding agent that:
-- Plans and executes complex coding tasks using BMAD methodology
+- Plans and executes complex coding tasks using 8mad methodology
 - Navigates codebases at the AST/symbol level (97% more token-efficient than file-level reading)
 - Runs entirely on your machine — code never leaves unless you choose cloud models
 - Improves itself through autoresearch and RL fine-tuning (kernel)

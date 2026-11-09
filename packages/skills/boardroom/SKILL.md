@@ -120,7 +120,7 @@ The **sunset check** is mandatory on every decision. New always implies the reti
 
 ### Phase 5: PRD (only if GO)
 
-Hand off a BMAD-compliant PRD:
+Hand off a 8mad-compliant PRD:
 
 - Problem statement
 - User stories
