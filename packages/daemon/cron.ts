@@ -271,20 +271,66 @@ function tick(): void {
 	}
 }
 
-/** Check for missed jobs since last run and execute them */
+/**
+ * Period in minutes for the plain cron forms, or null when it cannot be
+ * derived. Null means "do not guess": a range, a list or a `once:` one-shot is
+ * left alone rather than caught up on a schedule nobody declared.
+ */
+function periodMinutes(expression: string): number | null {
+	const parts = expression.trim().split(/\s+/);
+	if (parts.length !== 5) return null;
+	const [minute, hour] = parts;
+	if (minute.startsWith("*/")) {
+		const step = Number.parseInt(minute.slice(2), 10);
+		return Number.isFinite(step) && step > 0 ? step : null;
+	}
+	if (/^\d+$/.test(minute) && hour === "*") return 60;
+	if (/^\d+$/.test(minute) && /^\d+$/.test(hour)) return 1440;
+	return null;
+}
+
+/**
+ * Run each overdue job once, then resume the normal schedule.
+ *
+ * ONE activation, never a backlog. Every scheduler that has solved this
+ * coalesces: systemd's `Persistent=true` triggers "if it would have been
+ * triggered at least once during the time when the timer was inactive", and
+ * "if a calendar timer elapsed more than once … the timer will only result in
+ * a single service activation". anacron asks only "has this run in the last n
+ * days". A three-day outage must produce one run, not seventy-two.
+ *
+ * Two defects this replaces:
+ *
+ *   - it only handled `*&#47;N` step expressions, so every fixed-minute job in
+ *     this repo (`5 * * * *`, `0 9 * * *`) could never catch up at all;
+ *   - it skipped `lastRun: null` entirely, so a job that had never completed a
+ *     run could only ever start by a tick landing exactly on its minute - for
+ *     a daily job, a one-in-1440 chance per day, and zero on any day the
+ *     daemon was restarted after 09:00.
+ *
+ * A never-run job is therefore treated as overdue and started once. That is
+ * the same rule, not a special case: the deadline passed while nothing was
+ * watching.
+ */
 async function catchup(): Promise<void> {
 	const now = new Date();
 	for (const job of jobs) {
-		if (!job.enabled || !job.lastRun) continue;
-		const lastRun = new Date(job.lastRun);
-		const gapMinutes = (now.getTime() - lastRun.getTime()) / 60_000;
-		// If more than 2 intervals were missed, run once to catch up
-		if (job.expression.startsWith("*/")) {
-			const step = Number.parseInt(job.expression.split("*/")[1], 10);
-			if (gapMinutes > step * 2) {
-				console.log(`[cron] catchup: running missed job ${job.name}`);
-				await executeJob(job);
-			}
+		if (!job.enabled) continue;
+		const period = periodMinutes(job.expression);
+		if (period === null) continue;
+
+		if (!job.lastRun) {
+			console.log(`[cron] catchup: ${job.name} has never run, starting it once`);
+			await executeJob(job);
+			continue;
+		}
+
+		const gapMinutes = (now.getTime() - new Date(job.lastRun).getTime()) / 60_000;
+		if (gapMinutes > period * 1.5) {
+			console.log(
+				`[cron] catchup: running missed job ${job.name} (${Math.round(gapMinutes)}m since last run, period ${period}m)`,
+			);
+			await executeJob(job);
 		}
 	}
 }
