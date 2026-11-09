@@ -24,6 +24,14 @@ export interface CronJob {
 	lastRun: string | null;
 	nextRun: string | null;
 	recurring: boolean;
+	/**
+	 * Exit code of the last shell run, or null when it has never run or the job
+	 * is not a shell job. Persisted, because `lastRun` alone cannot tell a
+	 * 03:00 failure from a 03:00 success once the process that saw it is gone.
+	 */
+	lastExitCode?: number | null;
+	/** Why the last run failed, or null. Persisted for the same reason. */
+	lastFailure?: string | null;
 	/** agent-prompt only, EIGHT_CRON_WHEN=1: shell check run before queuing; exit 0 queues, other exits skip. */
 	when?: string;
 	/** After this many consecutive skips the job runs without checking. */
@@ -189,6 +197,7 @@ async function executeJob(job: CronJob): Promise<void> {
 			output = await new Response(proc.stdout).text();
 			// A non-zero exit is a failure someone must act on: say so on the bus (#4868).
 			const code = await proc.exited;
+			job.lastExitCode = code;
 			if (code !== 0) failure = `exited ${code}`;
 			if (code !== 0)
 				bus.emit("agent:error", {
@@ -215,6 +224,9 @@ async function executeJob(job: CronJob): Promise<void> {
 	}
 
 	job.lastRun = new Date().toISOString();
+	// Written before saveJobs so the outcome survives the process. `lastRun`
+	// alone records that a job ran, not whether it worked.
+	job.lastFailure = failure;
 	if (!job.recurring) job.enabled = false;
 	await saveJobs();
 	// A failed run stays visible until someone looks; a clean one moves to done.

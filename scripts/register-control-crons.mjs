@@ -143,6 +143,8 @@ export function toJob(control) {
 		enabled: true,
 		lastRun: null,
 		nextRun: null,
+		lastExitCode: null,
+		lastFailure: null,
 		recurring: true,
 	};
 }
@@ -182,6 +184,8 @@ export function mergeJobs(existing, controls) {
 			...want,
 			lastRun: job.lastRun ?? null,
 			nextRun: job.nextRun ?? null,
+			lastExitCode: job.lastExitCode ?? null,
+			lastFailure: job.lastFailure ?? null,
 		};
 		if (JSON.stringify(next) === JSON.stringify(job)) {
 			jobs.push(job);
