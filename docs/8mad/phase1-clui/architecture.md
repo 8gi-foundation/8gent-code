@@ -1,6 +1,6 @@
 # 8gent CLUI -- Architecture Document
 
-**Author:** Architect (BMAD Phase 1)
+**Author:** Architect (8mad Phase 1)
 **Date:** 2026-03-16
 **Version:** 1.0
 

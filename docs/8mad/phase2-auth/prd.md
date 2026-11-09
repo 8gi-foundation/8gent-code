@@ -1,6 +1,6 @@
 # Phase 2: Auth + User Accounts — Product Requirements Document
 
-**Author:** BMAD Product Manager
+**Author:** 8mad Product Manager
 **Date:** 2026-03-16
 **Version:** 1.0
 

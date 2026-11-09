@@ -1,6 +1,6 @@
 # Phase 2: Auth + User Accounts — Epics & Stories
 
-**Author:** BMAD Architect
+**Author:** 8mad Architect
 **Date:** 2026-03-16
 **Status:** Ready for Development
 

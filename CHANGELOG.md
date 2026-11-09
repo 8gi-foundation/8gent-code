@@ -1903,7 +1903,7 @@ Otherwise no action needed - your sessions, agent, tools, and `/spawn` all keep 
 - **CLUI integration components** - ThinkingView, EvidencePanel, PlanKanban, AuthGate, SettingsPanel adapted from TUI to React DOM with Framer Motion animations
 - **TUI voice components** - `useVoiceInput` hook (Ctrl+Space toggle) and `VoiceIndicator` component with recording status, audio levels, and download progress
 - **CLI auth commands** - `8gent auth login`, `8gent auth logout`, `8gent auth status`, `8gent auth whoami`
-- **20 BMAD planning documents** - project briefs, PRDs, architecture docs, and epics for all 5 phases across `docs/bmad/`
+- **20 8mad planning documents** - project briefs, PRDs, architecture docs, and epics for all 5 phases across `docs/8mad/`
 - **Local vision & OCR model support** - vision router now auto-discovers OCR-specialized models (dots.ocr, deepseek-ocr, glm-ocr) alongside general vision models (qwen2.5-vl, minicpm-v, internvl2)
 - **`/vision` slash command** - configure vision/OCR models from TUI: `/vision status`, `/vision model <name>`, `/vision ocr <name>`, `/vision pull` for recommendations
 - **Vision config in `.8gent/config.json`** - user-configurable `defaultModel`, `ocrModel`, fallback chains, provider preference (local/cloud), timeout
@@ -1950,7 +1950,7 @@ Otherwise no action needed - your sessions, agent, tools, and `/spawn` all keep 
 ## [0.5.0] - 2026-03-14
 
 ### Added
-- **Universal BMAD planning** - system prompt now classifies tasks as Code, Creative, Research, Planning, or Communication with tailored approaches for each
+- **Universal 8mad planning** - system prompt now classifies tasks as Code, Creative, Research, Planning, or Communication with tailored approaches for each
 - **Proactive planner wired into agent loop** - updates prediction context on every tool call, tracks modified files and errors
 - **Evidence collection in agent core** - fire-and-forget evidence gathering after file writes, commands, and git commits; session summary on finish
 - **AST `indexFolder()` implementation** - recursively parses TS/JS files, populates symbol maps and file outlines
@@ -1969,7 +1969,7 @@ Otherwise no action needed - your sessions, agent, tools, and `/spawn` all keep 
 - Removed `...config` spread in EvidenceCollector that was overwriting defaults
 
 ### Changed
-- Version bump to 0.5.0 (new features: BMAD wiring, evidence, AST, momentum)
+- Version bump to 0.5.0 (new features: 8mad wiring, evidence, AST, momentum)
 
 ---
 

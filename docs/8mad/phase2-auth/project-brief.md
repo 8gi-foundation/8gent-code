@@ -1,6 +1,6 @@
 # Phase 2: Auth + User Accounts — Project Brief
 
-**Author:** BMAD Business Analyst
+**Author:** 8mad Business Analyst
 **Date:** 2026-03-16
 **Status:** Approved
 

@@ -1,7 +1,7 @@
 # Project Brief: Eight Memory System v2 — Multi-Layered Knowledge Intelligence
 
 **Date:** 2026-03-18
-**Author:** BMAD Analyst + Architect
+**Author:** 8mad Analyst + Architect
 **Package:** `packages/memory/`
 **Status:** Proposed
 

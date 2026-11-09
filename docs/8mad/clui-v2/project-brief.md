@@ -1,9 +1,9 @@
 # CLUI v2 — Desktop Agent Experience
 
-**Author:** Business Analyst (BMAD)
+**Author:** Business Analyst (8mad)
 **Date:** 2026-03-18
 **Version:** 1.0
-**Supersedes:** `docs/bmad/phase1-clui/project-brief.md` (CLUI v1 — scaffold)
+**Supersedes:** `docs/8mad/phase1-clui/project-brief.md` (CLUI v1 — scaffold)
 
 ---
 
