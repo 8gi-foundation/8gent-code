@@ -55,6 +55,9 @@
  *   5  nothing to register (empty control list) - never reported as success
  *   6  a daemon is running and would overwrite this write - nothing written;
  *      stop it and re-run, or pass `--force` to accept the overwrite
+ *   7  a different data dir already holds these controls, so a write here
+ *      would register jobs the daemon never reads - nothing written; point
+ *      `EIGHT_DATA_DIR` at that dir, or pass `--force`
  *
  * Usage
  * -----
@@ -62,7 +65,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +76,7 @@ export const EXIT_MALFORMED = 3;
 export const EXIT_NO_DATA_DIR = 4;
 export const EXIT_EMPTY = 5;
 export const EXIT_DAEMON = 6;
+export const EXIT_SPLIT_BRAIN = 7;
 
 /**
  * The six governance controls, each already runnable via `package.json` or an
@@ -132,6 +136,60 @@ export function dataDir(env = process.env) {
 /** Path of the scheduler's job file, mirroring `cronPath()`. */
 export function cronPath(env = process.env) {
 	return join(dataDir(env), "cron.json");
+}
+
+/**
+ * Every `cron.json` under a home root this machine could plausibly use.
+ *
+ * `dataDir()` mirrors the daemon and resolves exactly one path, which is right
+ * for the daemon and blind to the fact that this box has two homes: a WSL daemon
+ * reads `/home/<user>/.8gent`, a daemon started from Windows reads
+ * `C:\Users\<user>\.8gent`, and those are different files on different
+ * filesystems. Reaching the wrong one registers six jobs that never run, and the
+ * script still reports success - the failure mode here is silence.
+ */
+export function homeRoots() {
+	const found = [];
+	for (const base of ["/home", "/mnt/c/Users"]) {
+		if (!existsSync(base)) continue;
+		let entries;
+		try {
+			entries = readdirSync(base);
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			const candidate = join(base, entry, ".8gent", "cron.json");
+			if (existsSync(candidate)) found.push(candidate);
+		}
+	}
+	return found;
+}
+
+/**
+ * Does a *different* data dir already hold the controls this run would register?
+ *
+ * Reported only when the target holds none of them. If both hold them there is
+ * nothing to say, and if only the target does then the daemon is already reading
+ * the right file. A sibling that fails to parse is skipped rather than fatal: the
+ * point is to avoid a silent no-op, not to police the other file.
+ */
+export function shadowingControls(file, controls, candidates) {
+	const names = new Set(controls.map((control) => control.name));
+	if (readExisting(file).some((job) => names.has(job.name))) return [];
+	const shadows = [];
+	for (const candidate of candidates) {
+		if (resolve(candidate) === resolve(file)) continue;
+		let jobs;
+		try {
+			jobs = readExisting(candidate);
+		} catch {
+			continue;
+		}
+		const held = jobs.filter((job) => names.has(job.name)).length;
+		if (held > 0) shadows.push({ path: candidate, controlJobs: held });
+	}
+	return shadows;
 }
 
 /** Process whose in-memory job list wins over anything we write here. */
@@ -314,6 +372,7 @@ export function main(
 	argv = process.argv.slice(2),
 	controls = CONTROLS,
 	daemonCheck = isDaemonRunning,
+	siblings = null,
 ) {
 	const known = new Set(["--dry-run", "--json", "--force"]);
 	const unknown = argv.filter((arg) => !known.has(arg));
@@ -350,6 +409,32 @@ export function main(
 	} catch (err) {
 		console.error(`[cron-register] cannot resolve data dir: ${err.message}`);
 		return EXIT_NO_DATA_DIR;
+	}
+
+	// This box has two homes. Registering into the one the daemon does not read
+	// reports six jobs registered and runs none of them, so refuse unless told.
+	// An explicit `EIGHT_DATA_DIR` is a deliberate choice, so the guard covers only
+	// paths that were resolved implicitly - which is where a wrong home comes from.
+	const candidates = siblings ?? (process.env.EIGHT_DATA_DIR ? [] : homeRoots());
+	let shadows = [];
+	try {
+		shadows = shadowingControls(file, controls, candidates);
+	} catch {
+		// An unreadable target is reported below as EXIT_MALFORMED; do not pre-empt it.
+		shadows = [];
+	}
+	if (shadows.length > 0) {
+		for (const shadow of shadows) {
+			console.error(
+				`[cron-register] ${shadow.path} already holds ${shadow.controlJobs} of these controls`,
+			);
+		}
+		console.error(`[cron-register] but this run would write ${file}`);
+		console.error("[cron-register] a daemon reading the other file would never see these jobs");
+		console.error(
+			"[cron-register] point EIGHT_DATA_DIR at it, or pass --force to write here anyway",
+		);
+		if (!dryRun && !force) return EXIT_SPLIT_BRAIN;
 	}
 
 	let existing;

@@ -19,9 +19,11 @@ import {
 	EXIT_EMPTY,
 	EXIT_MALFORMED,
 	EXIT_NO_DATA_DIR,
+	EXIT_SPLIT_BRAIN,
 	EXIT_USAGE,
 	isDaemonRunning,
 	main,
+	shadowingControls,
 } from "./register-control-crons.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./register-control-crons.mjs", import.meta.url));
@@ -317,5 +319,97 @@ describe("register-control-crons", () => {
 			"bun test scripts/instrument-invariants.test.mjs",
 			"bun test scripts/excluded-parse-check.test.mjs",
 		]);
+	});
+});
+
+/**
+ * This box has two homes. A WSL daemon reads `/home/<user>/.8gent/cron.json`; a
+ * daemon started from Windows reads `C:\Users\<user>\.8gent\cron.json`. Writing
+ * the controls into the one the daemon does not read registers jobs that never
+ * run, and the script would report success - so the guard exists to turn a silent
+ * no-op into a refusal.
+ */
+describe("split-brain guard", () => {
+	/** A `cron.json` that already holds the controls, as the live file does. */
+	function withControls(path) {
+		const jobs = CONTROLS.map((control) => ({
+			id: control.id,
+			name: control.name,
+			expression: control.expression,
+		}));
+		writeFileSync(path, JSON.stringify(jobs));
+	}
+
+	it("names a sibling that already holds the controls", () => {
+		const target = join(freshDir(), "cron.json");
+		const other = join(freshDir(), "cron.json");
+		withControls(other);
+		expect(shadowingControls(target, CONTROLS, [other])).toEqual([
+			{ path: other, controlJobs: CONTROLS.length },
+		]);
+	});
+
+	it("stays quiet when the target already holds them", () => {
+		const target = join(freshDir(), "cron.json");
+		const other = join(freshDir(), "cron.json");
+		withControls(target);
+		withControls(other);
+		expect(shadowingControls(target, CONTROLS, [other])).toEqual([]);
+	});
+
+	it("ignores a sibling holding only foreign jobs", () => {
+		const target = join(freshDir(), "cron.json");
+		const other = join(freshDir(), "cron.json");
+		writeFileSync(other, JSON.stringify([{ id: "ceo", name: "CEO Daily Summary" }]));
+		expect(shadowingControls(target, CONTROLS, [other])).toEqual([]);
+	});
+
+	it("ignores a sibling that fails to parse", () => {
+		const target = join(freshDir(), "cron.json");
+		const other = join(freshDir(), "cron.json");
+		writeFileSync(other, "{ not json");
+		expect(shadowingControls(target, CONTROLS, [other])).toEqual([]);
+	});
+
+	it("never reports the target as its own sibling", () => {
+		const target = join(freshDir(), "cron.json");
+		withControls(target);
+		expect(shadowingControls(target, CONTROLS, [target])).toEqual([]);
+	});
+
+	it("refuses to write the file the daemon will not read", () => {
+		const dir = freshDir();
+		const other = join(freshDir(), "cron.json");
+		withControls(other);
+		const code = withDataDir(dir, () => main([], CONTROLS, () => false, [other]));
+		expect(code).toBe(EXIT_SPLIT_BRAIN);
+		expect(existsSync(join(dir, "cron.json"))).toBe(false);
+	});
+
+	it("writes anyway when --force is passed", () => {
+		const dir = freshDir();
+		const other = join(freshDir(), "cron.json");
+		withControls(other);
+		const code = withDataDir(dir, () => main(["--force"], CONTROLS, () => false, [other]));
+		expect(code).toBe(0);
+		expect(existsSync(join(dir, "cron.json"))).toBe(true);
+	});
+
+	it("lets a dry run through, since it writes nothing", () => {
+		const dir = freshDir();
+		const other = join(freshDir(), "cron.json");
+		withControls(other);
+		const code = withDataDir(dir, () => main(["--dry-run"], CONTROLS, () => false, [other]));
+		expect(code).toBe(0);
+		expect(existsSync(join(dir, "cron.json"))).toBe(false);
+	});
+
+	it("does not pre-empt a malformed target with the split-brain code", () => {
+		const dir = freshDir();
+		const other = join(freshDir(), "cron.json");
+		withControls(other);
+		writeFileSync(join(dir, "cron.json"), "{ not json");
+		const code = withDataDir(dir, () => main([], CONTROLS, () => false, [other]));
+		expect(code).toBe(EXIT_MALFORMED);
 	});
 });
