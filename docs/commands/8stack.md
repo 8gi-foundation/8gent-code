@@ -8,13 +8,14 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Task
 ## Why this exists
 
 `/8dw` answers *"is this fix real?"* — one target, one claim, falsified.
-`/adw` answers *"build this?"* — linear plan → build → review.
+Its predecessor `/adw` answered *"build this?"* — a linear plan → build → review,
+with no falsification step.
 
 Neither asks the question a fullstack change actually turns on: **where does this
 change sit, what does it touch across the stack, and which layers did I break?**
 
-`8stack` is the fullstack sibling. `pstack` is the parallel-slices form; this is
-the single-change form. Where `/8dw` is depth on one claim, `8stack` is **breadth
+`8stack` is the fullstack sibling; it superseded `pstack`, the parallel-slices
+form. This is the single-change form. Where `/8dw` is depth on one claim, `8stack` is **breadth
 across layers on one change**.
 
 A change that passes its unit test can still:

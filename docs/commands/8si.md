@@ -117,20 +117,20 @@ tell them apart.
 
 ## Step 2 — Execute, sequentially
 
-Invoke each step as a Task, carrying the slug and the absolute path of the
-artefact it must consume. Do not let a step find its own input; pass the path and
-make it read the file.
+Invoke each step as a Task, carrying the slug and the path of the artefact it
+must consume. Do not let a step find its own input; pass the path and make it
+read the file.
 
 ```bash
 D=".8si/$SLUG"
 need() { [ -s "$D/$1" ] || { echo "8si: $D/$1 missing or empty"; exit 1; }; }
 
-need baseline.md
-need signal.md
-need hypothesis.md
-need experiment.md
-need measure.md
-need decide.md
+need baseline.md       # after step 1
+need signal.md         # after step 2
+need hypothesis.md     # after step 3
+need experiment.md     # after step 4
+need measure.md        # after step 5
+need decide.md         # after step 6
 ```
 
 `-s` proves size, not sufficiency: a file holding only a title passes it. Each

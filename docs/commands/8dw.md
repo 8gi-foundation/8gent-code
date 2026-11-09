@@ -8,8 +8,8 @@ argument-hint: <target> [prompt]
 
 ## Why this exists
 
-`/adw` is a **linear** runner: plan → build → review → fix. Correct for sequential
-feature work.
+Its predecessor `/adw` was a **linear** runner: plan → build → review → fix. Correct
+for sequential feature work.
 
 It has no notion of three things, and their absence produces a specific failure
 mode — an agent reports a change as verified when the check could not have

@@ -161,10 +161,11 @@ awk -v a="$A" -v b="$Bv" -v d="$DIR" 'BEGIN{
 }' || exit 1
 
 # the claim carries both numbers, the comparison, and the command verbatim
-grep -Fq "from $A" "$H"       || { echo "8si-hypothesis: Claim does not carry A=$A"; exit 1; }
-grep -Fq "$Bv" "$H"           || { echo "8si-hypothesis: Claim does not carry B=$Bv"; exit 1; }
-grep -Fq "measured by" "$H"   || { echo "8si-hypothesis: Claim names no measurement"; exit 1; }
-grep -Fq "$CMD" "$H"          || { echo "8si-hypothesis: Claim's command differs from baseline Command"; exit 1; }
+CLAIM=$(sed -n 's/^Claim:[[:space:]]*//p' "$H")
+printf '%s\n' "$CLAIM" | grep -Fq "from $A"     || { echo "8si-hypothesis: Claim does not carry A=$A"; exit 1; }
+printf '%s\n' "$CLAIM" | grep -Fq "$Bv"         || { echo "8si-hypothesis: Claim does not carry B=$Bv"; exit 1; }
+printf '%s\n' "$CLAIM" | grep -Fq "measured by" || { echo "8si-hypothesis: Claim names no measurement"; exit 1; }
+printf '%s\n' "$CLAIM" | grep -Fq "$CMD"        || { echo "8si-hypothesis: Claim's command differs from baseline Command"; exit 1; }
 
 # the kill condition exists, carries B, and says what happens
 grep -qE '^Kill:.*\brevert\b' "$H"            || { echo "8si-hypothesis: Kill does not say revert"; exit 1; }

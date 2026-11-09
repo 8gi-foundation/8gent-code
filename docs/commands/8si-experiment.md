@@ -109,8 +109,8 @@ An implementation file and its test in the same area are one variable. A file in
 ```bash
 git rev-parse HEAD        # must equal baseline Commit
 # ... edit the variable ...
-git add <exact paths>
-git commit -m "8si <slug>: <variable>"
+git add benchmarks/parse.ts
+git commit -m "8si demo: single pass over the buffer"
 git rev-parse HEAD        # becomes Commit
 ```
 
