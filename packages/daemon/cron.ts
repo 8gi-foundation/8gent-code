@@ -32,6 +32,13 @@ export interface CronJob {
 	lastExitCode?: number | null;
 	/** Why the last run failed, or null. Persisted for the same reason. */
 	lastFailure?: string | null;
+	/**
+	 * Wall-clock cap for a shell job, in seconds. The process is killed when it
+	 * is exceeded and the run records `timed out after Ns` rather than a bare
+	 * non-zero exit. Structural, not estimated: unlike a spend cap, a kill
+	 * cannot overshoot.
+	 */
+	timeoutSeconds?: number | null;
 	/** agent-prompt only, EIGHT_CRON_WHEN=1: shell check run before queuing; exit 0 queues, other exits skip. */
 	when?: string;
 	/** After this many consecutive skips the job runs without checking. */
@@ -194,11 +201,25 @@ async function executeJob(job: CronJob): Promise<void> {
 				windowsHide: true,
 				windowsVerbatimArguments: sh.windowsVerbatimArguments,
 			});
+			// A wall-clock kill is the only bound here that actually stops the
+			// work. A spend estimate can be checked after the response has
+			// already been paid for; killing the process tree cannot overshoot.
+			const timeoutMs = job.timeoutSeconds ? job.timeoutSeconds * 1000 : 0;
+			let timedOut = false;
+			const killTimer =
+				timeoutMs > 0
+					? setTimeout(() => {
+							timedOut = true;
+							proc.kill();
+						}, timeoutMs)
+					: undefined;
 			output = await new Response(proc.stdout).text();
 			// A non-zero exit is a failure someone must act on: say so on the bus (#4868).
 			const code = await proc.exited;
+			clearTimeout(killTimer);
 			job.lastExitCode = code;
-			if (code !== 0) failure = `exited ${code}`;
+			if (timedOut) failure = `timed out after ${job.timeoutSeconds}s`;
+			else if (code !== 0) failure = `exited ${code}`;
 			if (code !== 0)
 				bus.emit("agent:error", {
 					sessionId: "cron",

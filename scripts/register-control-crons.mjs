@@ -145,8 +145,39 @@ export function toJob(control) {
 		nextRun: null,
 		lastExitCode: null,
 		lastFailure: null,
+		// The slowest control suite takes ~90s; 300s bounds a hung run without
+		// failing a slow machine. A control that exceeds it is broken, and a
+		// killed run is a fact someone can act on - unlike an open-ended hang.
+		timeoutSeconds: control.timeoutSeconds ?? 300,
 		recurring: true,
 	};
+}
+
+/**
+ * Attach an effect sentinel to each of our jobs.
+ *
+ * `CronJob` has no output field, so `check-loop-liveness.mjs` cannot answer
+ * "did this job do anything" from the record alone. A job declares `sentinel`
+ * — a path to an artifact — and the shell payload touches it only after the
+ * command exits clean, so the marker means exactly what Hadoop's `_SUCCESS`
+ * means: this finished, and it finished without an error.
+ *
+ * Applied as a post-pass so `toJob` stays pure. `control.command` is untouched,
+ * which keeps the six pinned command strings in the test equal to the six the
+ * product ships; only `payload` grows the marker.
+ */
+function withSentinels(jobs, dir) {
+	const ours = new Map(CONTROLS.map((control) => [control.id, control]));
+	return jobs.map((job) => {
+		const control = job && typeof job === "object" ? ours.get(job.id) : undefined;
+		if (!control) return job;
+		const sentinel = `${dir}/${job.id}.ok`;
+		return {
+			...job,
+			payload: `${control.command} && touch ${JSON.stringify(sentinel)}`,
+			sentinel,
+		};
+	});
 }
 
 /**
@@ -270,7 +301,9 @@ export function main(argv = process.argv.slice(2), controls = CONTROLS) {
 		return EXIT_MALFORMED;
 	}
 
-	const { jobs, summary } = mergeJobs(existing, controls);
+	const merged = mergeJobs(existing, controls);
+	const jobs = withSentinels(merged.jobs, dirname(file));
+	const summary = merged.summary;
 
 	if (!dryRun) {
 		try {
