@@ -16,7 +16,14 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-import { SYNTAX_CODES, parseDiagnostics, repoRootFrom } from "./excluded-parse-check.mjs";
+import {
+	SYNTAX_CODES,
+	bunCanSee,
+	bunCandidates,
+	parseDiagnostics,
+	repoRootFrom,
+	resolveBun,
+} from "./excluded-parse-check.mjs";
 
 const BUN_FORMAT = [
 	'<error file="packages/skills/business-builder/src/types/index.ts" line="101" column="75" code="TS1005">',
@@ -132,5 +139,56 @@ describe("repoRootFrom does not depend on cwd", () => {
 		} finally {
 			process.chdir(cwd);
 		}
+	});
+});
+
+/**
+ * Which bun runs the gate is not a detail. It has changed what the gate
+ * reported, twice, on this machine:
+ *
+ *   - `bun check` did not exist before 1.4.3, and the gate spawned a bare
+ *     "bun" from PATH, so on a box with two installs it ran under whichever
+ *     one PATH pointed at.
+ *   - under WSL, `homedir()` is the *Windows* home, so the candidate list
+ *     reached a Windows bun.exe that has `check` and cannot open
+ *     `/home/artale/wide/...`. Every file came back TS6053 "not found" and
+ *     the gate failed on six files that were fine.
+ *
+ * The second one is the dangerous shape: the gate reported "the checker did
+ * not run, or its output format changed", which is indistinguishable from a
+ * real failure, and the fix is a canary - the chosen bun must be able to open
+ * a file the gate is actually going to ask about.
+ */
+describe("resolving the bun that runs the checker", () => {
+	it("offers BUN_BIN first, then the running interpreter, then PATH", () => {
+		const env = { BUN_BIN: "/opt/bun/bin/bun", PATH: "/a:/b" };
+		const list = bunCandidates(env, "/usr/bin/node");
+		expect(list[0]).toBe("/opt/bun/bin/bun");
+		expect(list[1]).toBe("/usr/bin/node");
+		expect(list).toContain("/a/bun");
+		expect(list).toContain("/b/bun");
+	});
+
+	it("never offers the same path twice", () => {
+		const env = { BUN_BIN: "/opt/bun/bin/bun", PATH: "/opt/bun/bin:/x" };
+		const list = bunCandidates(env, "/opt/bun/bin/bun");
+		expect(new Set(list).size).toBe(list.length);
+	});
+
+	it("rejects a bun that cannot open the file it would be asked about", () => {
+		// A binary that exists but is not a bun cannot see anything.
+		expect(bunCanSee("/bin/false", "whatever.ts")).toBe(false);
+	});
+
+	it("rejects a checker that answers but cannot see the tree", () => {
+		// No candidate here can check anything, so resolution must end with none
+		// rather than handing back something that will fail later.
+		const r = resolveBun(
+			{ PATH: "/nonexistent-bin-dir" },
+			"/nonexistent-bin-dir/node",
+			"/tmp/x.ts",
+		);
+		expect(r.bin).toBe(null);
+		expect(r.tried.length).toBeGreaterThan(0);
 	});
 });
