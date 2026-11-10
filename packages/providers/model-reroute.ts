@@ -186,10 +186,10 @@ export function noModelAvailableMessage(missingModel: string, hasCloudKey: boole
 	const head = `No model is available to answer this. The configured model "${missingModel}" is not installed`;
 	if (hasCloudKey) {
 		// local-first-gate: fallback a message telling the person what to run; nothing is installed by it
-		return `${head}, and no other local model is installed. Pull one with \`ollama pull <model>\`, or switch to a configured cloud model.`;
+		return `${head}, and no other local model is installed. Start llama.cpp's llama-server and serve one, or switch to a configured cloud model.`;
 	}
 	// local-first-gate: fallback as above
-	return `${head}. Pull one with \`ollama pull <model>\` (for example \`ollama pull llama3.2\`), or add a cloud provider key.`;
+	return `${head}. Start llama.cpp's llama-server and serve a model, or add a cloud provider key.`;
 }
 
 /** Result of resolving a tool-capable model for an agentic turn. */
