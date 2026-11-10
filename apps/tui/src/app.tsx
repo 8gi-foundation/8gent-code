@@ -4500,6 +4500,7 @@ export function App({
 											`  ${m.ocrSpecialized ? "[OCR]" : "[VIS]"} ${m.displayName} ${m.free ? "(free)" : ""}`,
 									)
 									.join("\n")
+							// local-first-gate: optin /vision status names a model the person can pull; nothing is installed here
 							: "  None found locally. Try: ollama pull qwen2.5-vl"
 					}\n\nCommands:\n  /vision model <name>   Set default vision model\n  /vision ocr <name>     Set OCR model (or "auto")\n  /vision on|off         Enable/disable vision\n  /vision pull           Show recommended models to pull`,
 				);
@@ -4529,12 +4530,15 @@ export function App({
 				addSystemMessage("Vision set to cloud (OpenRouter). Includes free models.");
 			} else if (sub === "pull") {
 				const recommended = getRecommendedOCRModels();
+				// local-first-gate: optin /vision pull lists the models a person can pull; the person asked for the list and nothing is installed here
+				const GENERAL_VISION_PULLS = `\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`;
 				addSystemMessage(
 					`Recommended vision/OCR models to pull:\n\n${recommended
+						// local-first-gate: optin as above
 						.map((m: any) => `  ollama pull ${m.model}  ${m.description} (${m.size})`)
 						.join(
 							"\n",
-						)}\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`,
+						)}${GENERAL_VISION_PULLS}`,
 				);
 			} else {
 				addSystemMessage(
@@ -8237,6 +8241,7 @@ export function App({
 					role: "system" as const,
 					content:
 						"[No model available] No Ollama models detected.\n" +
+						// local-first-gate: fallback a notice telling the person what to run; nothing is installed by it
 						"Pull a model first: ollama pull qwen3:14b\n" +
 						"Or switch provider with /provider",
 					timestamp: new Date(),

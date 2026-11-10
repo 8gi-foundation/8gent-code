@@ -165,6 +165,7 @@ export function guidanceCopy(platform: NodeJS.Platform = process.platform): Guid
 				title: "Run a model on this machine (free, stays local)",
 				steps: [
 					install,
+					// local-first-gate: optin this is the "run a model on this machine" path; the person chose it, and it prints a command rather than running one
 					withNote(`ollama pull ${OLLAMA_RECOMMENDED.pull}`, OLLAMA_RECOMMENDED.size),
 					"In 8gent: /provider ollama",
 				],
@@ -180,6 +181,7 @@ export function guidanceCopy(platform: NodeJS.Platform = process.platform): Guid
 			},
 		],
 		compact: [
+			// local-first-gate: optin the same guidance as above, in one line, shown on request
 			[`Install Ollama (ollama.com), ollama pull ${OLLAMA_RECOMMENDED.pull}, /provider ollama`],
 			["8gent keys set openrouter, restart 8gent", "/provider openrouter, then /model auto:free"],
 		],
