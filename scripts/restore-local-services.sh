@@ -34,7 +34,7 @@ say() { printf '%s\n' "$*"; }
 have_docker_socket() { [ -S /var/run/docker.sock ]; }
 
 docker_ready() {
-	have_docker_socket && timeout 20 docker version --format '{{.Server.Version}}' >/dev/null 2>&1
+	have_docker_socket && timeout 20 /usr/bin/docker version --format '{{.Server.Version}}' >/dev/null 2>&1
 }
 
 start_docker() {
@@ -42,8 +42,8 @@ start_docker() {
 		say "docker: already up"
 		return 0
 	fi
-	say "docker: the socket is not there; Docker Desktop's WSL integration is off"
-	say "  enable it, or run scripts/restore-docker-integration.sh"
+	say "docker: the engine is not answering"
+	say "  enable Docker Desktop's WSL integration, or run scripts/restore-docker-integration.sh"
 	return 1
 }
 
@@ -59,17 +59,30 @@ start_daemon() {
 }
 
 start_runners() {
-	started=0
+	# Exactly one runner per registration. A runner that cannot find the Docker
+	# socket does NOT exit - it retries - so starting a second set leaves two
+	# runners polling under one registration, and either can take the same job.
+	# That is the double-dispatch failure again, reached from a different
+	# direction, so the restore is deterministic: stop every runner, then start
+	# one of each.
+	local stale
+	stale=$(pgrep -x forgejo-runner | tr '\n' ' ')
+	if [ -n "${stale// /}" ]; then
+		say "runners: stopping the stale ones ($(echo "$stale" | wc -w))"
+		# shellcheck disable=SC2086
+		kill $stale 2>/dev/null
+		sleep 3
+		# shellcheck disable=SC2086
+		kill -9 $stale 2>/dev/null
+	fi
 	for dir in "${RUNNER_DIRS[@]}"; do
 		[ -f "$dir/config.yml" ] || continue
 		name=$(basename "$dir")
-		tmux has-session -t "runner-$name" 2>/dev/null && continue
+		tmux kill-session -t "runner-$name" 2>/dev/null || true
 		tmux new-session -d -s "runner-$name" \
 			"cd $dir && exec ./forgejo-runner daemon -c config.yml 2>&1 | tee -a $dir/run.log"
 		say "runner-$name: started"
-		started=$((started + 1))
 	done
-	[ "$started" -eq 0 ] && say "runners: all already running"
 }
 
 report() {
@@ -78,7 +91,10 @@ report() {
 	say "tmux sessions:"
 	tmux ls 2>&1 | sed 's/^/  /'
 	say "daemon processes:  $(pgrep -f 'packages/daemon/scripts/start-local' | wc -l)"
-	say "runner processes:  $(pgrep -f 'forgejo-runner daemon -c config.yml' | wc -l)"
+	# -x matches the process NAME, so the shell wrapper around each runner is not
+	# counted as a second runner. Counting wrappers is how one registration ends
+	# up with two runners.
+	say "runner processes:  $(pgrep -x forgejo-runner | wc -l)"
 	say "runner identities:"
 	for dir in "${RUNNER_DIRS[@]}"; do
 		[ -f "$dir/run.log" ] || continue
@@ -108,10 +124,13 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 if ! start_docker; then
-	report
-	exit 1
+	# The daemon does not need Docker - it runs the scheduled controls and serves
+	# the gateway. Only the runners' container executor does. So this is a
+	# warning, not a reason to leave the daemon down too.
+	say "  (continuing: the daemon does not need Docker, the runners do)"
 fi
 start_daemon
 start_runners
 sleep 12
 report
+exit 0
