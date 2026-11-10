@@ -43,18 +43,32 @@ export interface RenderOptions {
 	harness: "claude" | "prompt";
 	/** Only render these names, when given. */
 	only?: string[];
+	/** Compare with what is on disk instead of writing. */
+	check?: boolean;
 }
 
 export interface RenderResult {
 	written: string[];
 	skipped: string[];
+	/** In --check mode: the rendered files that do NOT match what is on disk. */
+	stale: string[];
 }
 
-/** Render the command families. Returns what was written and what was skipped. */
+/**
+ * Render the command families. Returns what was written and what was skipped.
+ *
+ * In `check` mode nothing is written: each rendered file is compared with what
+ * is on disk and the stale ones are named. A copy that has drifted from the
+ * canonical source is invisible otherwise - the file on disk is a perfectly good
+ * command, just not the one the repo says it is.
+ *
+ * Line endings are not content: a Windows checkout has CRLF and the renderer
+ * writes LF, so the comparison ignores them.
+ */
 export function renderCommands(opts: RenderOptions): RenderResult {
-	const result: RenderResult = { written: [], skipped: [] };
+	const result: RenderResult = { written: [], skipped: [], stale: [] };
 	if (!existsSync(opts.from)) throw new Error(`no skills directory at ${opts.from}`);
-	if (!existsSync(opts.out)) mkdirSync(opts.out, { recursive: true });
+	if (!opts.check && !existsSync(opts.out)) mkdirSync(opts.out, { recursive: true });
 	for (const entry of readdirSync(opts.from, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
 		const name = entry.name;
@@ -71,6 +85,16 @@ export function renderCommands(opts: RenderOptions): RenderResult {
 		const skill = parseSkill(readFileSync(source, "utf8"));
 		const text = opts.harness === "claude" ? renderClaudeCommand(skill) : renderPlainPrompt(skill);
 		const dest = join(opts.out, `${name}.md`);
+		if (opts.check) {
+			if (!existsSync(dest)) {
+				result.stale.push(`${name} (missing)`);
+			} else if (
+				readFileSync(dest, "utf8").replace(/\r\n/g, "\n") !== text.replace(/\r\n/g, "\n")
+			) {
+				result.stale.push(`${name} (differs)`);
+			}
+			continue;
+		}
 		writeFileSync(dest, text, "utf8");
 		result.written.push(dest);
 	}
@@ -82,16 +106,18 @@ function main(argv: string[]): number {
 	let out = "";
 	let harness: "claude" | "prompt" = "claude";
 	let only: string[] | undefined;
+	let check = false;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "--from") from = resolve(argv[++i] ?? "");
 		else if (arg === "--out") out = resolve(argv[++i] ?? "");
 		else if (arg === "--harness") harness = (argv[++i] ?? "") as "claude" | "prompt";
 		else if (arg === "--only") only = (argv[++i] ?? "").split(",").filter(Boolean);
+		else if (arg === "--check") check = true;
 		else {
 			console.error(`render-commands: unknown argument ${arg}`);
 			console.error(
-				"usage: render-commands.ts --out <dir> [--from <dir>] [--harness claude|prompt] [--only a,b]",
+				"usage: render-commands.ts --out <dir> [--from <dir>] [--harness claude|prompt] [--only a,b] [--check]",
 			);
 			return 2;
 		}
@@ -105,7 +131,18 @@ function main(argv: string[]): number {
 		return 2;
 	}
 	try {
-		const result = renderCommands({ from, out, harness, only });
+		const result = renderCommands({ from, out, harness, only, check });
+		if (check) {
+			if (result.stale.length > 0) {
+				console.error(
+					`render-commands: ${result.stale.length} of the rendered commands are stale:`,
+				);
+				for (const name of result.stale) console.error(`  ${name}`);
+				return 1;
+			}
+			console.log(`render-commands: every command in ${out} matches the canonical source`);
+			return 0;
+		}
 		console.log(`render-commands: ${result.written.length} written to ${out} (${harness})`);
 		if (result.skipped.length > 0) console.log(`render-commands: ${result.skipped.length} skipped`);
 		return 0;
