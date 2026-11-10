@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { COMMAND_FAMILIES } from "../../../scripts/render-commands.js";
+import { COMMAND_FAMILIES, renderCommands } from "../../../scripts/render-commands.js";
 import { parseSkill, renderArguments, renderClaudeCommand, renderPlainPrompt } from "./render.js";
 
 const CANONICAL = `---
@@ -110,5 +110,53 @@ describe("a plain prompt", () => {
 describe("the families", () => {
 	it("are the four the repo ships", () => {
 		expect(COMMAND_FAMILIES).toEqual(["8dw", "8mad", "8si", "8stack"]);
+	});
+});
+
+describe("the drift check", () => {
+	it("names a copy that no longer matches the canonical source", () => {
+		const dir = mkdtempSync(join(tmpdir(), "render-check-"));
+		try {
+			const from = join(dir, "skills");
+			mkdirSync(join(from, "8mad"), { recursive: true });
+			writeFileSync(join(from, "8mad", "SKILL.md"), CANONICAL);
+			const out = join(dir, "out");
+			mkdirSync(out, { recursive: true });
+
+			// Nothing written yet: the copy is missing.
+			let result = renderCommands({ from, out, harness: "claude", check: true });
+			expect(result.stale).toEqual(["8mad (missing)"]);
+
+			// Written and current: clean.
+			writeFileSync(join(out, "8mad.md"), renderClaudeCommand(parseSkill(CANONICAL)));
+			result = renderCommands({ from, out, harness: "claude", check: true });
+			expect(result.stale).toEqual([]);
+
+			// Edited behind the canonical source's back: stale.
+			writeFileSync(join(out, "8mad.md"), "hand-edited and no longer the same command");
+			result = renderCommands({ from, out, harness: "claude", check: true });
+			expect(result.stale).toEqual(["8mad (differs)"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not count a CRLF copy as stale", () => {
+		const dir = mkdtempSync(join(tmpdir(), "render-crlf-"));
+		try {
+			const from = join(dir, "skills");
+			mkdirSync(join(from, "8mad"), { recursive: true });
+			writeFileSync(join(from, "8mad", "SKILL.md"), CANONICAL);
+			const out = join(dir, "out");
+			mkdirSync(out, { recursive: true });
+			writeFileSync(
+				join(out, "8mad.md"),
+				renderClaudeCommand(parseSkill(CANONICAL)).replace(/\n/g, "\r\n"),
+			);
+			const result = renderCommands({ from, out, harness: "claude", check: true });
+			expect(result.stale).toEqual([]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
