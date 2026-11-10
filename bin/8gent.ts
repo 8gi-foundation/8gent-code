@@ -2119,6 +2119,7 @@ async function chatCommand(args: string[]) {
 	if (!resolvedModel) {
 		const errMsg =
 			choice.provider === "ollama"
+				// local-first-gate: fallback an error message telling the person what to run; nothing is installed by it
 				? "No Ollama models available. Pull a model first: ollama pull qwen3:14b"
 				: await noModelNotice(choice.provider, modelError);
 		if (isJson) {
