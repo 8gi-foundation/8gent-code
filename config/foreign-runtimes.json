@@ -242,7 +242,7 @@
 				".py"
 			],
 			"status": "live",
-			"reason": "Two real Python subsystems: the packages/eyes/marlin sidecar (imported and spawned by TypeScript) and packages/kernel/train_lora.py, which is invoked by local-trainer.ts and scripts/nightly-train.ts.",
+			"reason": "Four Python surfaces: the packages/eyes/marlin sidecar (imported and spawned by TypeScript), packages/kernel/train_lora.py (invoked by local-trainer.ts and scripts/nightly-train.ts), the packages/decide/serve-8j judge backend (referenced by packages/decide/backends/eightj.ts), and the benchmarks/harbor_adapter research harness (eight_agent.py has no call site in the tree; the two __init__.py markers are empty and their recorded call sites are basename matches).",
 			"fileCount": 30,
 			"totalLines": 4237,
 			"files": [
@@ -594,6 +594,11 @@
 			"path": "packages/eyes/marlin/marlin_sidecar/protocol.py, packages/eyes/marlin/tests/test_protocol.py, packages/kernel/train_lora.py",
 			"declares": "packages/decide/eval/locate-queries-prose.json and packages/decide/eval/results/2026-09-28-locate-*.json",
 			"why": "recorded eval output that happens to contain these filenames (e.g. locate-semantic.json:1097 lists \"packages/eyes/marlin/tests/test_protocol.py\"). Historical run records, not live references."
+		},
+		{
+			"path": "benchmarks/__init__.py, benchmarks/harbor_adapter/__init__.py",
+			"declares": "packages/permissions/s1-inline-python.test.ts, packages/permissions/s1-run-own-script.test.ts, packages/voice/neural.test.ts, docs/research/claw-code-harness-patterns.md and the decide/eval *.json records",
+			"why": "the basename is `__init__.py`, and the mandated grep matches it in any file that imports or names a Python package - neither of these files is a Python package that anything in the repo imports. Both are empty (0 lines). Every recorded call site here is a coincidence of the filename, not an invocation."
 		}
 	],
 	"reconciliation": [
