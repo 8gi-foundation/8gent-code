@@ -32,6 +32,13 @@ function ok(args: string[]): string {
 	return out;
 }
 
+/** Create a task and claim it, which is what every later command needs. */
+function claimed(id = "t1", worker = "worker-a"): string {
+	ok(["create", id, "--title", "a task"]);
+	ok(["claim", id, "--worker", worker]);
+	return id;
+}
+
 describe("the spine writes and reads", () => {
 	it("creates, shows and lists a task", () => {
 		ok(["create", "t1", "--title", "a task", "--source", "#7"]);
@@ -49,67 +56,107 @@ describe("the spine writes and reads", () => {
 	});
 
 	it("walks the pipeline and records each move", () => {
-		ok(["create", "t1", "--title", "a task"]);
+		const id = claimed();
 		for (const to of ["spec", "build", "gate", "review", "approve", "done"]) {
-			ok(["advance", "t1", "--to", to]);
+			ok(["advance", id, "--to", to, "--by", "worker-a"]);
 		}
-		const { code, out } = run(["show", "t1", "--json"]);
+		const { code, out } = run(["show", id, "--json"]);
 		expect(code).toBe(0);
 		const job = JSON.parse(out);
 		expect(job.state).toBe("done");
-		expect(job.history.length).toBe(7);
+		expect(job.history.length).toBe(8);
 	});
 
 	it("refuses an illegal move and says what was allowed", () => {
-		ok(["create", "t1", "--title", "a task"]);
-		const { code, out } = run(["advance", "t1", "--to", "review"]);
+		const id = claimed();
+		const { code, out } = run(["advance", id, "--to", "review", "--by", "worker-a"]);
 		expect(code).toBe(3);
 		expect(out).toContain("not a legal move");
 		expect(out).toContain("allowed");
 	});
 
 	it("records cost per model", () => {
-		ok(["create", "t1", "--title", "a task"]);
-		ok(["cost", "t1", "--model", "qwen3.8:27b-mlx", "--usd", "0.25"]);
-		ok(["cost", "t1", "--model", "qwen3.8:27b-mlx", "--usd", "0.75"]);
-		const job = JSON.parse(ok(["show", "t1", "--json"]));
+		const id = claimed();
+		ok(["cost", id, "--model", "qwen3.8:27b-mlx", "--usd", "0.25", "--by", "worker-a"]);
+		ok(["cost", id, "--model", "qwen3.8:27b-mlx", "--usd", "0.75", "--by", "worker-a"]);
+		const job = JSON.parse(ok(["show", id, "--json"]));
 		expect(job.cost.by_model["qwen3.8:27b-mlx"]).toBe(1);
 		expect(job.cost.total_usd).toBe(1);
 	});
 
 	it("appends review rounds", () => {
-		ok(["create", "t1", "--title", "a task"]);
-		ok(["round", "t1", "--reviewer", "haiku", "--verdict", "fail", "--finding", "readability gap"]);
-		ok(["round", "t1", "--reviewer", "haiku", "--verdict", "pass"]);
-		const job = JSON.parse(ok(["show", "t1", "--json"]));
+		const id = claimed();
+		ok([
+			"round",
+			id,
+			"--reviewer",
+			"haiku",
+			"--verdict",
+			"fail",
+			"--finding",
+			"readability gap",
+			"--by",
+			"worker-a",
+		]);
+		ok(["round", id, "--reviewer", "haiku", "--verdict", "pass", "--by", "worker-a"]);
+		const job = JSON.parse(ok(["show", id, "--json"]));
 		expect(job.rounds.length).toBe(2);
 		expect(job.rounds[0].round).toBe(1);
 		expect(job.rounds[1].round).toBe(2);
 	});
 
 	it("blocks a task on a question and releases it when answered", () => {
-		ok(["create", "t1", "--title", "a task"]);
-		ok(["ask", "t1", "--question", "which font?", "--reason", "ambiguous"]);
-		const { code, out } = run(["advance", "t1", "--to", "spec"]);
+		const id = claimed();
+		ok(["ask", id, "--question", "which font?", "--reason", "ambiguous", "--by", "worker-a"]);
+		const blocked = run(["advance", id, "--to", "spec", "--by", "worker-a"]);
+		expect(blocked.code).toBe(3);
+		expect(blocked.out).toContain("waiting on a person");
+		ok(["answer", id, "--answer", "whatever", "--by", "worker-a"]);
+		ok(["advance", id, "--to", "spec", "--by", "worker-a"]);
+	});
+});
+
+describe("the claim gates every mutation", () => {
+	it("refuses a move by a worker that does not hold the claim", () => {
+		const id = claimed();
+		const { code, out } = run(["advance", id, "--to", "spec", "--by", "worker-b"]);
 		expect(code).toBe(3);
-		expect(out).toContain("waiting on a person");
-		ok(["answer", "t1", "--answer", "whatever", "--by", "james"]);
-		ok(["advance", "t1", "--to", "spec"]);
+		expect(out).toContain("not by worker-b");
+	});
+
+	it("refuses a move on a task nobody has claimed", () => {
+		ok(["create", "t1", "--title", "a task"]);
+		const { code, out } = run(["advance", "t1", "--to", "spec", "--by", "worker-a"]);
+		expect(code).toBe(3);
+		expect(out).toContain("is not claimed");
+	});
+
+	it("refuses a review round, a question and a cost from the wrong worker", () => {
+		const id = claimed();
+		expect(
+			run(["round", id, "--reviewer", "r", "--verdict", "pass", "--by", "worker-b"]).code,
+		).toBe(3);
+		expect(run(["ask", id, "--question", "q", "--reason", "r", "--by", "worker-b"]).code).toBe(3);
+		expect(run(["cost", id, "--model", "m", "--usd", "1", "--by", "worker-b"]).code).toBe(3);
+	});
+
+	it("requires --by, because a lock with an implicit identity is advisory", () => {
+		const id = claimed();
+		const { code, out } = run(["advance", id, "--to", "spec"]);
+		expect(code).toBe(2);
+		expect(out).toContain("--by is required");
 	});
 });
 
 describe("the claim is the lock", () => {
 	it("records the claim and releases it", () => {
-		ok(["create", "t1", "--title", "a task"]);
-		const claimed = ok(["claim", "t1", "--worker", "worker-a"]);
-		expect(claimed).toContain("claimed by worker-a");
-		const released = ok(["release", "t1"]);
-		expect(released).not.toContain("claimed by");
+		const id = claimed();
+		expect(ok(["show", id])).toContain("claimed by worker-a");
+		expect(ok(["release", id])).not.toContain("claimed by");
 	});
 
 	it("refuses a second worker while the first holds it", () => {
-		ok(["create", "t1", "--title", "a task"]);
-		ok(["claim", "t1", "--worker", "worker-a"]);
+		claimed();
 		const { code, out } = run(["claim", "t1", "--worker", "worker-b"]);
 		expect(code).toBe(3);
 		expect(out).toContain("cannot be claimed");

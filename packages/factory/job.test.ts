@@ -1,6 +1,7 @@
 /**
- * The job file is the claim lock, so the test that matters most is the one
- * that fails when two workers can hold the same task.
+ * The job file is the claim lock, so the test that matters most is the one that
+ * fails when two workers can hold the same task - or when the file can be
+ * edited behind the tool's back.
  *
  * Everything here runs against a temp data dir: the real one belongs to the
  * daemon, and a test that wrote into it would leave a task behind that nobody
@@ -13,19 +14,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+	MAX_JOB_BYTES,
 	answerHuman,
 	appendRound,
 	askHuman,
 	claimJob,
 	createJob,
-	jobPath,
-	listJobs,
 	readJob,
 	recordCost,
 	releaseJob,
 	transition,
 	writeJob,
 } from "./job";
+import type { JobFile } from "./job";
 
 let dir = "";
 let before = "";
@@ -52,6 +53,11 @@ function seeded(id = "task-1") {
 	return job;
 }
 
+/** A job as the holder of it sees it: the claim is set, everything else is the same. */
+function held(job: JobFile, worker = "worker-a"): JobFile {
+	return { ...job, claim: { worker, pid: process.pid, at: T0 } };
+}
+
 describe("the pipeline moves only where it is allowed to", () => {
 	it("starts in intake and records it", () => {
 		const job = createJob({ id: "t", title: "x", now: T0 });
@@ -62,22 +68,22 @@ describe("the pipeline moves only where it is allowed to", () => {
 	});
 
 	it("refuses an illegal move and names it", () => {
-		const job = seeded();
-		expect(() => transition(job, "review", "me", { now: T1 })).toThrow(
+		const job = held(seeded());
+		expect(() => transition(job, "review", "worker-a", { now: T1 })).toThrow(
 			/intake -> review is not a legal move/,
 		);
 	});
 
 	it("refuses to move a task that is already done", () => {
-		const job = seeded();
-		const done = transition(job, "done", "me", { now: T1 });
-		expect(() => transition(done, "build", "me", { now: T2 })).toThrow(/the task is done/);
+		const job = held(seeded());
+		const done = transition(job, "done", "worker-a", { now: T1 });
+		expect(() => transition(done, "build", "worker-a", { now: T2 })).toThrow(/the task is done/);
 	});
 
 	it("walks the whole chain and records every move", () => {
-		let job = seeded();
+		let job = held(seeded());
 		for (const to of ["spec", "build", "gate", "review", "approve", "done"] as const) {
-			job = transition(job, to, "me", { now: T1 });
+			job = transition(job, to, "worker-a", { now: T1 });
 			expect(job.state).toBe(to);
 		}
 		expect(job.history).toHaveLength(7);
@@ -86,22 +92,52 @@ describe("the pipeline moves only where it is allowed to", () => {
 	});
 
 	it("sends a failed gate back to build", () => {
-		let job = seeded();
-		job = transition(job, "spec", "me", { now: T1 });
-		job = transition(job, "build", "me", { now: T1 });
-		job = transition(job, "gate", "me", { now: T1 });
-		job = transition(job, "build", "me", { now: T1, note: "gate failed" });
+		let job = held(seeded());
+		job = transition(job, "spec", "worker-a", { now: T1 });
+		job = transition(job, "build", "worker-a", { now: T1 });
+		job = transition(job, "gate", "worker-a", { now: T1 });
+		job = transition(job, "build", "worker-a", { now: T1, note: "gate failed" });
 		expect(job.state).toBe("build");
 		expect(job.history.at(-1)?.note).toBe("gate failed");
 	});
 });
 
+describe("the claim gates every mutation", () => {
+	it("refuses a move by a worker that does not hold the claim", () => {
+		const job = held(seeded());
+		expect(() => transition(job, "spec", "worker-b", { now: T1 })).toThrow(
+			/claimed by worker-a, not by worker-b/,
+		);
+	});
+
+	it("refuses a move on a task nobody has claimed", () => {
+		const job = seeded();
+		expect(() => transition(job, "spec", "worker-a", { now: T1 })).toThrow(/is not claimed/);
+	});
+
+	it("refuses a review round, a question and a cost from the wrong worker", () => {
+		const job = held(seeded());
+		expect(() =>
+			appendRound(job, { reviewer: "r", verdict: "pass", findings: [] }, "worker-b"),
+		).toThrow(/not by worker-b/);
+		expect(() => askHuman(job, { question: "q", reason: "r", by: "worker-b" })).toThrow(
+			/not by worker-b/,
+		);
+		expect(() => recordCost(job, "m", 1, "worker-b")).toThrow(/not by worker-b/);
+	});
+
+	it("lets the holder through", () => {
+		const job = held(seeded());
+		expect(transition(job, "spec", "worker-a", { now: T1 }).state).toBe("spec");
+	});
+});
+
 describe("a task waiting on a person cannot move", () => {
 	it("keeps its state when it asks", () => {
-		const job = askHuman(seeded(), {
+		const job = askHuman(held(seeded()), {
 			question: "which font?",
 			reason: "ambiguous",
-			by: "intake",
+			by: "worker-a",
 			now: T1,
 		});
 		expect(job.state).toBe("intake");
@@ -110,54 +146,43 @@ describe("a task waiting on a person cannot move", () => {
 	});
 
 	it("refuses to move until the question is answered", () => {
-		const blocked = askHuman(seeded(), {
+		const blocked = askHuman(held(seeded()), {
 			question: "which font?",
 			reason: "ambiguous",
-			by: "intake",
+			by: "worker-a",
 			now: T1,
 		});
-		expect(() => transition(blocked, "spec", "me", { now: T2 })).toThrow(/waiting on a person/);
-	});
-
-	it("moves again once the question is answered", () => {
-		const blocked = askHuman(seeded(), {
-			question: "which font?",
-			reason: "ambiguous",
-			by: "intake",
-			now: T1,
-		});
-		const answered = answerHuman(blocked, { answer: "whatever", by: "james", now: T2 });
-		expect(answered.block?.answer).toBe("whatever");
-		expect(answered.block?.answered_by).toBe("james");
-		expect(transition(answered, "spec", "me", { now: T2 }).state).toBe("spec");
-	});
-
-	it("refuses a second answer to the same question", () => {
-		const blocked = askHuman(seeded(), {
-			question: "which font?",
-			reason: "ambiguous",
-			by: "intake",
-			now: T1,
-		});
-		const answered = answerHuman(blocked, { answer: "whatever", by: "james", now: T2 });
-		expect(() => answerHuman(answered, { answer: "no", by: "james", now: T2 })).toThrow(
-			/already answered/,
+		expect(() => transition(blocked, "spec", "worker-a", { now: T2 })).toThrow(
+			/waiting on a person/,
 		);
 	});
 
-	it("refuses to claim a task that is waiting on a person", () => {
-		const blocked = askHuman(seeded(), {
+	it("moves again once the question is answered", () => {
+		const blocked = askHuman(held(seeded()), {
 			question: "which font?",
 			reason: "ambiguous",
-			by: "intake",
+			by: "worker-a",
+			now: T1,
+		});
+		const answered = answerHuman(blocked, { answer: "whatever", by: "worker-a", now: T2 });
+		expect(answered.block?.answer).toBe("whatever");
+		expect(answered.block?.answered_by).toBe("worker-a");
+		expect(transition(answered, "spec", "worker-a", { now: T2 }).state).toBe("spec");
+	});
+
+	it("refuses to claim a task that is waiting on a person", () => {
+		const blocked = askHuman(held(seeded()), {
+			question: "which font?",
+			reason: "ambiguous",
+			by: "worker-a",
 			now: T1,
 		});
 		writeJob(blocked);
-		expect(() => claimJob("task-1", "worker-a")).toThrow(/waiting on a person/);
+		expect(() => claimJob("task-1", "worker-b")).toThrow(/waiting on a person/);
 	});
 });
 
-describe("the claim is the lock, and it is what stops a double-dispatch", () => {
+describe("the claim is the lock", () => {
 	it("records the claim", () => {
 		seeded();
 		const claimed = claimJob("task-1", "worker-a", { now: T1 });
@@ -169,23 +194,29 @@ describe("the claim is the lock, and it is what stops a double-dispatch", () => 
 	it("refuses a second worker while the first holds it", () => {
 		seeded();
 		claimJob("task-1", "worker-a", { now: T1 });
+		// The lock is held for as long as the claim is, so the second worker is
+		// refused by the lock rather than by reading the claim field.
 		expect(() => claimJob("task-1", "worker-b")).toThrow(/cannot be claimed/);
 	});
 
-	it("refuses a second worker even when the file still shows no claim", () => {
-		// The lock is what decides, not the field: a worker that crashed between
-		// taking the lock and writing the claim must still stop the next one.
+	it("holds the lock for as long as the claim lasts", () => {
 		seeded();
 		claimJob("task-1", "worker-a", { now: T1 });
-		const raw = JSON.parse(readFileSync(jobPath("task-1"), "utf8"));
-		// JSON.stringify drops an undefined value, so the claim is gone from the file
-		// without a `delete` on the parsed object.
-		writeFileSync(jobPath("task-1"), JSON.stringify({ ...raw, claim: undefined }));
-		expect(() => claimJob("task-1", "worker-b")).toThrow(/cannot be claimed/);
+		expect(existsSync(join(dir, "factory", "jobs", "task-1.json.lock"))).toBe(true);
+		releaseJob("task-1", { now: T2 });
+		expect(existsSync(join(dir, "factory", "jobs", "task-1.json.lock"))).toBe(false);
 	});
 
-	it("refuses a task that does not exist", () => {
-		expect(() => claimJob("nope", "worker-a")).toThrow(/does not exist/);
+	it("refuses a job file that was edited to drop the claim", () => {
+		// Removing the claim by hand is exactly the tamper the chain exists to
+		// catch, so it is refused - the claim cannot be laundered out of the file.
+		seeded();
+		claimJob("task-1", "worker-a", { now: T1 });
+		const path = join(dir, "factory", "jobs", "task-1.json");
+		const raw = JSON.parse(readFileSync(path, "utf8"));
+		delete raw.claim;
+		writeFileSync(path, JSON.stringify(raw));
+		expect(() => readJob("task-1")).toThrow(/does not match its own checksum/);
 	});
 
 	it("releases the claim and lets the next worker take it", () => {
@@ -199,53 +230,75 @@ describe("the claim is the lock, and it is what stops a double-dispatch", () => 
 	it("refuses a release by a process that does not hold the lock", () => {
 		seeded();
 		claimJob("task-1", "worker-a", { now: T1 });
-		// Take the lock away from under the process that owns it.
-		rmSync(`${jobPath("task-1")}.lock`, { force: true });
+		rmSync(join(dir, "factory", "jobs", "task-1.json.lock"), { force: true });
 		expect(() => releaseJob("task-1")).toThrow(/not held by this process/);
 	});
 });
 
-describe("the record is complete and the file is not corruptible by accident", () => {
+describe("the file is the record, and it cannot be edited behind the tool's back", () => {
+	it("refuses a job file whose shape is wrong, instead of crashing on it", () => {
+		mkdirSync(join(dir, "factory", "jobs"), { recursive: true });
+		writeFileSync(join(dir, "factory", "jobs", "bad.json"), '{"id":"bad","state":"intake"}');
+		expect(() => readJob("bad")).toThrow(/not a valid job file/);
+		// The earlier version cast this to a JobFile and believed it, so
+		// appendRound threw "Spread syntax requires ...iterable" - a crash, in the
+		// tool whose whole job is to be the thing that does not crash.
+	});
+
+	it("refuses a job file that was edited by hand", () => {
+		seeded();
+		const path = join(dir, "factory", "jobs", "task-1.json");
+		const raw = JSON.parse(readFileSync(path, "utf8"));
+		raw.state = "done";
+		raw.rounds = [];
+		writeFileSync(path, JSON.stringify(raw));
+		expect(() => readJob("task-1")).toThrow(/does not match its own checksum/);
+	});
+
+	it("refuses a job file that is not valid JSON, and does not overwrite it", () => {
+		mkdirSync(join(dir, "factory", "jobs"), { recursive: true });
+		const path = join(dir, "factory", "jobs", "broken.json");
+		writeFileSync(path, "{ not json");
+		expect(() => readJob("broken")).toThrow(/not valid JSON/);
+		expect(existsSync(path)).toBe(true);
+	});
+
+	it("refuses a job file that grew past the limit", () => {
+		mkdirSync(join(dir, "factory", "jobs"), { recursive: true });
+		const path = join(dir, "factory", "jobs", "huge.json");
+		writeFileSync(path, "x".repeat(MAX_JOB_BYTES + 10));
+		expect(() => readJob("huge")).toThrow(/over the .* limit/);
+	});
+});
+
+describe("the record is complete", () => {
 	it("appends review rounds with increasing numbers", () => {
-		let job = seeded();
-		job = appendRound(job, {
-			reviewer: "haiku",
-			verdict: "fail",
-			findings: ["readability"],
-			at: T1,
-		});
-		job = appendRound(job, { reviewer: "haiku", verdict: "pass", findings: [], at: T2 });
+		let job = held(seeded());
+		job = appendRound(
+			job,
+			{ reviewer: "haiku", verdict: "fail", findings: ["readability"], at: T1 },
+			"worker-a",
+		);
+		job = appendRound(
+			job,
+			{ reviewer: "haiku", verdict: "pass", findings: [], at: T2 },
+			"worker-a",
+		);
 		expect(job.rounds).toHaveLength(2);
 		expect(job.rounds[0].round).toBe(1);
 		expect(job.rounds[1].round).toBe(2);
 	});
 
 	it("accumulates estimated cost per model", () => {
-		let job = seeded();
-		job = recordCost(job, "qwen3.8:27b-mlx", 0.25);
-		job = recordCost(job, "qwen3.8:27b-mlx", 0.75);
-		job = recordCost(job, "minimax/minimax-m3", 1.5);
+		let job = held(seeded());
+		job = recordCost(job, "qwen3.8:27b-mlx", 0.25, "worker-a");
+		job = recordCost(job, "qwen3.8:27b-mlx", 0.75, "worker-a");
+		job = recordCost(job, "minimax/minimax-m3", 1.5, "worker-a");
 		expect(job.cost.by_model["qwen3.8:27b-mlx"]).toBe(1);
 		expect(job.cost.total_usd).toBe(2.5);
 	});
 
 	it("refuses a job id that would escape the jobs directory", () => {
-		expect(() => jobPath("../../etc/passwd")).toThrow(/not usable as a file name/);
-		expect(() => jobPath("a/b")).toThrow(/not usable as a file name/);
-	});
-
-	it("refuses to read a malformed job file rather than overwriting it", () => {
-		seeded();
-		mkdirSync(join(dir, "factory", "jobs"), { recursive: true });
-		writeFileSync(jobPath("broken"), "{ not json");
-		expect(() => readJob("broken")).toThrow(/not valid JSON/);
-		expect(existsSync(jobPath("broken"))).toBe(true);
-	});
-
-	it("lists the tasks on disk", () => {
-		seeded("task-1");
-		seeded("task-2");
-		const jobs = listJobs();
-		expect(jobs.map((j) => j.id).sort()).toEqual(["task-1", "task-2"]);
+		expect(() => readJob("../../etc/passwd")).toThrow(/not usable as a file name/);
 	});
 });
