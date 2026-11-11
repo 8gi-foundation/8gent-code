@@ -88,14 +88,44 @@ export const FORBIDDEN_OPTIONS = [
  */
 export function parseLabels(text) {
 	const labels = [];
-	for (const line of text.split("\n")) {
+	const lines = text.split("\n");
+
+	// When the config has a `labels:` block, only that block is read: a step
+	// named `- name: Checkout` is not a label. With no block, every list item
+	// is taken, which is the lenient reading a bare config file needs.
+	const blockStart = lines.findIndex((line) => /^\s*labels:\s*$/.test(line));
+	const hasBlock = blockStart >= 0;
+	const block = [];
+	if (hasBlock) {
+		for (let i = blockStart + 1; i < lines.length; i += 1) {
+			const line = lines[i];
+			if (/^\s*-\s/.test(line)) {
+				block.push(line);
+				continue;
+			}
+			if (line.trim() === "") continue;
+			break;
+		}
+	}
+	const source = hasBlock ? block : lines;
+
+	for (const line of source) {
 		const container = /^\s*-\s*([A-Za-z0-9_.-]+):\s*([A-Za-z0-9]+):\/\/\s*(.+?)\s*$/.exec(line);
 		if (container) {
 			labels.push({ name: container[1], executor: container[2], image: container[3] });
 			continue;
 		}
 		const other = /^\s*-\s*([A-Za-z0-9_.-]+):\s*([A-Za-z0-9]+)\s*$/.exec(line);
-		if (other) labels.push({ name: other[1], executor: other[2], image: "" });
+		if (other) {
+			labels.push({ name: other[1], executor: other[2], image: "" });
+			continue;
+		}
+		// A list item in a labels block that matches neither shape is a label
+		// the checker cannot read. It is reported, not skipped: an axis the
+		// record cannot answer is unmeasured, never healthy.
+		if (hasBlock && /^\s*-\s/.test(line)) {
+			labels.push({ name: line.trim(), executor: "", image: "", unreadable: true });
+		}
 	}
 	return labels;
 }
@@ -155,11 +185,19 @@ export function localImages(restoreText) {
 export function judgeConfig(name, text, local) {
 	const findings = [];
 	for (const label of parseLabels(text)) {
+		if (label.unreadable) {
+			findings.push({
+				config: name,
+				kind: "unreadable-label",
+				detail: `cannot read the label "${label.name}"; a label this checker cannot read is not one it may ignore`,
+			});
+			continue;
+		}
 		if (label.executor !== "docker") {
 			findings.push({
 				config: name,
 				kind: "host-executor",
-				detail: `"${label.name}" uses the ${label.executor} executor; a host job can read the runner's own secret`,
+				detail: `"${label.name}" uses the ${label.executor} executor, not the container one`,
 			});
 		}
 		if (!isPinnedImage(label.image, local) && label.image !== "") {
