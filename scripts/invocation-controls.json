@@ -11,14 +11,18 @@
 			"file": "scripts/check-coupling-rules.mjs",
 			"kind": "entrypoint",
 			"$comment": "ci.yml runs `bun run check:coupling`, which is this file's package.json script name. The workflow never spells the filename, so without this alias the gate that holds the layering reads as unwired.",
-			"aliases": ["check:coupling"]
+			"aliases": [
+				"check:coupling"
+			]
 		},
 		{
 			"name": "excluded-parse-check.mjs",
 			"file": "scripts/excluded-parse-check.mjs",
 			"kind": "entrypoint",
 			"$comment": "ci.yml runs `bun run preflight:parse`, which is this file's package.json script name. The workflow never spells the filename, so without this alias the one gate ci.yml runs on every commit reads as unwired.",
-			"aliases": ["preflight:parse"]
+			"aliases": [
+				"preflight:parse"
+			]
 		},
 		{
 			"name": "preflight:parse",
@@ -49,6 +53,56 @@
 			"name": "parseDiagnostics",
 			"file": "scripts/excluded-parse-check.mjs",
 			"kind": "symbol"
+		},
+		{
+			"name": "check-bundle-versions.ts",
+			"file": "scripts/check-bundle-versions.ts",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "check-ci-capabilities.mjs",
+			"file": "scripts/check-ci-capabilities.mjs",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "check-foreign-runtimes.mjs",
+			"file": "scripts/check-foreign-runtimes.mjs",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "check-invocations.mjs",
+			"file": "scripts/check-invocations.mjs",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "check-loop-liveness.mjs",
+			"file": "scripts/check-loop-liveness.mjs",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "check-plugin-conformance.ts",
+			"file": "scripts/check-plugin-conformance.ts",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "check-runner-boundary.mjs",
+			"file": "scripts/check-runner-boundary.mjs",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "daemon-attach-check.mjs",
+			"file": "scripts/daemon-attach-check.mjs",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "local-first-gate.ts",
+			"file": "scripts/local-first-gate.ts",
+			"kind": "entrypoint"
+		},
+		{
+			"name": "verify-presets.ts",
+			"file": "scripts/verify-presets.ts",
+			"kind": "entrypoint"
 		}
 	]
 }
