@@ -1,0 +1,127 @@
+/**
+ * The runner-boundary audit must be able to fail.
+ *
+ * `scripts/restore-local-services.sh --check` is the only thing that compares
+ * a runner's configuration on the machine with the one the repository
+ * declares. Before this suite it printed "DIFFERS from the repo" and "WORLD
+ * READABLE" and then exited 0 whatever it had found - so to anything that
+ * reads an exit code, a machine that had drifted was indistinguishable from
+ * a machine that had not.
+ *
+ * The audit is a shell script with hardcoded paths, so the suite copies it,
+ * points the copy at a temporary runner directory, and runs the copy. The
+ * repository's real configs and the real runners are never touched.
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const REPO = join(import.meta.dir, "..");
+const SCRIPT = join(REPO, "scripts", "restore-local-services.sh");
+const CONFIG_DIR = join(REPO, "ci", "runner", "configs");
+
+const dirs = [];
+
+afterEach(() => {
+	while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true });
+});
+
+/**
+ * A copy of the audit, pointed at a temporary runner directory.
+ *
+ * The runner directory is replaced wholesale and the docker-socket probe is
+ * stubbed: the socket's presence is a property of the host the runners live
+ * on, and the machine running this suite is not that host.
+ */
+function auditCopy() {
+	const root = mkdtempSync(join(tmpdir(), "runner-audit-"));
+	dirs.push(root);
+	const runnerDir = join(root, "runner-ship");
+	mkdirSync(runnerDir, { recursive: true });
+
+	let text = readFileSync(SCRIPT, "utf8");
+	text = text.replace(
+		/RUNNER_DIRS=\(\n(?:[^\n]*\n)*?\)/,
+		`RUNNER_DIRS=(\n\t${runnerDir}\n)`,
+	);
+	text = text.replace(
+		/have_docker_socket\(\) \{[^}]*\}/,
+		"have_docker_socket() { return 0; }",
+	);
+	const script = join(root, "restore.sh");
+	writeFileSync(script, text, { mode: 0o755 });
+	return { script, runnerDir };
+}
+
+/** Run the copy with --check and hand back its exit code and output. */
+function runAudit(script) {
+	const result = Bun.spawnSync(["bash", script, "--check"], { stdout: "pipe", stderr: "pipe" });
+	return {
+		code: result.exitCode,
+		out: `${result.stdout.toString()}${result.stderr.toString()}`,
+	};
+}
+
+/** Put the repository's config on the machine, and a secret with mode 600. */
+function installClean(runnerDir) {
+	copyFileSync(join(CONFIG_DIR, "runner-ship.yml"), join(runnerDir, "config.yml"));
+	writeFileSync(join(runnerDir, ".runner"), "secret", { mode: 0o600 });
+	chmodSync(join(runnerDir, ".runner"), 0o600);
+}
+
+describe("the runner-boundary audit", () => {
+	it("passes when the machine matches the repo", () => {
+		const { script, runnerDir } = auditCopy();
+		installClean(runnerDir);
+		const { code, out } = runAudit(script);
+		expect(out).toContain("matches the repo");
+		expect(code).toBe(0);
+	});
+
+	it("fails when the machine's config differs from the repo's", () => {
+		const { script, runnerDir } = auditCopy();
+		installClean(runnerDir);
+		writeFileSync(join(runnerDir, "config.yml"), "runner:\n  labels:\n    - ubuntu-latest:host\n");
+		const { code, out } = runAudit(script);
+		expect(out).toContain("DIFFERS from the repo");
+		expect(code).not.toBe(0);
+	});
+
+	it("fails when the registration secret is readable by anyone else", () => {
+		const { script, runnerDir } = auditCopy();
+		installClean(runnerDir);
+		chmodSync(join(runnerDir, ".runner"), 0o644);
+		const { code, out } = runAudit(script);
+		expect(out).toContain("WORLD READABLE");
+		expect(code).not.toBe(0);
+	});
+
+	it("fails when the machine has no config at all", () => {
+		const { script, runnerDir } = auditCopy();
+		installClean(runnerDir);
+		rmSync(join(runnerDir, "config.yml"));
+		const { code, out } = runAudit(script);
+		expect(out).toContain("NO CONFIG ON THE MACHINE");
+		expect(code).not.toBe(0);
+	});
+
+	it("fails when the runner is not there at all", () => {
+		const { script, runnerDir } = auditCopy();
+		installClean(runnerDir);
+		rmSync(runnerDir, { recursive: true, force: true });
+		const { code, out } = runAudit(script);
+		expect(out).toContain("NOT PRESENT");
+		expect(code).not.toBe(0);
+	});
+
+	it("does not touch the real runners", () => {
+		// The suite rewrites the arrays in a copy; if the rewrite ever stops
+		// matching, the audit would install configs on the live runners.
+		const { script } = auditCopy();
+		const text = readFileSync(script, "utf8");
+		expect(text).not.toContain("/home/artale/runner-ship");
+		expect(text).not.toContain("/home/artale/forgejo/runner");
+		expect(existsSync(join(CONFIG_DIR, "runner-ship.yml"))).toBe(true);
+	});
+});

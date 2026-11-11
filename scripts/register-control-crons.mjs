@@ -161,6 +161,26 @@ export const CONTROLS = [
 		command: "node scripts/check-runner-boundary.mjs",
 		expression: "18 * * * *",
 	},
+	// NOT HERE: `scripts/restore-local-services.sh --check`.
+	//
+	// It is the only check that compares a runner on the machine with the
+	// config the repository names, and the only one that reads the mode of the
+	// registration secret. It was a report that could not fail - it printed
+	// "DIFFERS from the repo" and exited 0 whatever it found - and it was
+	// run by hand, so nothing ran it.
+	//
+	// It cannot be registered here. Every control runs inside the sandbox in
+	// run-control.sh, and that sandbox exists to keep the registration secret
+	// unreadable: it binds the repository tree and nothing else. The audit
+	// registered as a control ran there, could not see a runner directory, and
+	// reported five findings that were all true about the sandbox and false
+	// about the machine. A permanently red control is worse than no control,
+	// because it teaches everyone to read red as normal.
+	//
+	// The fix is a host-side lane for checks that must see the host - the
+	// daemon runs on the host and is trusted, and it already records
+	// lastExitCode for every job it runs. Until that lane exists, the
+	// boundary between the repository and the machine is audited by hand.
 ];
 
 /**
