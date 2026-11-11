@@ -79,8 +79,17 @@ export const EXIT_DAEMON = 6;
 export const EXIT_SPLIT_BRAIN = 7;
 
 /**
- * The six governance controls, each already runnable via `package.json` or an
+ * The governance controls, each already runnable via `package.json` or an
  * existing test file. Minutes are staggered across the hour on purpose.
+ *
+ * The seventh control is the one that makes the other six mean something. A
+ * control's verdict is only worth reading if it says which commit it judged,
+ * and `control-evidence.mjs` is what records that. It runs at :02, before the
+ * others, so it judges the verdicts of the hour that just finished rather than
+ * the ones that have not happened yet.
+ *
+ * It excludes itself: on a machine where these were registered a minute ago no
+ * control has evidence yet, so a self-inclusive check could never pass.
  */
 export const CONTROLS = [
 	{
@@ -118,6 +127,12 @@ export const CONTROLS = [
 		name: "control: excluded parse check",
 		command: "bun test scripts/excluded-parse-check.test.mjs",
 		expression: "55 * * * *",
+	},
+	{
+		id: "control-evidence-freshness",
+		name: "control: evidence freshness",
+		command: "node scripts/control-evidence.mjs --check --except control-evidence-freshness",
+		expression: "2 * * * *",
 	},
 ];
 
@@ -259,23 +274,31 @@ export function toJob(control) {
  *
  * `CronJob` has no output field, so `check-loop-liveness.mjs` cannot answer
  * "did this job do anything" from the record alone. A job declares `sentinel`
- * — a path to an artifact — and the shell payload touches it only after the
+ * — a path to an artifact — and the shell payload writes it only after the
  * command exits clean, so the marker means exactly what Hadoop's `_SUCCESS`
  * means: this finished, and it finished without an error.
  *
+ * The marker used to be an empty file made by `touch`. An empty file says that
+ * a control passed, and nothing about which code it judged: the same empty
+ * file is the evidence for every commit the control has ever seen. So the
+ * payload now asks `control-evidence.mjs` to record the verdict, and that
+ * writes a JSON artefact naming the commit, the ref and the time. The legacy
+ * `touch` file is removed by the same pass, so there is exactly one artefact
+ * per control and no stale empty file left to be mistaken for evidence.
+ *
  * Applied as a post-pass so `toJob` stays pure. `control.command` is untouched,
- * which keeps the six pinned command strings in the test equal to the six the
- * product ships; only `payload` grows the marker.
+ * which keeps the pinned command strings in the test equal to the ones the
+ * product ships; only `payload` grows the recorder.
  */
 function withSentinels(jobs, dir) {
 	const ours = new Map(CONTROLS.map((control) => [control.id, control]));
 	return jobs.map((job) => {
 		const control = job && typeof job === "object" ? ours.get(job.id) : undefined;
 		if (!control) return job;
-		const sentinel = `${dir}/${job.id}.ok`;
+		const sentinel = join(dir, `${job.id}.evidence.json`);
 		return {
 			...job,
-			payload: `${control.command} && touch ${JSON.stringify(sentinel)}`,
+			payload: `${control.command} && node scripts/control-evidence.mjs --record ${control.id}`,
 			sentinel,
 		};
 	});
