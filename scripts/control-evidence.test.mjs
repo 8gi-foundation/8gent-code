@@ -112,7 +112,10 @@ describe("control-evidence: judging a verdict", () => {
 
 	it("passes when the verdict names the commit in the tree", () => {
 		const evidence = { verdict: "pass", sha: tree.sha };
-		expect(judgeEvidence(evidence, tree)).toEqual({ ok: true, reason: "pass" });
+		const judged = judgeEvidence(evidence, tree);
+		expect(judged.ok).toBe(true);
+		expect(judged.verdict).toBe("pass");
+		expect(judged.reason).toContain("this tree's HEAD");
 	});
 
 	it("accepts an older verdict that is still in this tree's history", () => {
@@ -138,10 +141,12 @@ describe("control-evidence: judging a verdict", () => {
 		expect(judged.reason).toContain(tree.sha.slice(0, 12));
 	});
 
-	it("fails a verdict that is not a pass", () => {
+	it("reports a failed control without judging it twice", () => {
+		// A control that failed still left an attributable fact. Judging the
+		// verdict here would make one red control red twice.
 		const judged = judgeEvidence({ verdict: "fail", sha: tree.sha }, tree);
-		expect(judged.ok).toBe(false);
-		expect(judged.reason).toBe("verdict is fail");
+		expect(judged.ok).toBe(true);
+		expect(judged.verdict).toBe("fail");
 	});
 
 	it("treats a missing measurement as a failure, not a pass", () => {
@@ -244,9 +249,32 @@ describe("control-evidence: recording", () => {
 			cwd: "/tree",
 		});
 		expect(evidence.verdict).toBe("pass");
+		expect(evidence.exitCode).toBe(0);
 		expect(evidence.sha).toBe(tree.sha);
 		expect(evidence.detached).toBe(true);
 		expect(evidence.ref).toBeNull();
+	});
+
+	it("records a control that failed, because that is also a fact", () => {
+		const tree = { sha: "e".repeat(40), ref: null, detached: true };
+		const evidence = buildEvidence({
+			control: "control-x",
+			tree,
+			at: "2026-01-01T00:00:00.000Z",
+			cwd: "/tree",
+			exitCode: 2,
+		});
+		expect(evidence.verdict).toBe("fail");
+		expect(evidence.exitCode).toBe(2);
+	});
+
+	it("writes the failed verdict to disk too", () => {
+		const dir = freshDir();
+		const tree = { sha: "f".repeat(40), ref: "refs/heads/main", detached: false };
+		record(dir, "control-x", tree, "2026-01-01T00:00:00.000Z", "/tree", 2);
+		const evidence = readEvidence(evidencePath(dir, "control-x"));
+		expect(evidence.verdict).toBe("fail");
+		expect(evidence.exitCode).toBe(2);
 	});
 });
 

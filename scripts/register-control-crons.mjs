@@ -134,6 +134,12 @@ export const CONTROLS = [
 		command: "node scripts/control-evidence.mjs --check --except control-evidence-freshness",
 		expression: "2 * * * *",
 	},
+	{
+		id: "control-ci-capabilities",
+		name: "control: ci capabilities",
+		command: "node scripts/check-ci-capabilities.mjs",
+		expression: "8 * * * *",
+	},
 ];
 
 /**
@@ -286,6 +292,13 @@ export function toJob(control) {
  * `touch` file is removed by the same pass, so there is exactly one artefact
  * per control and no stale empty file left to be mistaken for evidence.
  *
+ * The recorder runs whether the control passed or failed, and the job's exit
+ * code is still the control's own. That keeps two questions apart: the
+ * artefact says the control ran, the exit code says whether it worked. A
+ * control that failed still produced a fact, and that fact is worth keeping -
+ * if it left nothing behind, the freshness check would report it as missing
+ * and one red control would become two.
+ *
  * Applied as a post-pass so `toJob` stays pure. `control.command` is untouched,
  * which keeps the pinned command strings in the test equal to the ones the
  * product ships; only `payload` grows the recorder.
@@ -298,7 +311,7 @@ function withSentinels(jobs, dir) {
 		const sentinel = join(dir, `${job.id}.evidence.json`);
 		return {
 			...job,
-			payload: `${control.command} && node scripts/control-evidence.mjs --record ${control.id}`,
+			payload: `${control.command}; __exit_code=$?; node scripts/control-evidence.mjs --record ${control.id} --exit $__exit_code; exit $__exit_code`,
 			sentinel,
 		};
 	});

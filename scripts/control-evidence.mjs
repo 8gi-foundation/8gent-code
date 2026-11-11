@@ -38,6 +38,25 @@
  * one artefact per control and no stale `touch` file left to be mistaken for
  * evidence.
  *
+ * A FAILED CONTROL RECORDS TOO
+ * -----------------------------
+ * The verdict is recorded whether the control passed or failed, and the record
+ * says which. Two reasons.
+ *
+ * The first is that a control which failed still produced a fact: it ran,
+ * against this commit, and it failed. A record that only appears on success
+ * cannot say that. And if the failing control leaves no evidence behind, then
+ * the check that looks for every control's evidence reports "no evidence" for
+ * it - so one red control turns into two, and the second red is about the
+ * bookkeeping rather than about the code.
+ *
+ * The second is that the sentinel used to be written by `&& touch`, which made
+ * "the job produced its artefact" and "the job succeeded" the same fact. They
+ * are different questions, and the liveness checker already asks them
+ * separately: `progressed` is the exit code, `effect` is the artefact on disk.
+ * Recording the failure keeps them separate - the artefact says the control
+ * ran, the exit code says whether it worked.
+ *
  * WHAT THIS CHECKS
  * ----------------
  * Two questions, and they are not the same question.
@@ -187,15 +206,17 @@ export function isAncestor(ancestorSha, descendantSha, cwd = process.cwd(), exec
 }
 
 /**
- * The evidence object for a control that has just passed.
+ * The evidence object for a control that has just run.
  *
  * `at` is supplied rather than read from the clock so the shape can be built
- * and compared in a test without a clock seam.
+ * and compared in a test without a clock seam. `exitCode` is the control's own
+ * exit code: zero is a pass, anything else is a fail that is still a fact.
  */
-export function buildEvidence({ control, tree, at, cwd }) {
+export function buildEvidence({ control, tree, at, cwd, exitCode = 0 }) {
 	return {
 		control,
-		verdict: "pass",
+		verdict: exitCode === 0 ? "pass" : "fail",
+		exitCode,
 		sha: tree.sha,
 		ref: tree.ref,
 		detached: tree.detached,
@@ -226,36 +247,43 @@ export function readEvidence(file) {
 /**
  * Judge one control's evidence against the tree it is supposed to describe.
  *
- * The reasons are distinct on purpose: "no evidence" is a control that never
- * ran, "verdict is fail" is a control that ran and failed, "divergent" is a
- * verdict about another line of history, and "stale" is a verdict about code
- * this tree has since left behind.
+ * What is being judged here is ATTRIBUTION, not the control's own outcome. A
+ * control that failed still produced a fact - it ran, against this commit, and
+ * it failed - and that fact is perfectly attributable. Judging the verdict
+ * here would make one failing control red twice: once for failing, and once
+ * for having left a record that says it failed.
+ *
+ * The verdict is reported alongside the judgement, so a reader can see both:
+ * whether the record is trustworthy, and what the control said.
  *
  * `exact` picks the question. Without it the question is attribution: the
  * verdict must name a commit in this tree's history. With it, the verdict must
  * name the commit that is in the tree right now.
  */
 export function judgeEvidence(evidence, tree, { exact = false, ancestor = () => true } = {}) {
-	if (!evidence) return { ok: false, reason: "no evidence" };
-	if (evidence.verdict !== "pass") {
-		return { ok: false, reason: `verdict is ${evidence.verdict}` };
+	if (!evidence) return { ok: false, reason: "no evidence", verdict: null };
+	const verdict = evidence.verdict ?? "unknown";
+	if (evidence.sha === tree.sha) {
+		return { ok: true, reason: `at ${evidence.sha.slice(0, 12)} (this tree's HEAD)`, verdict };
 	}
-	if (evidence.sha === tree.sha) return { ok: true, reason: "pass" };
 	if (exact) {
 		return {
 			ok: false,
 			reason: `stale: evidence names ${evidence.sha.slice(0, 12)}, tree is at ${tree.sha.slice(0, 12)}`,
+			verdict,
 		};
 	}
 	if (!ancestor(evidence.sha, tree.sha)) {
 		return {
 			ok: false,
 			reason: `divergent: evidence names ${evidence.sha.slice(0, 12)}, which is not in this tree's history`,
+			verdict,
 		};
 	}
 	return {
 		ok: true,
-		reason: `pass (at ${evidence.sha.slice(0, 12)}, in this tree's history)`,
+		reason: `at ${evidence.sha.slice(0, 12)} (in this tree's history)`,
+		verdict,
 	};
 }
 
@@ -280,11 +308,11 @@ export function controlIdsToCheck(named, jobs) {
 }
 
 /** Write the evidence for a control, and clear the legacy sentinel. */
-export function record(dir, controlId, tree, at, cwd) {
+export function record(dir, controlId, tree, at, cwd, exitCode = 0) {
 	const file = evidencePath(dir, controlId);
 	writeFileSync(
 		file,
-		`${JSON.stringify(buildEvidence({ control: controlId, tree, at, cwd }), null, 2)}\n`,
+		`${JSON.stringify(buildEvidence({ control: controlId, tree, at, cwd, exitCode }), null, 2)}\n`,
 	);
 	const legacy = legacySentinelPath(dir, controlId);
 	if (existsSync(legacy)) rmSync(legacy, { force: true });
@@ -303,7 +331,13 @@ export function main(argv = process.argv.slice(2), env = process.env) {
 		console.error("[control-evidence] --except needs a control id");
 		return EXIT_FAILED;
 	}
-	const known = new Set(["--record", "--check", "--exact", "--json", "--except"]);
+	const exitAt = argv.indexOf("--exit");
+	const exitCode = exitAt >= 0 ? Number(argv[exitAt + 1]) : 0;
+	if (exitAt >= 0 && !Number.isFinite(exitCode)) {
+		console.error("[control-evidence] --exit needs a number");
+		return EXIT_FAILED;
+	}
+	const known = new Set(["--record", "--check", "--exact", "--json", "--except", "--exit"]);
 	const unknown = argv.filter((arg) => !known.has(arg) && arg.startsWith("--"));
 	if (unknown.length > 0) {
 		console.error(`[control-evidence] unknown argument: ${unknown.join(" ")}`);
@@ -331,7 +365,10 @@ export function main(argv = process.argv.slice(2), env = process.env) {
 	}
 
 	const positional = argv.filter(
-		(arg, index) => !arg.startsWith("--") && !(exceptAt >= 0 && index === exceptAt + 1),
+		(arg, index) =>
+			!arg.startsWith("--") &&
+			!(exceptAt >= 0 && index === exceptAt + 1) &&
+			!(exitAt >= 0 && index === exitAt + 1),
 	);
 
 	if (wantsRecord) {
@@ -340,11 +377,23 @@ export function main(argv = process.argv.slice(2), env = process.env) {
 			console.error("[control-evidence] --record needs a control id");
 			return EXIT_FAILED;
 		}
-		const file = record(dir, controlId, tree, new Date().toISOString(), process.cwd());
+		const file = record(
+			dir,
+			controlId,
+			tree,
+			new Date().toISOString(),
+			process.cwd(),
+			exitCode,
+		);
+		const verdict = exitCode === 0 ? "pass" : "fail";
 		if (json) {
-			process.stdout.write(`${JSON.stringify({ recorded: controlId, file, tree }, null, 2)}\n`);
+			process.stdout.write(
+				`${JSON.stringify({ recorded: controlId, file, tree, verdict, exitCode }, null, 2)}\n`,
+			);
 		} else {
-			console.log(`[control-evidence] recorded ${controlId} at ${tree.sha.slice(0, 12)}`);
+			console.log(
+				`[control-evidence] recorded ${controlId} ${verdict} at ${tree.sha.slice(0, 12)}`,
+			);
 		}
 		return EXIT_OK;
 	}
@@ -394,8 +443,9 @@ export function main(argv = process.argv.slice(2), env = process.env) {
 		process.stdout.write(`${JSON.stringify({ tree, exact, findings }, null, 2)}\n`);
 	} else {
 		for (const finding of findings) {
+			const verdict = finding.verdict ? `verdict=${finding.verdict}  ` : "";
 			console.log(
-				`[control-evidence] ${finding.ok ? "ok  " : "FAIL"} ${finding.control}: ${finding.reason}`,
+				`[control-evidence] ${finding.ok ? "ok  " : "FAIL"} ${finding.control}: ${verdict}${finding.reason}`,
 			);
 		}
 	}

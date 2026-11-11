@@ -105,7 +105,8 @@
     "check:local-first": "bun scripts/local-first-gate.ts",
     "check:foreign-runtimes": "node scripts/check-foreign-runtimes.mjs",
     "control:crons": "node scripts/register-control-crons.mjs",
-    "control:evidence": "node scripts/control-evidence.mjs"
+    "control:evidence": "node scripts/control-evidence.mjs",
+    "check:ci-capabilities": "node scripts/check-ci-capabilities.mjs"
   },
   "workspaces": [
     "apps/*",
