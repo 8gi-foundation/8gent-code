@@ -29,7 +29,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The command families. A skill is one of these when its name is the family
  *  or the family followed by a dash. */
-export const COMMAND_FAMILIES = ["8dw", "8mad", "8si", "8stack"];
+export const COMMAND_FAMILIES = ["8dw", "8gm", "8mad", "8si", "8stack"];
 
 function inFamily(name: string): boolean {
 	return COMMAND_FAMILIES.some((f) => name === f || name.startsWith(`${f}-`));
