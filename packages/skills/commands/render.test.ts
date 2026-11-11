@@ -108,8 +108,8 @@ describe("a plain prompt", () => {
 });
 
 describe("the families", () => {
-	it("are the four the repo ships", () => {
-		expect(COMMAND_FAMILIES).toEqual(["8dw", "8mad", "8si", "8stack"]);
+	it("are the five the repo ships", () => {
+		expect(COMMAND_FAMILIES).toEqual(["8dw", "8gm", "8mad", "8si", "8stack"]);
 	});
 });
 
