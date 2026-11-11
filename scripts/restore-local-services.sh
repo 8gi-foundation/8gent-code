@@ -24,6 +24,7 @@ set -u
 DATA_DIR="${EIGHT_DATA_DIR:-$HOME/.8gent}"
 BUN143="${BUN143:-/home/artale/bun143/bin/bun}"
 RUNNER_DIRS=(
+	/home/artale/runner-ship
 	/home/artale/runner-artale
 	/home/artale/runner-mirror
 	/home/artale/forgejo/runner
