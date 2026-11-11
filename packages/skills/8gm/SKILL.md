@@ -67,11 +67,38 @@ that has read the author's reasoning will read the author's conclusions.
 | `/8gm-review` | five goldfish phases, each a fresh context, each finding cited |
 | `/8gm-resolve` | work the findings: fixed, or accepted with a reason |
 | `/8gm-review-loop` | draft → review → resolve, until the review is clean or the bound is hit |
+| `/8gm-infinity` | review in an unbounded stream of stateless reviewers, ending on **convergence** rather than on a count |
 | `/8gm-drift` | the spec against the tree now: which claims the code has overtaken |
 
 The order is the dependency, not a preference: the draft cites evidence the
 bootstrap captured, the review cites the draft, the resolve works the review,
 and the drift report compares the spec to what the controls say **now**.
+
+## The infinity gold
+
+`/8gm-review` is five fixed phases, which is a good shape for a review you
+want to *read* — but five is a claim about how many objections a spec attracts,
+and nobody knows that number. Five can miss the sixth, and the sixth is not
+less real for arriving late.
+
+So `/8gm-infinity` streams reviewers at the artefact instead of counting
+phases. Each is blind, as before, and each sees the one context that is **not**
+the author's reasoning: **the verdict history** — every control's recorded
+verdict and the commit it judged. That is what the project has already
+concluded, which is a different thing from what anyone meant.
+
+The stream ends on **convergence**: a full round that produces no new surviving
+finding. Not after N rounds — an N that is chosen afterwards is not a bound.
+
+And the signal is the witness count:
+
+> two independent reviewers reaching the same objection is not two findings,
+> it is one finding with two witnesses
+
+A single reviewer can be wrong or unlucky. The same objection, reached by a
+reviewer that had no memory of the first, means the objection is
+**structural**. Ten rounds that produce the same objection is one finding, and
+it is a finding about the spec — not a licence to keep going.
 
 ## Variables
 
@@ -95,6 +122,11 @@ and the drift report compares the spec to what the controls say **now**.
    measurement. Do the second one.
 5. **The loop stops.** A review that does not converge is a finding about the
    spec, not a licence to keep going. Hit the bound and say so.
+6. **An infinity ends on convergence, never on comfort.** The stream stops when
+   a full round produces no new surviving finding — and when it does not
+   converge, the recurring objection is the finding. Recording how many
+   independent reviewers reached a finding is the point; a finding with one
+   witness and a finding with four are different claims.
 
 ## Output
 
@@ -106,6 +138,7 @@ Everything lands under `.8gm/` in the target tree:
 .8gm/spec.md         the draft, with its citations
 .8gm/review.md       the five phases and their findings
 .8gm/resolve.md      what was worked, what was accepted, what was escalated
+.8gm/infinity.md     the streamed review, and its witness counts
 .8gm/drift.md        the spec against the tree now
 ```
 
