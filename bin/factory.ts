@@ -49,13 +49,18 @@ const USAGE = `usage: factory <command> [args]
   list                                  every task, newest first
   create <id> --title <t> [--source <s>]
   show <id>
-  advance <id> --to <state> [--by <who>] [--note <note>]
+  advance <id> --to <state> --by <worker> [--note <note>]
   claim <id> --worker <worker>
   release <id>
-  round <id> --reviewer <r> --verdict pass|fail [--finding <f> ...]
-  ask <id> --question <q> --reason <r> [--by <who>]
-  answer <id> --answer <a> [--by <who>]
-  cost <id> --model <m> --usd <n>
+  round <id> --reviewer <r> --verdict pass|fail --by <worker> [--finding <f> ...]
+  ask <id> --question <q> --reason <r> --by <worker>
+  answer <id> --answer <a> --by <worker>
+  cost <id> --model <m> --usd <n> --by <worker>
+
+Every command that changes a task needs --by, and it must name the worker
+holding the claim. That is the point of the claim: the file is the lock, and
+the worker's name is the key. A command with an implicit identity would make
+the lock advisory.
 `;
 
 interface Args {
@@ -152,14 +157,9 @@ export function run(argv: string[]): { code: number; out: string } {
 				if (!id) throw new UsageError("advance needs a task id");
 				const job = readJob(id);
 				if (!job) return { code: 3, out: `no task ${id}` };
-				const next = transition(
-					job,
-					requireOne(args, "to") as JobState,
-					one(args, "by") ?? "factory",
-					{
-						note: one(args, "note"),
-					},
-				);
+				const next = transition(job, requireOne(args, "to") as JobState, requireOne(args, "by"), {
+					note: one(args, "note"),
+				});
 				writeJob(next);
 				return { code: 0, out: summary(next) };
 			}
@@ -182,11 +182,15 @@ export function run(argv: string[]): { code: number; out: string } {
 				if (verdict !== "pass" && verdict !== "fail") {
 					throw new UsageError("--verdict must be pass or fail");
 				}
-				const next = appendRound(job, {
-					reviewer: requireOne(args, "reviewer"),
-					verdict,
-					findings: many(args, "finding"),
-				});
+				const next = appendRound(
+					job,
+					{
+						reviewer: requireOne(args, "reviewer"),
+						verdict,
+						findings: many(args, "finding"),
+					},
+					requireOne(args, "by"),
+				);
 				writeJob(next);
 				return { code: 0, out: summary(next) };
 			}
@@ -198,7 +202,7 @@ export function run(argv: string[]): { code: number; out: string } {
 				const next = askHuman(job, {
 					question: requireOne(args, "question"),
 					reason: requireOne(args, "reason"),
-					by: one(args, "by") ?? "factory",
+					by: requireOne(args, "by"),
 				});
 				writeJob(next);
 				return { code: 0, out: summary(next) };
@@ -210,7 +214,7 @@ export function run(argv: string[]): { code: number; out: string } {
 				if (!job) return { code: 3, out: `no task ${id}` };
 				const next = answerHuman(job, {
 					answer: requireOne(args, "answer"),
-					by: one(args, "by") ?? "factory",
+					by: requireOne(args, "by"),
 				});
 				writeJob(next);
 				return { code: 0, out: summary(next) };
@@ -222,7 +226,7 @@ export function run(argv: string[]): { code: number; out: string } {
 				if (!job) return { code: 3, out: `no task ${id}` };
 				const usd = Number(requireOne(args, "usd"));
 				if (!Number.isFinite(usd)) throw new UsageError("--usd must be a number");
-				const next = recordCost(job, requireOne(args, "model"), usd);
+				const next = recordCost(job, requireOne(args, "model"), usd, requireOne(args, "by"));
 				writeJob(next);
 				return { code: 0, out: summary(next) };
 			}

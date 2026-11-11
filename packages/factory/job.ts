@@ -26,13 +26,14 @@
  * the file records what happened without caring why.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
 	renameSync,
+	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -143,10 +144,82 @@ export interface JobFile {
 		total_usd: number;
 	};
 	history: JobHistoryEntry[];
+	/**
+	 * Tamper-evidence over every other field. Recomputed on write, verified on
+	 * read; a file that was edited by hand is refused rather than believed.
+	 */
+	chain: string;
 }
 
 /** A job id becomes a path, so it may not contain a separator or a dot-dot. */
 export const JOB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** A job file that grew past this is refused rather than parsed. */
+export const MAX_JOB_BYTES = 1024 * 1024;
+
+/**
+ * Canonical JSON: object keys in sorted order, so the same content always
+ * hashes the same way regardless of how it was written.
+ */
+function stableStringify(value: unknown): string {
+	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+	if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+	const entries = Object.entries(value as Record<string, unknown>)
+		.filter(([, v]) => v !== undefined)
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+
+/**
+ * The tamper-evidence over the whole file.
+ *
+ * It covers every field except itself, so editing `state` by hand - to skip the
+ * pipeline - breaks it, and so does deleting a round. The point is that the job
+ * file is the only record of the task: if it can be edited without detection
+ * then it is a suggestion, not a record.
+ */
+export function computeChain(job: Omit<JobFile, "chain">): string {
+	const { chain: _ignored, ...rest } = job as JobFile;
+	return createHash("sha256").update(stableStringify(rest)).digest("hex");
+}
+
+/**
+ * The shape a job file must have.
+ *
+ * A file that does not match is refused, not cast. The earlier version did
+ * `JSON.parse(raw) as JobFile` and believed it, so a truncated file made
+ * `appendRound` throw a TypeError about spread syntax - a crash, in a tool
+ * whose whole job is to be the thing that does not crash.
+ */
+function validateJob(raw: unknown, path: string): JobFile {
+	const fail = (why: string): never => {
+		throw new Error(`factory: ${path} is not a valid job file (${why})`);
+	};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail("not an object");
+	const j = raw as Record<string, unknown>;
+	if (typeof j.id !== "string" || !JOB_ID_RE.test(j.id)) return fail("no usable id");
+	if (typeof j.title !== "string") return fail("no title");
+	if (typeof j.state !== "string" || !JOB_STATES.includes(j.state as JobState)) {
+		return fail(`unknown state ${JSON.stringify(j.state)}`);
+	}
+	if (!Array.isArray(j.rounds)) return fail("rounds is not an array");
+	if (!Array.isArray(j.history)) return fail("history is not an array");
+	if (!j.timing || typeof j.timing !== "object") return fail("no timing");
+	if (!j.cost || typeof j.cost !== "object") return fail("no cost");
+	return raw as JobFile;
+}
+
+/**
+ * The same job with its chain recomputed.
+ *
+ * Every function that returns a changed job goes through here, so the chain on
+ * a job object is never stale. `writeJob` recomputes it anyway - it is the
+ * authoritative writer - but a caller that inspects the returned object before
+ * writing it should not see a chain that does not match.
+ */
+function withChain(job: JobFile): JobFile {
+	return { ...job, chain: computeChain(job) };
+}
 
 /** The directory holding the job files. */
 export function jobsDir(): string {
@@ -172,14 +245,29 @@ export function jobLockPath(id: string): string {
 export function readJob(id: string): JobFile | null {
 	const path = jobPath(id);
 	if (!existsSync(path)) return null;
+	const size = statSync(path).size;
+	if (size > MAX_JOB_BYTES) {
+		throw new Error(
+			`factory: ${path} is ${size} bytes, over the ${MAX_JOB_BYTES} limit; it is not a job file this tool wrote`,
+		);
+	}
 	const raw = readFileSync(path, "utf8");
+	let parsed: unknown;
 	try {
-		return JSON.parse(raw) as JobFile;
+		parsed = JSON.parse(raw);
 	} catch (err) {
 		throw new Error(
 			`factory: ${path} is not valid JSON (${(err as Error).message}); it is the only record of this task, so it is not overwritten`,
 		);
 	}
+	const job = validateJob(parsed, path);
+	const expected = computeChain(job);
+	if (job.chain !== expected) {
+		throw new Error(
+			`factory: ${path} does not match its own checksum; it was edited outside the factory, so it is refused rather than trusted`,
+		);
+	}
+	return job;
 }
 
 /**
@@ -194,9 +282,12 @@ export function writeJob(job: JobFile): string {
 	const path = jobPath(job.id);
 	const dir = jobsDir();
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+	// The chain is over the file as it will be written, so it is computed
+	// before the write rather than after it.
+	const withChain: JobFile = { ...job, chain: computeChain(job) };
 	const tmp = join(dir, `.${job.id}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
 	try {
-		writeFileSync(tmp, `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 });
+		writeFileSync(tmp, `${JSON.stringify(withChain, null, 2)}\n`, { mode: 0o600 });
 		renameSync(tmp, path);
 	} finally {
 		try {
@@ -214,7 +305,7 @@ export function createJob(input: {
 	now?: string;
 }): JobFile {
 	const at = input.now ?? new Date().toISOString();
-	const job: JobFile = {
+	const job: Omit<JobFile, "chain"> = {
 		id: input.id,
 		title: input.title,
 		source: input.source,
@@ -225,7 +316,26 @@ export function createJob(input: {
 		cost: { by_model: {}, total_usd: 0 },
 		history: [{ at, from: null, to: "intake", by: input.source ?? "create" }],
 	};
-	return job;
+	return withChain(job as JobFile);
+}
+
+/**
+ * The caller must be the worker holding the claim.
+ *
+ * Without this the lock guards nothing. Any process could advance, re-review or
+ * re-price a task it had never claimed, and the record would show a move that
+ * nobody who held the task made - which is the failure the durable job file
+ * exists to prevent, one level down.
+ */
+export function requireHolder(job: JobFile, by: string): void {
+	if (!job.claim) {
+		throw new Error(`factory: task ${job.id} is not claimed; claim it before working on it`);
+	}
+	if (job.claim.worker !== by) {
+		throw new Error(
+			`factory: task ${job.id} is claimed by ${job.claim.worker}, not by ${by}; release it, or work under that name`,
+		);
+	}
 }
 
 /**
@@ -243,6 +353,7 @@ export function transition(
 	by: string,
 	opts: { now?: string; note?: string } = {},
 ): JobFile {
+	requireHolder(job, by);
 	const from = job.state;
 	const allowed = LEGAL_TRANSITIONS[from];
 	if (!allowed.includes(to)) {
@@ -264,12 +375,12 @@ export function transition(
 		const ended = Date.parse(at);
 		if (Number.isFinite(started) && Number.isFinite(ended)) timing.elapsed_ms = ended - started;
 	}
-	return {
+	return withChain({
 		...job,
 		state: to,
 		timing,
 		history: [...job.history, { at, from, to, by, note: opts.note }],
-	};
+	});
 }
 
 /**
@@ -301,21 +412,27 @@ export function claimJob(id: string, worker: string, opts: { now?: string } = {}
 	try {
 		const fresh = readJob(id);
 		if (!fresh) throw new Error(`factory: task ${id} does not exist`);
-		if (fresh.claim) {
+		if (fresh.claim && fresh.claim.pid !== process.pid) {
 			throw new Error(
 				`factory: task ${id} is already claimed by ${fresh.claim.worker} (pid ${fresh.claim.pid}, since ${fresh.claim.at})`,
 			);
 		}
 		const at = opts.now ?? new Date().toISOString();
-		const claimed: JobFile = {
+		const claimed: JobFile = withChain({
 			...fresh,
 			claim: { worker, pid: process.pid, at },
 			history: [
 				...fresh.history,
 				{ at, from: fresh.state, to: fresh.state, by: worker, note: "claimed" },
 			],
-		};
+		});
 		writeJob(claimed);
+		// The lock is NOT released here. It is held for as long as the claim is,
+		// and released by releaseJob. An earlier version released it at the end of
+		// this call, which meant the lock guarded only the write and not the claim:
+		// two workers could both read the task, both see no claim, and both write
+		// one - last writer wins, and the first believes it holds the task. The
+		// claim in the file is the record; the lock is what makes it exclusive.
 		return claimed;
 	} catch (err) {
 		releaseLock(lock);
@@ -341,14 +458,14 @@ export function releaseJob(id: string, opts: { now?: string } = {}): JobFile {
 		);
 	}
 	const at = opts.now ?? new Date().toISOString();
-	const next: JobFile = {
+	const next: JobFile = withChain({
 		...job,
 		claim: undefined,
 		history: [
 			...job.history,
 			{ at, from: job.state, to: job.state, by: job.claim?.worker ?? "release", note: "released" },
 		],
-	};
+	});
 	writeJob(next);
 	return next;
 }
@@ -357,9 +474,11 @@ export function releaseJob(id: string, opts: { now?: string } = {}): JobFile {
 export function appendRound(
 	job: JobFile,
 	round: Omit<JobRound, "round" | "at"> & { at?: string },
+	by: string,
 ): JobFile {
+	requireHolder(job, by);
 	const at = round.at ?? new Date().toISOString();
-	return {
+	return withChain({
 		...job,
 		rounds: [
 			...job.rounds,
@@ -371,7 +490,7 @@ export function appendRound(
 				at,
 			},
 		],
-	};
+	});
 }
 
 /**
@@ -385,8 +504,9 @@ export function askHuman(
 	job: JobFile,
 	input: { question: string; reason: string; by: string; now?: string },
 ): JobFile {
+	requireHolder(job, input.by);
 	const at = input.now ?? new Date().toISOString();
-	return {
+	return withChain({
 		...job,
 		block: {
 			question: input.question,
@@ -395,7 +515,7 @@ export function askHuman(
 			asked_at: at,
 		},
 		history: [...job.history, { at, from: job.state, to: job.state, by: input.by, note: "asked" }],
-	};
+	});
 }
 
 /** Answer a question that was asked. The task can move again afterwards. */
@@ -403,12 +523,13 @@ export function answerHuman(
 	job: JobFile,
 	input: { answer: string; by: string; now?: string },
 ): JobFile {
+	requireHolder(job, input.by);
 	if (!job.block) throw new Error(`factory: task ${job.id} has no question to answer`);
 	if (job.block.answer) {
 		throw new Error(`factory: task ${job.id} was already answered by ${job.block.answered_by}`);
 	}
 	const at = input.now ?? new Date().toISOString();
-	return {
+	return withChain({
 		...job,
 		block: {
 			...job.block,
@@ -420,7 +541,7 @@ export function answerHuman(
 			...job.history,
 			{ at, from: job.state, to: job.state, by: input.by, note: "answered" },
 		],
-	};
+	});
 }
 
 /**
@@ -429,14 +550,15 @@ export function answerHuman(
  * An estimate at list prices. It is what the work *would* have cost, which is
  * what makes two pipelines comparable - it is not a bill and nothing is charged.
  */
-export function recordCost(job: JobFile, model: string, usd: number): JobFile {
+export function recordCost(job: JobFile, model: string, usd: number, by: string): JobFile {
+	requireHolder(job, by);
 	const byModel = { ...job.cost.by_model };
 	byModel[model] = (byModel[model] ?? 0) + usd;
 	const total = Object.values(byModel).reduce((a, b) => a + b, 0);
-	return {
+	return withChain({
 		...job,
 		cost: { by_model: byModel, total_usd: Math.round(total * 1e6) / 1e6 },
-	};
+	});
 }
 
 /** Every task on disk, newest first. A malformed file is reported, not skipped. */
