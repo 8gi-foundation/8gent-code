@@ -117,13 +117,13 @@ const EXPECTED_IDS = [
 ];
 
 describe("register-control-crons", () => {
-	it("creates nine shell jobs on a clean data dir", () => {
+	it("creates one shell job per control on a clean data dir", () => {
 		const dir = freshDir();
 		const result = run(dir);
 		expect(result.status).toBe(0);
 
 		const jobs = readJobs(dir);
-		expect(jobs).toHaveLength(9);
+		expect(jobs).toHaveLength(CONTROLS.length);
 		expect(jobs.map((job) => job.id)).toEqual(EXPECTED_IDS);
 		for (const job of jobs) {
 			expect(job.type).toBe("shell");
@@ -149,11 +149,11 @@ describe("register-control-crons", () => {
 		expect(shellQuote("echo 'x'")).toBe(`'echo '\\''x'\\'''`);
 	});
 
-	it("staggers the nine schedules across the hour", () => {
+	it("staggers every schedule across the hour", () => {
 		const dir = freshDir();
 		run(dir);
 		const minutes = readJobs(dir).map((job) => job.expression);
-		expect(new Set(minutes).size).toBe(9);
+		expect(new Set(minutes).size).toBe(CONTROLS.length);
 		for (const expression of minutes) expect(expression).toMatch(/^\d+ \* \* \* \*$/);
 	});
 
@@ -193,11 +193,11 @@ describe("register-control-crons", () => {
 		const result = run(dir, "--json");
 		expect(result.status).toBe(0);
 		const summary = JSON.parse(result.stdout);
-		expect(summary.added).toBe(9);
+		expect(summary.added).toBe(CONTROLS.length);
 		expect(summary.untouched).toBe(1);
 
 		const jobs = readJobs(dir);
-		expect(jobs).toHaveLength(10);
+		expect(jobs).toHaveLength(CONTROLS.length + 1);
 		expect(jobs[0]).toEqual(foreign);
 		expect(jobs[0].enabled).toBe(false);
 	});
@@ -221,7 +221,7 @@ describe("register-control-crons", () => {
 		expect(readFileSync(cronFile(dir), "utf8")).toBe(object);
 	});
 
-	it("writes nothing on --dry-run, and reports nine to add", () => {
+	it("writes nothing on --dry-run, and reports every control to add", () => {
 		const dir = freshDir();
 		const result = run(dir, "--dry-run", "--json");
 		expect(result.status).toBe(0);
@@ -229,7 +229,7 @@ describe("register-control-crons", () => {
 
 		const summary = JSON.parse(result.stdout);
 		expect(summary.dryRun).toBe(true);
-		expect(summary.added).toBe(9);
+		expect(summary.added).toBe(CONTROLS.length);
 		expect(summary.jobs.map((job) => job.id)).toEqual(EXPECTED_IDS);
 	});
 
@@ -291,7 +291,7 @@ describe("register-control-crons", () => {
 			"--force",
 		);
 		expect(result.status).toBe(0);
-		expect(readJobs(dir)).toHaveLength(9);
+		expect(readJobs(dir)).toHaveLength(CONTROLS.length);
 	});
 
 	posixIt("lets a CLI --dry-run through a detected daemon", () => {
@@ -338,7 +338,7 @@ describe("register-control-crons", () => {
 		expect(payload.unchanged).toBe(CONTROLS.length);
 	});
 
-	it("declares the nine controls the product actually ships", () => {
+	it("declares every control the product actually ships", () => {
 		expect(CONTROLS.map((control) => control.command)).toEqual([
 			"bun run preflight:parse",
 			"bun run check:foreign-runtimes",

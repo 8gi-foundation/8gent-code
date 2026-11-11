@@ -201,6 +201,13 @@ start_runners() {
 }
 
 report() {
+	# A report that cannot fail is not a control. Every finding below is
+	# counted, and `--check` exits non-zero when the count is not zero, so the
+	# verdict is in the exit code and not only in the text. Before this, the
+	# audit printed "DIFFERS from the repo" and "WORLD READABLE" and then
+	# exited 0 whatever it had found - indistinguishable, to anything that
+	# reads an exit code, from an audit that had found nothing.
+	local problems=0
 	say ""
 	say "--- state ---"
 	say "tmux sessions:"
@@ -222,11 +229,29 @@ report() {
 	local i
 	for i in "${!RUNNER_DIRS[@]}"; do
 		local dir="${RUNNER_DIRS[$i]}" cfg="/home/artale/wide/ci/runner/configs/${RUNNER_CONFIGS[$i]}"
-		[ -f "$dir/config.yml" ] || continue
-		if cmp -s "$cfg" "$dir/config.yml"; then
+		if [ ! -d "$dir" ]; then
+			# A runner that is not there is not a runner that matches. The
+			# arrays above are the truth about which runners this host has,
+			# so a directory that has gone is a fact the audit cannot
+			# answer - and an axis the record cannot answer is unmeasured,
+			# never healthy.
+			say "  $(basename "$dir"): NOT PRESENT - not measured"
+			problems=$((problems + 1))
+			continue
+		fi
+		if [ ! -f "$cfg" ]; then
+			say "  $(basename "$dir"): the repo has no config for this runner"
+			problems=$((problems + 1))
+			continue
+		fi
+		if [ ! -f "$dir/config.yml" ]; then
+			say "  $(basename "$dir"): NO CONFIG ON THE MACHINE"
+			problems=$((problems + 1))
+		elif cmp -s "$cfg" "$dir/config.yml"; then
 			say "  $(basename "$dir"): matches the repo"
 		else
 			say "  $(basename "$dir"): DIFFERS from the repo"
+			problems=$((problems + 1))
 		fi
 	done
 	say "runner secrets (.runner):"
@@ -238,12 +263,14 @@ report() {
 			say "  $(basename "$dir"): $mode"
 		else
 			say "  $(basename "$dir"): $mode  <- WORLD READABLE"
+			problems=$((problems + 1))
 		fi
 	done
 	if have_docker_socket; then
 		say "docker socket: present"
 	else
 		say "docker socket: MISSING"
+		problems=$((problems + 1))
 	fi
 	if [ -f "$DATA_DIR/cron.json" ]; then
 		say "scheduled controls:"
@@ -255,11 +282,17 @@ for j in jobs:
         print(f"  {j['name']:38} lastRun={str(j.get('lastRun'))[:19]}")
 PY
 	fi
+	return "$problems"
 }
 
 if [ "${1:-}" = "--check" ]; then
 	report
-	exit 0
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		say ""
+		say "runner-boundary audit: $rc finding(s) - the machine does not match the repo"
+	fi
+	exit "$rc"
 fi
 
 if ! start_docker; then
