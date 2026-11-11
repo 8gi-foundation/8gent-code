@@ -64,6 +64,30 @@ jobs:
       - name: Control suites must be able to fail
         run: bun test scripts/*.test.mjs
 
+      # Seven more suites live in scripts/ and are written in TypeScript, so
+      # the glob above never picked them up - and `bun run test` is
+      # `bun test packages/ apps/ tests/preload-temp-dirs.test.ts`, which does
+      # not include scripts/ either. A suite that never runs cannot fail, and
+      # cannot report: the boundary checker's generated-config suite, the
+      # plugin conformance suite, the bundle version guard, the release guard,
+      # the factory yield gate and the local-first gate's own tests were all
+      # green in a way nothing was checking. The glob is shell-expanded, so a
+      # new suite is picked up without editing this file.
+      - name: Control suites (TypeScript) must be able to fail
+        run: bun test scripts/*.test.ts
+
+      # The marketplace publishes six gates for a plugin
+      # (cursor/plugins/create-plugin/rules/plugin-quality-gates.mdc). Those
+      # gates are the standard, so the 8GM plugin is measured against them
+      # rather than against our opinion of it - as it is INSTALLED, because the
+      # cursor layout only exists in the package, not in the repository source.
+      # Gate 6 asks whether the plugin sits where Cursor will find it, so the
+      # check runs against the install path.
+      - name: "8GM plugin must pass the marketplace's own gates"
+        run: |
+          bun scripts/package-8gm.ts --out "$HOME/.cursor/plugins/local/8gm" --harness cursor
+          bun scripts/check-plugin-conformance.ts "$HOME/.cursor/plugins/local/8gm"
+
       # The scheduler these controls register on is real: packages/daemon/cron.ts
       # persists to ~/.8gent/cron.json and runs `shell` jobs from `payload`.
       # This suite pins that the registrar writes that exact shape, so a control
