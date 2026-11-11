@@ -32,6 +32,8 @@ concurrency:
 jobs:
   live:
     name: kernel read boundary, live (macos-latest)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-latest
     timeout-minutes: 20
     env:

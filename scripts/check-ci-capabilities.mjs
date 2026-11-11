@@ -126,7 +126,8 @@ export function parseWorkflowJobs(text) {
 	if (jobsStart < 0) throw new SyntaxError("no jobs: section");
 	const jobs = [];
 	let current = null;
-	for (const line of lines.slice(jobsStart + 1)) {
+	for (let i = jobsStart + 1; i < lines.length; i += 1) {
+		const line = lines[i];
 		const header = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
 		if (header) {
 			current = {
@@ -152,8 +153,21 @@ export function parseWorkflowJobs(text) {
 			continue;
 		}
 		const gate = /^\s+if:\s*(.+?)\s*$/.exec(line);
-		if (gate && /github\.server_url/.test(gate[1])) {
+		if (!gate) continue;
+		if (/github\.server_url/.test(gate[1])) {
 			current.gated = true;
+			continue;
+		}
+		// A folded condition (`if: >-`) keeps its expression on the following,
+		// more-indented lines, so the gate can be there rather than on the
+		// `if:` line itself.
+		if (/^[>|]/.test(gate[1].trim())) {
+			for (let k = i + 1; k < lines.length && /^\s{6,}\S/.test(lines[k]); k += 1) {
+				if (/github\.server_url/.test(lines[k])) {
+					current.gated = true;
+					break;
+				}
+			}
 		}
 	}
 	for (const job of jobs) {
@@ -182,8 +196,10 @@ export function jobUsesDocker(jobText) {
 /**
  * The platform values a matrix job asks for, when they are written out.
  *
- * `runs-on: ${{ matrix.os }}` names no platform by itself. The matrix can
- * list them three ways, and all three appear in these workflows:
+ * `runs-on: ${{ matrix.os }}` names no platform by itself, and the key is not
+ * always `os` - one job asks for `matrix.runner`. So the key is read from the
+ * expression, and then the matrix can list its values three ways, all of which
+ * appear in these workflows:
  *
  *     os: [ubuntu-latest, windows-latest]
  *     os:
@@ -193,8 +209,8 @@ export function jobUsesDocker(jobText) {
  *
  * When the matrix does not name them, the job is unmeasured.
  */
-export function parseMatrixOs(text) {
-	const inline = /^\s+os:\s*\[([^\]]*)\]\s*$/m.exec(text);
+export function parseMatrixValues(text, key = "os") {
+	const inline = new RegExp(`^\\s+${key}:\\s*\\[([^\\]]*)\\]\\s*$`, "m").exec(text);
 	if (inline) {
 		return inline[1]
 			.split(",")
@@ -204,18 +220,59 @@ export function parseMatrixOs(text) {
 	const values = [];
 	for (const line of text.split("\n")) {
 		if (/^\s*#/.test(line)) continue;
-		const listItem = /^\s*-\s*os:\s*(.+?)\s*$/.exec(line);
+		const listItem = new RegExp(`^\\s*-\\s*${key}:\\s*(.+?)\\s*$`).exec(line);
 		if (listItem) values.push(listItem[1].replace(/^["']|["']$/g, ""));
 	}
-	// A plain list under `os:` - the value is on the following lines.
-	const plainBlock = /^\s+os:\s*\n((?:\s+-\s*[^\s:]+.*\n?)+)/m.exec(text);
+	// A plain list under the key - the value is on the following lines.
+	const plainBlock = new RegExp(`^\\s+${key}:\\s*\\n((?:\\s+-\\s*[^\\s:]+.*\\n?)+)`, "m").exec(text);
 	if (plainBlock && values.length === 0) {
 		for (const line of plainBlock[1].split("\n")) {
 			const item = /^\s+-\s*([^\s#]+)\s*$/.exec(line);
 			if (item) values.push(item[1].replace(/^["']|["']$/g, ""));
 		}
 	}
+	if (values.length > 0) return [...new Set(values)];
+
+	// An `include:` list, where the key can sit on its own line under the
+	// item: `- target: linux-x64` then `runner: ubuntu-latest`. Reading the
+	// key per item is what makes that shape work.
+	const include = /^\s+include:\s*$/m.exec(text);
+	if (!include) return [];
+	const rest = text.slice(include.index + include[0].length);
+	const item = /^\s*-\s+/;
+	let current = null;
+	const items = [];
+	for (const line of rest.split("\n")) {
+		if (/^\s*#/.test(line)) continue;
+		if (item.test(line)) {
+			current = [line];
+			items.push(current);
+			continue;
+		}
+		if (current && /^\s+\S/.test(line)) current.push(line);
+		else if (/^\s{0,4}\S/.test(line)) current = null;
+	}
+	for (const lines of items) {
+		for (const line of lines) {
+			const match = new RegExp(`^\\s*(?:-\\s*)?${key}:\\s*[\"']?([^\"'\\s]+)`).exec(line);
+			if (match) {
+				values.push(match[1]);
+				break;
+			}
+		}
+	}
 	return [...new Set(values)];
+}
+
+/** The matrix key a `runs-on` expression asks for, e.g. `os` or `runner`. */
+export function matrixKey(runsOn) {
+	const match = /\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/.exec(runsOn ?? "");
+	return match ? match[1] : null;
+}
+
+/** Backwards-compatible alias: the values of an `os` matrix. */
+export function parseMatrixOs(text) {
+	return parseMatrixValues(text, "os");
 }
 
 /**
@@ -230,10 +287,11 @@ export function parseMatrixOs(text) {
 export function requestedLabels(job, workflowText) {
 	const value = job.runsOn ?? "";
 	if (value.trim() === "") return { labels: [], measured: false };
-	if (!value.includes("matrix.")) return { labels: [value], measured: true };
-	const os = parseMatrixOs(workflowText);
-	if (os.length === 0) return { labels: [], measured: false };
-	return { labels: os, measured: true };
+	const key = matrixKey(value);
+	if (!key) return { labels: [value], measured: true };
+	const wanted = parseMatrixValues(workflowText, key);
+	if (wanted.length === 0) return { labels: [], measured: false };
+	return { labels: wanted, measured: true };
 }
 
 /**

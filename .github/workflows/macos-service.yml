@@ -26,6 +26,8 @@ concurrency:
 jobs:
   launchd:
     name: launchd install, status, uninstall (macos-latest)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-latest
     timeout-minutes: 20
     env:

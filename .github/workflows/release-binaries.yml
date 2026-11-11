@@ -70,6 +70,8 @@ concurrency:
 jobs:
   build:
     name: Build macOS, Linux and Windows
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-latest
     # Read-only. This job runs dependency install scripts (bun install), so it
     # must never hold id-token or attestations: those live only in `attest`.
@@ -292,6 +294,8 @@ jobs:
   smoke-windows:
     name: Start the Windows exe on Windows
     needs: [build, pack-npm]
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: windows-latest
     steps:
       - name: Checkout (tui-first-frame.mjs)
@@ -408,6 +412,8 @@ jobs:
   smoke-termux:
     name: Install and start the tarball in Termux (arm64)
     needs: pack-npm
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     permissions:
@@ -442,6 +448,8 @@ jobs:
   smoke-linux-arm64:
     name: Start the Linux arm64 binary on arm64
     needs: build
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -482,6 +490,8 @@ jobs:
   # binaries back.
   swift-apps:
     name: Build the macOS apps (unsigned)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-14
     timeout-minutes: 30
     permissions:

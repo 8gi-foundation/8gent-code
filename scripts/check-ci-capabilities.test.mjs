@@ -89,6 +89,38 @@ describe("check-ci-capabilities: workflow jobs", () => {
 		expect(jobs[0].gated).toBe(true);
 	});
 
+	it("sees a gate that sits in a folded condition", () => {
+		// `if: >-` keeps its expression on the following, more-indented
+		// lines, so the gate is not on the `if:` line itself.
+		const jobs = parseWorkflowJobs(
+			[
+				"jobs:",
+				"  linux:",
+				"    runs-on: ubuntu-latest",
+				"    if: >-",
+				"      (github.event_name != 'workflow_run')",
+				"      && github.server_url == 'https://github.com'",
+				"    steps:",
+				"      - run: docker build .",
+			].join("\n"),
+		);
+		expect(jobs[0].gated).toBe(true);
+	});
+
+	it("does not mistake an unfolded condition for a gate", () => {
+		const jobs = parseWorkflowJobs(
+			[
+				"jobs:",
+				"  linux:",
+				"    runs-on: ubuntu-latest",
+				"    if: github.event_name == 'push'",
+				"    steps:",
+				"      - run: docker build .",
+			].join("\n"),
+		);
+		expect(jobs[0].gated).toBe(false);
+	});
+
 	it("refuses a file with no jobs section", () => {
 		expect(() => parseWorkflowJobs("name: nothing\n")).toThrow();
 	});

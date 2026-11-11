@@ -37,6 +37,8 @@ permissions:
 jobs:
   windows-task:
     name: Windows (one task, standalone exe)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: windows-latest
     timeout-minutes: 25
     env:
