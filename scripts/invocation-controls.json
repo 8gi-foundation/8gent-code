@@ -7,6 +7,13 @@
 			"kind": "entrypoint"
 		},
 		{
+			"name": "check-coupling-rules.mjs",
+			"file": "scripts/check-coupling-rules.mjs",
+			"kind": "entrypoint",
+			"$comment": "ci.yml runs `bun run check:coupling`, which is this file's package.json script name. The workflow never spells the filename, so without this alias the gate that holds the layering reads as unwired.",
+			"aliases": ["check:coupling"]
+		},
+		{
 			"name": "excluded-parse-check.mjs",
 			"file": "scripts/excluded-parse-check.mjs",
 			"kind": "entrypoint",

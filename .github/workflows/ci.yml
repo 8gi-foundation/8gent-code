@@ -103,6 +103,22 @@ jobs:
       - name: Foreign runtimes must stay declared
         run: bun run check:foreign-runtimes
 
+      # The rule that says which packages must not import which - "the policy
+      # engine must not depend on the agent it polices" - was declared in
+      # architecture.rules.json and checked by packages/ast-index/arch-rules.ts,
+      # and NOTHING ran it. The rule was violated from the first public tree
+      # and every violation since was free to land.
+      #
+      # The tree is red, so the check cannot simply be run: the two violations
+      # that exist today are recorded in the rules file BY NAME, with the date
+      # they were found and the date by which they must be gone, and this
+      # control fails when a violation that is not in that record appears. A
+      # baseline nobody reads is a suppression with extra steps, so the record
+      # is printed on every run, and a record whose violation has stopped
+      # happening is reported so the list cannot rot.
+      - name: The coupling rule must hold
+        run: bun run check:coupling
+
       - name: Check for merge conflict markers
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' -lE '^<<<<<<< |^>>>>>>> ' \
