@@ -107,6 +107,44 @@ ensure_ci_image() {
 	fi
 }
 
+ensure_sandbox() {
+	# The controls run inside an unprivileged bubblewrap sandbox, because they
+	# run as the daemon's user and that user holds the daemon's token, the
+	# provider credentials and the Forgejo runners' registration secrets. If
+	# bubblewrap is missing, the controls CANNOT be sandboxed - so they must not
+	# run, and the wrapper refuses with a loud failure rather than quietly
+	# running unsandboxed.
+	#
+	# bubblewrap is not installed on the host and installing it needs root. It
+	# IS in the CI image, and it is a single static binary, so it is taken out
+	# of the image instead.
+	local target="$DATA_DIR/bin/bwrap"
+	if [ -x "$target" ]; then
+		say "sandbox: bubblewrap present"
+		return 0
+	fi
+	if ! docker_ready; then
+		say "sandbox: bubblewrap missing and Docker is not up - the controls will refuse to run"
+		return 1
+	fi
+	mkdir -p "$DATA_DIR/bin"
+	say "sandbox: taking bubblewrap out of the CI image"
+	local cid
+	cid=$(timeout 30 /usr/bin/docker create "$CI_IMAGE" 2>/dev/null)
+	if [ -z "$cid" ]; then
+		say "sandbox: could not create a container from $CI_IMAGE"
+		return 1
+	fi
+	timeout 60 /usr/bin/docker cp "$cid":/usr/bin/bwrap "$target" >/dev/null 2>&1
+	timeout 30 /usr/bin/docker rm "$cid" >/dev/null 2>&1
+	chmod 755 "$target" 2>/dev/null
+	if [ ! -x "$target" ]; then
+		say "sandbox: bubblewrap could not be extracted - the controls will refuse to run"
+		return 1
+	fi
+	say "sandbox: bubblewrap installed at $target"
+}
+
 register_controls() {
 	# The scheduler's job file is read by the daemon when it starts, so the
 	# controls have to be registered BEFORE the daemon comes up. The registrar
@@ -232,6 +270,7 @@ if ! start_docker; then
 fi
 install_runner_configs
 ensure_ci_image
+ensure_sandbox
 register_controls
 start_daemon
 start_runners

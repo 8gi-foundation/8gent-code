@@ -78,6 +78,21 @@ export const EXIT_EMPTY = 5;
 export const EXIT_DAEMON = 6;
 export const EXIT_SPLIT_BRAIN = 7;
 
+/** This repository's root, so the payload can name the wrapper by path. */
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Quote a string for the shell.
+ *
+ * The payload is a shell command, and the control's command is a shell
+ * command inside it. Single quotes are the only quoting that needs no
+ * escaping of its contents, so the only thing to escape is the single quote
+ * itself.
+ */
+export function shellQuote(value) {
+	return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
 /**
  * The governance controls, each already runnable via `package.json` or an
  * existing test file. Minutes are staggered across the hour on purpose.
@@ -298,6 +313,12 @@ export function toJob(control) {
  * `touch` file is removed by the same pass, so there is exactly one artefact
  * per control and no stale empty file left to be mistaken for evidence.
  *
+ * The payload runs the control through `scripts/run-control.sh`, which puts it
+ * inside an unprivileged sandbox. The controls run as the daemon's user, and
+ * that user holds the daemon's token, the provider credentials and the
+ * Forgejo runners' registration secrets. The sandbox gives the control the
+ * toolchain, the tree and its own evidence directory - and none of that.
+ *
  * The recorder runs whether the control passed or failed, and the job's exit
  * code is still the control's own. That keeps two questions apart: the
  * artefact says the control ran, the exit code says whether it worked. A
@@ -307,17 +328,17 @@ export function toJob(control) {
  *
  * Applied as a post-pass so `toJob` stays pure. `control.command` is untouched,
  * which keeps the pinned command strings in the test equal to the ones the
- * product ships; only `payload` grows the recorder.
+ * product ships; only `payload` grows the wrapper.
  */
 function withSentinels(jobs, dir) {
 	const ours = new Map(CONTROLS.map((control) => [control.id, control]));
 	return jobs.map((job) => {
 		const control = job && typeof job === "object" ? ours.get(job.id) : undefined;
 		if (!control) return job;
-		const sentinel = join(dir, `${job.id}.evidence.json`);
+		const sentinel = join(dir, "controls", `${job.id}.evidence.json`);
 		return {
 			...job,
-			payload: `${control.command}; __exit_code=$?; node scripts/control-evidence.mjs --record ${control.id} --exit $__exit_code; exit $__exit_code`,
+			payload: `bash ${join(REPO_ROOT, "scripts", "run-control.sh")} ${control.id} ${shellQuote(control.command)}`,
 			sentinel,
 		};
 	});

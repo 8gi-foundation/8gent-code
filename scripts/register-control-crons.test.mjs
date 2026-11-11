@@ -24,6 +24,7 @@ import {
 	isDaemonRunning,
 	main,
 	shadowingControls,
+	shellQuote,
 } from "./register-control-crons.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./register-control-crons.mjs", import.meta.url));
@@ -133,16 +134,19 @@ describe("register-control-crons", () => {
 		}
 	});
 
-	it("makes every payload record the verdict against the commit it judged", () => {
+	it("runs every control inside the sandbox and records the verdict", () => {
 		const dir = freshDir();
 		run(dir);
 		for (const job of readJobs(dir)) {
-			expect(job.payload).toContain(
-				`node scripts/control-evidence.mjs --record ${job.id} --exit $__exit_code`,
-			);
-			expect(job.payload).toContain("exit $__exit_code");
-			expect(job.sentinel).toBe(join(dir, `${job.id}.evidence.json`));
+			expect(job.payload).toContain("scripts/run-control.sh");
+			expect(job.payload).toContain(job.id);
+			expect(job.sentinel).toBe(join(dir, "controls", `${job.id}.evidence.json`));
 		}
+	});
+
+	it("quotes the control's command so the shell cannot misread it", () => {
+		expect(shellQuote("bun run preflight:parse")).toBe("'bun run preflight:parse'");
+		expect(shellQuote("echo 'x'")).toBe(`'echo '\\''x'\\'''`);
 	});
 
 	it("staggers the nine schedules across the hour", () => {

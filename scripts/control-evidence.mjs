@@ -112,7 +112,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,14 +145,28 @@ export function cronPath(env = process.env) {
 	return join(dataDir(env), "cron.json");
 }
 
+/**
+ * Where the control plane's evidence lives.
+ *
+ * A subdirectory of the data dir, not the data dir itself. The data dir holds
+ * the daemon's own secrets - `daemon.token`, `daemon.json`, `auth-proxy.json`
+ * - and the controls run as the daemon's user, so a directory they can write
+ * is a directory they can read. Keeping the evidence in its own directory
+ * means the sandbox can bind exactly that directory into the control and leave
+ * the rest of the data dir outside its reach.
+ */
+export function evidenceDir(dir) {
+	return join(dir, "controls");
+}
+
 /** Where a control's evidence lives. */
 export function evidencePath(dir, controlId) {
-	return join(dir, `${controlId}${EVIDENCE_SUFFIX}`);
+	return join(evidenceDir(dir), `${controlId}${EVIDENCE_SUFFIX}`);
 }
 
 /** Where the legacy empty sentinel lived, so it can be removed. */
 export function legacySentinelPath(dir, controlId) {
-	return join(dir, `${controlId}${LEGACY_SUFFIX}`);
+	return join(evidenceDir(dir), `${controlId}${LEGACY_SUFFIX}`);
 }
 
 /**
@@ -223,6 +237,17 @@ export function buildEvidence({ control, tree, at, cwd, exitCode = 0 }) {
 		at,
 		cwd,
 	};
+}
+
+/**
+ * The tree a control judged.
+ *
+ * Inside the sandbox the control runs from `/src`, which is the tree bound in
+ * read-only. The evidence should name the tree the operator recognises, not
+ * the mount point, so the sandbox tells the recorder where the tree really is.
+ */
+export function judgedTree(env = process.env) {
+	return env.EIGHT_CONTROL_TREE || process.cwd();
 }
 
 /**
@@ -310,6 +335,7 @@ export function controlIdsToCheck(named, jobs) {
 /** Write the evidence for a control, and clear the legacy sentinel. */
 export function record(dir, controlId, tree, at, cwd, exitCode = 0) {
 	const file = evidencePath(dir, controlId);
+	mkdirSync(evidenceDir(dir), { recursive: true });
 	writeFileSync(
 		file,
 		`${JSON.stringify(buildEvidence({ control: controlId, tree, at, cwd, exitCode }), null, 2)}\n`,
@@ -382,7 +408,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
 			controlId,
 			tree,
 			new Date().toISOString(),
-			process.cwd(),
+			judgedTree(env),
 			exitCode,
 		);
 		const verdict = exitCode === 0 ? "pass" : "fail";

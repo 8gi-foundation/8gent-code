@@ -12,7 +12,7 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,7 @@ import {
 	buildEvidence,
 	controlIdsToCheck,
 	dataDir,
+	evidenceDir,
 	evidencePath,
 	isAncestor,
 	judgeEvidence,
@@ -73,9 +74,13 @@ function run(dataDir, cwd, ...args) {
 }
 
 describe("control-evidence: paths", () => {
-	it("puts evidence beside the job file, not inside it", () => {
-		expect(evidencePath("/data", "control-x")).toBe("/data/control-x.evidence.json");
-		expect(legacySentinelPath("/data", "control-x")).toBe("/data/control-x.ok");
+	it("keeps the evidence in its own directory, away from the daemon's secrets", () => {
+		// The data dir holds daemon.token, auth-proxy.json and the runner
+		// secrets. The controls run as the daemon's user, so the evidence must
+		// live somewhere the sandbox can bind WITHOUT the rest of it.
+		expect(evidencePath("/data", "control-x")).toBe("/data/controls/control-x.evidence.json");
+		expect(legacySentinelPath("/data", "control-x")).toBe("/data/controls/control-x.ok");
+		expect(evidenceDir("/data")).toBe("/data/controls");
 	});
 
 	it("honours EIGHT_DATA_DIR over the home directory", () => {
@@ -232,6 +237,7 @@ describe("control-evidence: recording", () => {
 	it("writes the commit, and clears the legacy empty sentinel", () => {
 		const dir = freshDir();
 		const tree = { sha: "d".repeat(40), ref: "refs/heads/main", detached: false };
+		mkdirSync(evidenceDir(dir), { recursive: true });
 		writeFileSync(legacySentinelPath(dir, "control-x"), "");
 		record(dir, "control-x", tree, "2026-01-01T00:00:00.000Z", "/tree");
 		expect(existsSync(legacySentinelPath(dir, "control-x"))).toBe(false);
@@ -370,6 +376,7 @@ describe("control-evidence: end to end", () => {
 	it("reports unreadable evidence as malformed, not as a pass", () => {
 		const data = freshDir();
 		const repo = gitRepo();
+		mkdirSync(evidenceDir(data), { recursive: true });
 		writeFileSync(evidencePath(data, "control-x"), "{ not json");
 		const checked = run(data, repo, "--check", "control-x");
 		expect(checked.status).toBe(EXIT_MALFORMED);
