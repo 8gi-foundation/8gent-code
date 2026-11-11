@@ -140,6 +140,12 @@ export const CONTROLS = [
 		command: "node scripts/check-ci-capabilities.mjs",
 		expression: "8 * * * *",
 	},
+	{
+		id: "control-runner-boundary",
+		name: "control: runner boundary",
+		command: "node scripts/check-runner-boundary.mjs",
+		expression: "18 * * * *",
+	},
 ];
 
 /**
