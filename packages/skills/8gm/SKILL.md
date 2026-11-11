@@ -1,12 +1,12 @@
 ---
 name: 8gm
-description: Draft a change with an elephant, review it with goldfish, and let the controls adjudicate
+description: Draft a change with an elephant, review it with an unbounded stream of goldfish, and let the controls adjudicate
 trigger: /8gm
 tools: [read_file, write_file, edit_file, list_files, search_symbols, run_command, spawn_agent]
 argument-hint: <target> [prompt]
 ---
 
-# /8gm — the Elephant-Goldfish Model
+# /8gm — the Infinity Goldfish Model
 
 ## Why this exists
 
@@ -144,3 +144,28 @@ Everything lands under `.8gm/` in the target tree:
 
 Each file names the commit it was written against. A review that cannot name
 one is not reviewable later.
+
+## The bundle
+
+These nine skills are the procedures. The **bundle** is the harness: the
+manifest, the agents that carry the roles, and the skills rendered into
+whatever form the harness takes.
+
+```
+packages/8gm/plugin.json     the portable manifest (the agent-plugins.org schema)
+packages/8gm/agents/         the elephant, and the goldfish
+packages/8gm/README.md       what this is and how to install it
+scripts/package-8gm.ts       the packager
+```
+
+```bash
+bun scripts/package-8gm.ts --out ~/.8gm                        portable bundle
+bun scripts/package-8gm.ts --out ~/.claude --harness claude   a plugin layout
+bun scripts/package-8gm.ts --out ~/.claude --harness agents    a personal harness
+bun scripts/package-8gm.ts --out ~/.8gm --check                compare, write nothing
+```
+
+The agents are the part a harness needs that commands cannot give it. Written
+as prose inside a command, the goldfish's mandates are advice to whoever reads
+the command. Written as an agent definition, they are that agent's
+constitution — and they hold in every harness that can spawn a sub-agent.
