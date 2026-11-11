@@ -107,6 +107,7 @@
     "control:crons": "node scripts/register-control-crons.mjs",
     "control:evidence": "node scripts/control-evidence.mjs",
     "check:ci-capabilities": "node scripts/check-ci-capabilities.mjs",
+    "check:coupling": "bun scripts/check-coupling-rules.mjs",
     "check:runner-boundary": "node scripts/check-runner-boundary.mjs"
   },
   "workspaces": [
