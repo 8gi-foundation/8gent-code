@@ -1,6 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "8gm",
+	"displayName": "8GM Infinity Goldfish Model",
 	"version": "0.1.0",
 	"description": "Draft a change with an elephant, review it with an unbounded stream of goldfish, and let the controls adjudicate.",
 	"author": {
@@ -12,6 +13,14 @@
 	"keywords": [
 		"spec-driven-development",
 		"design-review",
-		"governance"
+		"governance",
+		"multi-agent"
+	],
+	"category": "developer-tools",
+	"tags": [
+		"specs",
+		"review",
+		"adversarial",
+		"8gi"
 	]
 }

@@ -27,6 +27,7 @@
  *   bun scripts/package-8gm.ts --out ~/.8gm                        portable bundle
  *   bun scripts/package-8gm.ts --out ~/.claude --harness claude   claude layout
  *   bun scripts/package-8gm.ts --out ~/.codex --harness prompt     plain prompts
+ *   bun scripts/package-8gm.ts --out ~/.cursor/plugins/local/8gm --harness cursor
  *   bun scripts/package-8gm.ts --out ~/.8gm --check                compare, write nothing
  *
  * Exit codes
@@ -46,7 +47,7 @@ const BUNDLE = join(ROOT, "packages", "8gm");
 const SKILLS_DIR = join(ROOT, "packages", "skills");
 
 /** The harness forms this packager can write. */
-export const HARNESSES = ["portable", "claude", "prompt", "agents"] as const;
+export const HARNESSES = ["portable", "claude", "cursor", "prompt", "agents"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 export interface PackageResult {
@@ -160,6 +161,78 @@ export function package8gm(opts: {
 		return result;
 	}
 
+	if (harness === "cursor") {
+		// The marketplace's own shape: a manifest that names its components
+		// with globs, the agents, the skills as directories, the rendered
+		// commands, and the rules. The manifest's paths are relative and stay
+		// inside the plugin - the marketplace's own quality gate says so, and
+		// an absolute path here would be a path that names nothing on the
+		// machine that installs it.
+		emit(
+			result,
+			opts.out,
+			".cursor-plugin/plugin.json",
+			`${JSON.stringify(
+				{
+					...manifest,
+					agents: "./agents/",
+					skills: "./skills/",
+					commands: "./commands/",
+					rules: "./rules/",
+				},
+				null,
+				2,
+			)}\n`,
+			opts.check ?? false,
+		);
+		for (const name of agents) {
+			emit(
+				result,
+				opts.out,
+				`agents/${name}`,
+				readFileSync(join(agentsDir, name), "utf8"),
+				opts.check ?? false,
+			);
+		}
+		for (const name of skills) {
+			const body = readFileSync(join(SKILLS_DIR, name, "SKILL.md"), "utf8");
+			emit(result, opts.out, `skills/${name}/SKILL.md`, body, opts.check ?? false);
+			const skill = parseSkill(body);
+			// The marketplace's gate requires frontmatter with a `name` on every
+			// command, and Claude's command form does not carry one - so the
+			// cursor form is written here rather than reused.
+			const front = [
+				"---",
+				`name: ${skill.name}`,
+				`description: ${skill.description}`,
+				...(skill.argumentHint ? [`argument-hint: ${skill.argumentHint}`] : []),
+				"---",
+				"",
+			].join("\n");
+			const rendered = renderClaudeCommand(skill);
+			const bodyStart = rendered.indexOf("---", 4);
+			const afterFront = bodyStart >= 0 ? rendered.slice(rendered.indexOf("\n", bodyStart) + 1) : rendered;
+			emit(result, opts.out, `commands/${name}.md`, `${front}${afterFront.replace(/^\n+/, "")}`, opts.check ?? false);
+		}
+		const rulesDir = join(BUNDLE, "rules");
+		if (existsSync(rulesDir)) {
+			for (const name of readdirSync(rulesDir).filter((n) => n.endsWith(".mdc")).sort()) {
+				emit(
+					result,
+					opts.out,
+					`rules/${name}`,
+					readFileSync(join(rulesDir, name), "utf8"),
+					opts.check ?? false,
+				);
+			}
+		}
+		const readme = join(BUNDLE, "README.md");
+		if (existsSync(readme)) {
+			emit(result, opts.out, "README.md", readFileSync(readme, "utf8"), opts.check ?? false);
+		}
+		return result;
+	}
+
 	if (harness === "agents") {
 		// A personal harness: its own agents directory, and the skills as
 		// commands. No plugin manifest - the harness has no plugin concept.
@@ -205,7 +278,7 @@ function main(argv: string[]): number {
 	const harness = (harnessIndex >= 0 ? argv[harnessIndex + 1] : "portable") as Harness;
 	const check = argv.includes("--check");
 	if (!out || !HARNESSES.includes(harness)) {
-		console.error("usage: package-8gm.ts --out <dir> [--harness portable|claude|prompt] [--check]");
+		console.error("usage: package-8gm.ts --out <dir> [--harness portable|claude|cursor|prompt|agents] [--check]");
 		return 2;
 	}
 	try {
