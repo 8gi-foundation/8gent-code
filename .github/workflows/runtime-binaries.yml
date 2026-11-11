@@ -47,6 +47,8 @@ concurrency:
 jobs:
   build-linux:
     name: Build ${{ matrix.target }}
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -101,6 +103,8 @@ jobs:
   smoke-android:
     name: Run the android-arm64 build in Termux
     needs: build-android
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -128,6 +132,8 @@ jobs:
 
   build-macos:
     name: Build ${{ matrix.target }}
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:

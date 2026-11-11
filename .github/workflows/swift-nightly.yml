@@ -19,6 +19,8 @@ concurrency:
 jobs:
   swift:
     name: 8gent Computer (Swift)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-14
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -73,6 +75,8 @@ jobs:
   # executable exist and the executable is a Mach-O for this machine.
   lil-eight:
     name: Lil Eight (Swift)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-14
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

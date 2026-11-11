@@ -2,7 +2,18 @@
 # node:20-bookworm lacks sudo, bubblewrap, ripgrep and google-chrome, and
 # Validate fails (not skips) when any is missing. Baking them in keeps the
 # docker executor boundary instead of falling back to a root-capable host.
-FROM node:20-bookworm
+#
+# PINNED BY DIGEST
+# ----------------
+# The base is named by digest, not by tag. `node:20-bookworm` is a mutable
+# name: the bytes under it can change at any moment, so two builds of this
+# file a week apart can be different images, and the CI job that ran yesterday
+# is not reproducible today. The digest below is the image this was measured
+# against; changing it is a deliberate act, visible in the diff, rather than
+# something that happens because a tag moved.
+#
+# The tag is kept alongside the digest so the line still reads as what it is.
+FROM node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5
 
 ENV DEBIAN_FRONTEND=noninteractive
 

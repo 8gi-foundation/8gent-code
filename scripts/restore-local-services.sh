@@ -24,10 +24,23 @@ set -u
 DATA_DIR="${EIGHT_DATA_DIR:-$HOME/.8gent}"
 BUN143="${BUN143:-/home/artale/bun143/bin/bun}"
 RUNNER_DIRS=(
+	/home/artale/runner-ship
 	/home/artale/runner-artale
 	/home/artale/runner-mirror
 	/home/artale/forgejo/runner
 )
+# The config that belongs to each runner directory, from ci/runner/configs.
+# The config decides what a job can reach, so it is in the repo and installed
+# from there; the registration secret is not.
+RUNNER_CONFIGS=(
+	runner-ship.yml
+	runner-artale.yml
+	runner-mirror.yml
+	forgejo-runner.yml
+)
+# The image the runners that run OUR repositories use. Built from
+# ci/runner/Dockerfile, whose base is pinned by digest.
+CI_IMAGE="8gent-ci:node20"
 
 say() { printf '%s\n' "$*"; }
 
@@ -45,6 +58,108 @@ start_docker() {
 	say "docker: the engine is not answering"
 	say "  enable Docker Desktop's WSL integration, or run scripts/restore-docker-integration.sh"
 	return 1
+}
+
+install_runner_configs() {
+	# The runner's config decides what a job can reach: which image it runs on,
+	# whether the seccomp profile is relaxed, and - by the absence of a
+	# `privileged` or `network: host` key - whether the job stays inside a
+	# container at all. That config used to exist only on this machine, so it
+	# was neither reviewed nor restorable: a rebuilt box could come back with a
+	# different boundary and nothing would say so.
+	local repo=/home/artale/wide
+	local i dir cfg
+	for i in "${!RUNNER_DIRS[@]}"; do
+		dir="${RUNNER_DIRS[$i]}"
+		cfg="$repo/ci/runner/configs/${RUNNER_CONFIGS[$i]}"
+		[ -d "$dir" ] || continue
+		if [ -f "$cfg" ] && ! cmp -s "$cfg" "$dir/config.yml" 2>/dev/null; then
+			cp "$cfg" "$dir/config.yml"
+			say "runner-$(basename "$dir"): config installed from the repo"
+		fi
+		# The registration secret is written by the runner, and it lands
+		# world-readable. Anyone who can read it can register as this runner
+		# and take its jobs. This regressed once already - the file was 644 on
+		# three of the four runners - so it is enforced here rather than fixed
+		# by hand and forgotten.
+		if [ -f "$dir/.runner" ]; then
+			chmod 600 "$dir/.runner"
+		fi
+	done
+}
+
+ensure_ci_image() {
+	# The runners that run our repositories run the image this repo builds.
+	# If it is missing, a job fails - and the failure would be "image not
+	# found" on a tag that exists only on this machine, which is a confusing
+	# way to learn that the box was rebuilt. Build it from the pinned
+	# Dockerfile instead.
+	if timeout 20 /usr/bin/docker image inspect "$CI_IMAGE" >/dev/null 2>&1; then
+		say "ci image: $CI_IMAGE present"
+		return 0
+	fi
+	say "ci image: $CI_IMAGE missing, building it from ci/runner/Dockerfile"
+	if (cd /home/artale/wide && timeout 1800 /usr/bin/docker build -t "$CI_IMAGE" -f ci/runner/Dockerfile . >/tmp/ci-image-build.log 2>&1); then
+		say "ci image: built"
+	else
+		say "ci image: BUILD FAILED (see /tmp/ci-image-build.log)"
+		return 1
+	fi
+}
+
+ensure_sandbox() {
+	# The controls run inside an unprivileged bubblewrap sandbox, because they
+	# run as the daemon's user and that user holds the daemon's token, the
+	# provider credentials and the Forgejo runners' registration secrets. If
+	# bubblewrap is missing, the controls CANNOT be sandboxed - so they must not
+	# run, and the wrapper refuses with a loud failure rather than quietly
+	# running unsandboxed.
+	#
+	# bubblewrap is not installed on the host and installing it needs root. It
+	# IS in the CI image, and it is a single static binary, so it is taken out
+	# of the image instead.
+	local target="$DATA_DIR/bin/bwrap"
+	if [ -x "$target" ]; then
+		say "sandbox: bubblewrap present"
+		return 0
+	fi
+	if ! docker_ready; then
+		say "sandbox: bubblewrap missing and Docker is not up - the controls will refuse to run"
+		return 1
+	fi
+	mkdir -p "$DATA_DIR/bin"
+	say "sandbox: taking bubblewrap out of the CI image"
+	local cid
+	cid=$(timeout 30 /usr/bin/docker create "$CI_IMAGE" 2>/dev/null)
+	if [ -z "$cid" ]; then
+		say "sandbox: could not create a container from $CI_IMAGE"
+		return 1
+	fi
+	timeout 60 /usr/bin/docker cp "$cid":/usr/bin/bwrap "$target" >/dev/null 2>&1
+	timeout 30 /usr/bin/docker rm "$cid" >/dev/null 2>&1
+	chmod 755 "$target" 2>/dev/null
+	if [ ! -x "$target" ]; then
+		say "sandbox: bubblewrap could not be extracted - the controls will refuse to run"
+		return 1
+	fi
+	say "sandbox: bubblewrap installed at $target"
+}
+
+register_controls() {
+	# The scheduler's job file is read by the daemon when it starts, so the
+	# controls have to be registered BEFORE the daemon comes up. The registrar
+	# refuses to write while a daemon is running, which is the right guard and
+	# the wrong order - so it runs here, first.
+	if pgrep -f 'packages/daemon/scripts/start-local' >/dev/null 2>&1; then
+		say "controls: the daemon is already running, leaving the job file alone"
+		return 0
+	fi
+	(cd /home/artale/wide && node scripts/register-control-crons.mjs >/dev/null 2>&1)
+	case $? in
+		0) say "controls: registered" ;;
+		6) say "controls: a daemon is running, leaving the job file alone" ;;
+		*) say "controls: registration did not succeed" ;;
+	esac
 }
 
 start_daemon() {
@@ -101,6 +216,30 @@ report() {
 		id=$(grep -o 'runner: [a-z-]*' "$dir/run.log" 2>/dev/null | tail -1)
 		[ -n "$id" ] && say "  $(basename "$dir"): $id"
 	done
+	# The two facts that decide the boundary: is the config the one the repo
+	# names, and is the registration secret readable by anyone else.
+	say "runner configs (repo vs machine):"
+	local i
+	for i in "${!RUNNER_DIRS[@]}"; do
+		local dir="${RUNNER_DIRS[$i]}" cfg="/home/artale/wide/ci/runner/configs/${RUNNER_CONFIGS[$i]}"
+		[ -f "$dir/config.yml" ] || continue
+		if cmp -s "$cfg" "$dir/config.yml"; then
+			say "  $(basename "$dir"): matches the repo"
+		else
+			say "  $(basename "$dir"): DIFFERS from the repo"
+		fi
+	done
+	say "runner secrets (.runner):"
+	for dir in "${RUNNER_DIRS[@]}"; do
+		[ -f "$dir/.runner" ] || continue
+		local mode
+		mode=$(stat -c '%a' "$dir/.runner" 2>/dev/null)
+		if [ "$mode" = "600" ]; then
+			say "  $(basename "$dir"): $mode"
+		else
+			say "  $(basename "$dir"): $mode  <- WORLD READABLE"
+		fi
+	done
 	if have_docker_socket; then
 		say "docker socket: present"
 	else
@@ -129,6 +268,10 @@ if ! start_docker; then
 	# warning, not a reason to leave the daemon down too.
 	say "  (continuing: the daemon does not need Docker, the runners do)"
 fi
+install_runner_configs
+ensure_ci_image
+ensure_sandbox
+register_controls
 start_daemon
 start_runners
 sleep 12

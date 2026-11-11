@@ -33,6 +33,8 @@ jobs:
   # macOS: darwin arm64 + x64 binaries, Developer ID sign + notarize (opt-in).
   # ---------------------------------------------------------------------------
   macos:
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-14
     env:
       APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}
@@ -117,6 +119,8 @@ jobs:
   # Windows: x64 binary, NSIS installer, Authenticode sign (opt-in).
   # ---------------------------------------------------------------------------
   windows:
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: windows-2022
     env:
       WIN_CERT_PFX_BASE64: ${{ secrets.WINDOWS_AUTHENTICODE_PFX_BASE64 }}

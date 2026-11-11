@@ -43,7 +43,7 @@ permissions:
 jobs:
   fixture-windows:
     name: install.ps1 (fixture, Windows)
-    if: inputs.tag == '' || inputs.tag == null
+    if: (inputs.tag == '' || inputs.tag == null) && github.server_url == 'https://github.com'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -144,7 +144,7 @@ jobs:
 
   fixture-unix:
     name: install.sh (fixture, ${{ matrix.os }})
-    if: inputs.tag == '' || inputs.tag == null
+    if: (inputs.tag == '' || inputs.tag == null) && github.server_url == 'https://github.com'
     strategy:
       fail-fast: false
       matrix:
@@ -219,7 +219,7 @@ jobs:
 
   live-windows:
     name: install.ps1 (live ${{ inputs.tag }}, Windows)
-    if: inputs.tag != '' && inputs.tag != null
+    if: (inputs.tag != '' && inputs.tag != null) && github.server_url == 'https://github.com'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -244,7 +244,7 @@ jobs:
 
   live-unix:
     name: install.sh (live ${{ inputs.tag }}, ${{ matrix.os }})
-    if: inputs.tag != '' && inputs.tag != null
+    if: (inputs.tag != '' && inputs.tag != null) && github.server_url == 'https://github.com'
     strategy:
       fail-fast: false
       matrix:
