@@ -168,9 +168,34 @@ start_daemon() {
 		return 0
 	fi
 	mkdir -p "$DATA_DIR"
+	# The daemon is started by its ABSOLUTE path.
+	#
+	# The old form was `export PATH=$BUN143:$PATH && exec $BUN143 run daemon:local`.
+	# $BUN143 is the path to the BINARY, so putting it on PATH puts a file on
+	# PATH where a directory is expected, and the `bun` that then answers is
+	# whatever the inherited PATH had first. On this box that is the Windows
+	# shim, which resolves the workspace alias against a UNC path and dies with
+	# "Cannot find module '@8gent/eyes/marlin'" - under "Bun v1.4.2 (Windows
+	# x64)". The restore script said "daemon: started" and left nothing
+	# running, and the controls were silent for two days.
+	#
+	# The log is a redirection rather than a pipe, because `exec cmd | tee` does
+	# not exec: the shell forks a subshell for the pipeline and the session
+	# lives on that subshell's terms rather than the daemon's.
 	tmux new-session -d -s 8gent-daemon \
-		"cd /home/artale/wide && export PATH=$BUN143:\$PATH && exec $BUN143 run daemon:local 2>&1 | tee -a $DATA_DIR/daemon.out"
-	say "daemon: started in tmux session 8gent-daemon"
+		"cd /home/artale/wide && exec $BUN143 --config=bin/bunfig.empty.toml run packages/daemon/scripts/start-local.ts >> $DATA_DIR/daemon.out 2>&1"
+	# Starting is not the same as running. A start that reports success and
+	# leaves nothing running is a start that reports something it did not
+	# measure, so the check is the point, not the politeness.
+	sleep 8
+	if pgrep -f 'packages/daemon/scripts/start-local' >/dev/null 2>&1; then
+		say "daemon: started in tmux session 8gent-daemon, and it is running"
+		return 0
+	fi
+	say "daemon: the session was created but the daemon is NOT running"
+	say "  (the last thing it said:)"
+	tail -6 "$DATA_DIR/daemon.out" 2>/dev/null | sed 's/^/    /'
+	return 1
 }
 
 start_runners() {
@@ -306,7 +331,18 @@ ensure_ci_image
 ensure_sandbox
 register_controls
 start_daemon
+daemon_rc=$?
 start_runners
 sleep 12
 report
-exit 0
+rc=$?
+# The restore exits non-zero when the daemon did not come up, whatever the
+# report says about the rest of the machine. A restore that reports success
+# and leaves the scheduler dead is the failure this script exists to prevent,
+# and it cost two days of silent controls to find out.
+if [ "$daemon_rc" -ne 0 ]; then
+	say ""
+	say "restore: the daemon did not come up - the controls will not run"
+	exit 1
+fi
+exit "$rc"
