@@ -1,0 +1,128 @@
+# The estate's milestones
+
+Measured 2026-11-14 from the trackers themselves. A milestone is a
+property of a tracker, and a tracker can lose one - the eight milestones
+on GitHub were there when #23 measured them on 2026-10-01 and are not
+there now, which is why this file exists at all. The roadmap is written
+down; the trackers are read with it.
+
+## The forge - `git.8gi.org`
+
+**Two milestones, both on `8gi-foundation/8gi-ops`.** Every other
+estate repository on the forge - 44 in all - has none. Measured with
+`GET /api/v1/repos/<owner>/<repo>/milestones?state=all` over all 44.
+
+### #1 Moonshot: Eight System One
+
+*state open* - created 2026-09-28, open, 1 open, 0 closed, no due date.
+
+> 8gent's own local decision engine: typed yes/no, choice and score answers with calibrated probabilities, running on any hardware. M1 through M6 are in the PRD issue.
+
+The issues the milestone holds today, read from the tracker:
+
+- **#14** (open) Moonshot PRD: Eight System One - 8gent's own local decision engine
+
+### #2 Enforced execution boundaries
+
+*state open* - created 2026-10-01, open, 4 open, 0 closed, no due date.
+
+> Controls in 8gent that exist, are correctly implemented, and are not enforced on
+> the path they exist to protect.
+> 
+> Every issue here shares one failure mode: a mechanism is present and correct in
+> isolation, and the decision point never consults it. Not a missing feature - a
+> disconnected one.
+> 
+> #11  RSI loop executes model-written code with the full parent environment, and
+>      with no boundary at all. Env leak and fail-closed gate.
+> #12  The sandbox cannot host the autoresearch benchmarks - mount scope, image
+>      pin, env-via-argv. All three now measured with the daemon up.
+> #15  checkHostCliAvailability() proves a path resolves, never that a process
+>      starts, so a broken host binary reports available.
+> #16  verifyPolicies() is the sole reader of the integrity warning, and
+>      evaluatePolicy() - which gates host-CLI delegation - never calls it.
+> 
+> Deliberately NOT here:
+> 
+> #13  @8gi-foundation/8gent-code 0.17.0 never publishes dist/tui.js. An ordinary
+>      shipping defect, not a disconnected control. Left standalone.
+> 
+> Correction already posted on #13 and #16 - both were filed wrong first and
+> corrected in place rather than quietly swapped.
+> 
+> Branches on artale/8gent-code, all authored by the reporter, none merged:
+> 
+>   fix/grader-child-env             9ed6781c   #11
+>   fix/grader-fail-closed           8fdd980a   #11
+>   fix/host-cli-availability-probe  f50093cb   #15
+> 
+> #16 has no branch: the fix is a policy decision, not a patch, and the call site
+> is shared with the agent path.
+> 
+> All five original issues were filed milestone-free. Grouping them here is what
+> makes the shared failure mode visible - individually each reads as an isolated bug.
+
+The issues the milestone holds today, read from the tracker:
+
+- **#11** (open) security: the RSI loop executes model-written code with the full parent environment, and with no boundary at all
+- **#12** (open) sandbox: the boundary cannot host the autoresearch benchmarks (mount, image pin, and argv secrets)
+- **#15** (open) host-CLI: checkHostCliAvailability() reports a broken binary as available - the gate cannot see a non-functional host CLI
+- **#16** (open) policy: integrity check is computed and exposed but never enforced by evaluatePolicy() - a tampered policy file does not stop host-CLI delegation
+
+## GitHub - `8gi-foundation/8gent-code`
+
+**Measured today: zero milestones, and no issue carries one.** The
+milestone list is empty, and of the 200 issues read, none has a
+milestone. The EPIC issues `#2699`, `#2700` and `#2701` are `Not Found`.
+
+They were not always gone. Issue **#23** on the forge measured the
+GitHub roadmap and recorded it, on 2026-10-01:
+
+```
+GITHUB 8gi-foundation/8gent-code   8 milestones, 14 open EPICs
+  #5  Phase 1: Foundation  (Q3-Q4 2026)   6 open   <- current
+  #6  Phase 2: Traction    (Q1-Q2 2027)   4 open
+  #7  Phase 3: Scale       (Q3-Q4 2027)   3 open
+  #8  Phase 4: Dominance   (H1 2028)      1 open
+  #1-4  v0.2.0 / v0.3.0 / v0.4.0 / v1.0.0  0 open - historic
+
+FORGE 8gi-ops                       2 milestones  (Enforced execution boundaries, Moonshot)
+FORGE 8gent-code, 8gi-governance    0 milestones
+```
+
+So the estate's product roadmap - four phases running to 2028, plus
+four release milestones - is no longer on GitHub. The record of it is
+the body of #23 and the table above; the live tracker is gone.
+
+## The two trackers do not hold the same thing
+
+The forge's milestones are **execution** work - controls that exist and
+are not enforced on the path they exist to protect, and the local
+decision engine. GitHub's were **product** phases. The forge has no
+milestone for a product phase and GitHub has none for an execution
+finding, so neither is a complete picture of the estate's work.
+
+## Reading it again
+
+```
+# the forge's two, and the issues under them
+curl -s -H "Authorization: token $TOKEN" \
+  https://git.8gi.org/api/v1/repos/8gi-foundation/8gi-ops/milestones?state=all
+
+# every estate repository on the forge
+curl -s -H "Authorization: token $TOKEN" \
+  "https://git.8gi.org/api/v1/repos/search?limit=100"
+
+# GitHub's, which is an empty list today
+curl -s -H "Accept: application/vnd.github+json" \
+  https://api.github.com/repos/8gi-foundation/8gent-code/milestones?state=all
+```
+
+## What this file is not
+
+It is not the tracker. An issue closed on the forge is closed on the
+forge; this file says what the milestones are and which issues they
+held on 14 November 2026, and a milestone that gains an issue is not
+written back. It is a **record of a reading**, and the reading has a
+date and the commands that produced it - which is the whole of what a
+claim in this estate is allowed to be.
