@@ -367,6 +367,18 @@ report() {
 			problems=$((problems + 1))
 		fi
 	fi
+	# The milestones. The record of them is a record of a reading, and a
+	# record that stops being true is worse than no record: it is read as
+	# current. This is the check that notices when it stops being true.
+	if [ -n "$vis_bun" ] && [ -f "$(dirname "$0")/check-milestones.mjs" ]; then
+		local ms_out
+		ms_out=$("$vis_bun" "$(dirname "$0")/check-milestones.mjs" 2>&1)
+		local ms_rc=$?
+		echo "$ms_out" | sed 's/^/  /'
+		if [ "$ms_rc" -ne 0 ] && [ "$ms_rc" -ne 2 ]; then
+			problems=$((problems + 1))
+		fi
+	fi
 	if [ -f "$DATA_DIR/cron.json" ]; then
 		say "scheduled controls:"
 		python3 - "$DATA_DIR/cron.json" <<'PY'
