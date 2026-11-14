@@ -115,6 +115,7 @@ const EXPECTED_IDS = [
 	"control-ci-capabilities",
 	"control-runner-boundary",
 	"control-refine-harness",
+	"control-8gm-harness",
 ];
 
 describe("register-control-crons", () => {
@@ -351,6 +352,7 @@ describe("register-control-crons", () => {
 			"node scripts/check-ci-capabilities.mjs",
 			"node scripts/check-runner-boundary.mjs",
 			"bun run check:refine-harness",
+			"bun run check:8gm-harness",
 		]);
 	});
 });
