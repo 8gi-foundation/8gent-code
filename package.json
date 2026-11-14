@@ -108,6 +108,7 @@
     "control:evidence": "node scripts/control-evidence.mjs",
     "check:ci-capabilities": "node scripts/check-ci-capabilities.mjs",
     "check:coupling": "bun scripts/check-coupling-rules.mjs",
+    "check:refine-harness": "bun scripts/refine-harness.mjs check",
     "check:runner-boundary": "node scripts/check-runner-boundary.mjs"
   },
   "workspaces": [
