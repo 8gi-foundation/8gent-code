@@ -161,6 +161,16 @@ export const CONTROLS = [
 		command: "node scripts/check-runner-boundary.mjs",
 		expression: "18 * * * *",
 	},
+	{
+		// The refinement history of the 8GM harness: every refinement the
+		// harness has made of itself, with the trigger that proposed it and
+		// the outcome it produced. It reads only the tree, so it runs inside
+		// the sandbox like the rest.
+		id: "control-refine-harness",
+		name: "control: refinement history",
+		command: "bun run check:refine-harness",
+		expression: "48 * * * *",
+	},
 	// NOT HERE: `scripts/restore-local-services.sh --check`.
 	//
 	// It is the only check that compares a runner on the machine with the

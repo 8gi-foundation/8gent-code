@@ -114,6 +114,7 @@ const EXPECTED_IDS = [
 	"control-evidence-freshness",
 	"control-ci-capabilities",
 	"control-runner-boundary",
+	"control-refine-harness",
 ];
 
 describe("register-control-crons", () => {
@@ -349,6 +350,7 @@ describe("register-control-crons", () => {
 			"node scripts/control-evidence.mjs --check --except control-evidence-freshness",
 			"node scripts/check-ci-capabilities.mjs",
 			"node scripts/check-runner-boundary.mjs",
+			"bun run check:refine-harness",
 		]);
 	});
 });

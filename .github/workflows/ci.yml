@@ -119,6 +119,18 @@ jobs:
       - name: The coupling rule must hold
         run: bun run check:coupling
 
+      # The harness may refine the harness, and it may not refine the
+      # governance. `config/8gm-refinements.json` is the history of every
+      # refinement the 8GM harness has made of itself: the trigger that
+      # proposed it, the outcome it produced, and the body to put it back.
+      #
+      # This fails when a refinement has no trigger, when one was proposed and
+      # never resolved, when an applied one has no outcome, or when the history
+      # claims a refinement of a governance file - because an agent that can
+      # edit the rule that catches it is an agent that can un-catch itself.
+      - name: The refinement history must hold
+        run: bun run check:refine-harness
+
       - name: Check for merge conflict markers
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' -lE '^<<<<<<< |^>>>>>>> ' \
