@@ -124,6 +124,14 @@ jobs:
       # session the elephant agent was found with zero lines while every gate
       # was green, because the committed copy was whole and nothing looked at
       # the file on disk.
+
+      # The 8GM harness's findings must be schema-validated. omp's subagents
+      # "yield a schema-validated object the parent reads directly - no prose
+      # to parse", and the 8GM rules already say that a finding without a
+      # citation is a hunch. Those are promises in a prompt; this is the check.
+      - name: The 8GM findings must match their schema
+        run: bun run check:8gm-findings
+
       - name: The 8GM harness must not be empty
         run: bun run check:8gm-harness
 

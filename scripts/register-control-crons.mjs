@@ -172,6 +172,15 @@ export const CONTROLS = [
 		expression: "48 * * * *",
 	},
 	{
+		// The 8GM findings, held to their schema. A finding with no
+		// citation is a hunch, and the harness's own rules say so; this is
+		// the check that makes it true rather than promised.
+		id: "control-8gm-findings",
+		name: "control: 8gm findings",
+		command: "bun run check:8gm-findings",
+		expression: "52 * * * *",
+	},
+	{
 		// The harness must not be empty. An emptied agent is a silently
 		// broken agent: the packager copies it, the conformance check passes
 		// it, and the harness runs it. Nothing looked at the file on disk

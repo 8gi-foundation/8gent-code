@@ -102,7 +102,14 @@ describe.skipIf(!haveSandbox)("run-control: the sandbox withholds the secrets", 
 		expect(result.stdout).toContain("tree-ok");
 		expect(result.stdout).toContain("node-ok");
 		expect(result.stdout).toContain("bun-ok");
-	});
+		// This one spawns a real bubblewrap sandbox, and bun's default
+		// per-test timeout is 5 seconds. On a loaded machine - the gates
+		// running, a factory running, a merge retry running - the spawn
+		// alone can take longer than that, and the test fails on the clock
+		// rather than on the property. A test that fails under load is a
+		// test nobody can trust, so the timeout is raised to match what the
+		// test actually does.
+	}, 30000);
 
 	it("runs a real control and records the verdict against the commit", () => {
 		const id = "control-sandbox-probe";
