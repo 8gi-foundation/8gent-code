@@ -14,7 +14,7 @@ estate repository on the forge - 44 in all - has none. Measured with
 
 ### #1 Moonshot: Eight System One
 
-*state open* - created 2026-09-28, open, 1 open, 0 closed, no due date.
+*state open* - created 2026-09-28, no due date. 1 issue, 1 open. 4 issues, 0 open.
 
 > 8gent's own local decision engine: typed yes/no, choice and score answers with calibrated probabilities, running on any hardware. M1 through M6 are in the PRD issue.
 
@@ -68,6 +68,17 @@ The issues the milestone holds today, read from the tracker:
 - **#12** (closed) sandbox: the boundary cannot host the autoresearch benchmarks (mount, image pin, and argv secrets)
 - **#15** (closed) host-CLI: checkHostCliAvailability() reports a broken binary as available - the gate cannot see a non-functional host CLI
 - **#16** (closed) policy: integrity check is computed and exposed but never enforced by evaluatePolicy() - a tampered policy file does not stop host-CLI delegation
+
+### The milestone's own counters are stale
+
+Forgejo does not move a milestone's `open_issues` / `closed_issues` counters
+when an issue under it is closed. On 15 November 2026 the "Enforced execution
+boundaries" milestone still reported **4 open, 0 closed** while all four of
+its issues were closed.
+
+So the counts in this file are counted from the issues, and the counters are
+not quoted. A record that quotes a number the tracker has stopped updating is
+a record that is wrong, and it is wrong in the direction that looks best.
 
 ## GitHub - `8gi-foundation/8gent-code`
 
