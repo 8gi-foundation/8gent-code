@@ -241,7 +241,23 @@ report() {
 	# -x matches the process NAME, so the shell wrapper around each runner is not
 	# counted as a second runner. Counting wrappers is how one registration ends
 	# up with two runners.
-	say "runner processes:  $(pgrep -x forgejo-runner | wc -l)"
+	local runner_count runner_dirs daemon_count
+	runner_count=$(pgrep -x forgejo-runner | wc -l)
+	runner_dirs=${#RUNNER_DIRS[@]}
+	daemon_count=$(pgrep -f 'packages/daemon/scripts/start-local' | wc -l)
+	say "runner processes:  $runner_count"
+	# A runner that is configured, registered and secret-protected, and is not
+	# running, is not a runner. Every other check in this audit reads a file,
+	# so a dead runner and a dead daemon passed all of them: the audit said
+	# the machine matched the repo while the repo's own runner was gone.
+	if [ "$runner_count" -lt "$runner_dirs" ]; then
+		say "NOT ALL RUNNERS ARE RUNNING: $runner_count of $runner_dirs"
+		problems=$((problems + 1))
+	fi
+	if [ "$daemon_count" -eq 0 ]; then
+		say "THE DAEMON IS NOT RUNNING"
+		problems=$((problems + 1))
+	fi
 	say "runner identities:"
 	for dir in "${RUNNER_DIRS[@]}"; do
 		[ -f "$dir/run.log" ] || continue

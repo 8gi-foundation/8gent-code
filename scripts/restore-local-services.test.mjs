@@ -54,6 +54,24 @@ function auditCopy() {
 	return { script, runnerDir };
 }
 
+/**
+ * A copy of the audit that claims more runners than the machine has.
+ *
+ * The audit compares the number of running runners with the number of runner
+ * directories. Five directories and four runners is a runner that is not
+ * running, which every other check in the audit misses: they all read files.
+ */
+function auditCopyWithDirs(count) {
+	const { script } = auditCopy();
+	const names = Array.from({ length: count }, (_, i) => `\t/nowhere/runner-${i}`).join("\n");
+	const text = readFileSync(script, "utf8").replace(
+		/RUNNER_DIRS=\(\n(?:\t[^\n]*\n)*?\)/,
+		`RUNNER_DIRS=(\n${names}\n)`,
+	);
+	writeFileSync(script, text, { mode: 0o755 });
+	return { script };
+}
+
 /** Run the copy with --check and hand back its exit code and output. */
 function runAudit(script, env = {}) {
 	const result = Bun.spawnSync(["bash", script, "--check"], {
@@ -107,6 +125,16 @@ describe("the runner-boundary audit", () => {
 		rmSync(join(runnerDir, "config.yml"));
 		const { code, out } = runAudit(script);
 		expect(out).toContain("NO CONFIG ON THE MACHINE");
+		expect(code).not.toBe(0);
+	});
+
+	it("fails when a runner is configured but not running", () => {
+		// Every other check in the audit reads a file, so a dead runner
+		// passed all of them: the audit said the machine matched the repo
+		// while the repo's own runner was gone.
+		const { script } = auditCopyWithDirs(9);
+		const { code, out } = runAudit(script);
+		expect(out).toContain("NOT ALL RUNNERS ARE RUNNING");
 		expect(code).not.toBe(0);
 	});
 
