@@ -14,7 +14,7 @@ estate repository on the forge - 44 in all - has none. Measured with
 
 ### #1 Moonshot: Eight System One
 
-*state open* - created 2026-09-28, no due date. 1 issue, 1 open. 4 issues, 0 open.
+*state open* - created 2026-09-28, no due date. 1 issue, 1 open.
 
 > 8gent's own local decision engine: typed yes/no, choice and score answers with calibrated probabilities, running on any hardware. M1 through M6 are in the PRD issue.
 
@@ -24,7 +24,7 @@ The issues the milestone holds today, read from the tracker:
 
 ### #2 Enforced execution boundaries
 
-*state open* - created 2026-10-01, open, 4 open, 0 closed, no due date.
+*state open* - created 2026-10-01, no due date. 4 issues, 0 open.
 
 > Controls in 8gent that exist, are correctly implemented, and are not enforced on
 > the path they exist to protect.
