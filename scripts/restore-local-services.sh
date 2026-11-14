@@ -332,6 +332,19 @@ report() {
 		say "docker socket: MISSING"
 		problems=$((problems + 1))
 	fi
+	# Visibility. An unreleased mirror of the code that is public is not
+	# protected by a secret scanner - a gitleaks config stops a secret being
+	# pushed, and says nothing about who can read the code. This reads every
+	# repository the forge exposes and fails when one of them is published.
+	if [ -x "$(command -v bun)" ] || [ -n "$BUN143" ]; then
+		local vis_out
+		vis_out=$("$BUN143" scripts/check-repo-visibility.mjs 2>&1)
+		local vis_rc=$?
+		echo "$vis_out" | sed 's/^/  /'
+		if [ "$vis_rc" -ne 0 ] && [ "$vis_rc" -ne 2 ]; then
+			problems=$((problems + 1))
+		fi
+	fi
 	if [ -f "$DATA_DIR/cron.json" ]; then
 		say "scheduled controls:"
 		python3 - "$DATA_DIR/cron.json" <<'PY'
