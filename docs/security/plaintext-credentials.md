@@ -23,16 +23,28 @@ to. For a review copy, visibility is the whole point.
 
 **Now:** it is private, and the unauthenticated read returns **404**.
 
-Every repository the estate owns is private on both forges - all 44 on
-`git.8gi.org`, all 10 on the local instance - and `scripts/check-repo-visibility.mjs`
-fails if one is not. The check reads **both** forges: the copy that was public
-was on the local one, so a check that read only the estate's own forge would
-have missed it.
+Every repository the estate owns is private on both forges the estate's boxes
+can reach - all 44 on `git.8gi.org`, all 10 on the local instance - and
+`scripts/check-repo-visibility.mjs` fails if one is not.
+
+The check reads **three** forges, because there are three:
+
+| forge | what it is | from this box |
+|---|---|---|
+| `git.8gi.org` | the estate's own, on a public address | read |
+| `localhost:3000` | the local instance, a scratch mirror of the estate's forge taken 4 October | read |
+| `100.113.137.105:3000` | **the estate's system of record**, where the copy that was public lives | **not readable** |
+
+The copy that was public was on the local instance, so a check that read only
+`git.8gi.org` would have missed it.
 
 **What could not be checked:** the estate's system of record - the Mac, at
-`100.113.137.105` - does not answer on any port and is not a peer of this
-tailnet, so its repositories could not be read. The local instance is a mirror
-taken on 4 October; it says nothing about the Mac's state today. See #68.
+`100.113.137.105` - is on a tailnet this estate's boxes are not peers of. It
+does not answer on any port from here, so the check reports it **unreadable**
+(exit 2) rather than clean: the reading that never happened is not a passing
+reading. The local instance is a mirror taken on 4 October; it says nothing
+about the Mac's state today. Run the check on a machine on the Mac's tailnet
+and it covers all three. See #68.
 
 ## 2 and 3. The forge token and the tunnel secrets were readable
 
