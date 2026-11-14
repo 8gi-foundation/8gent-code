@@ -258,6 +258,19 @@ report() {
 		say "THE DAEMON IS NOT RUNNING"
 		problems=$((problems + 1))
 	fi
+	# A count is not a roster. Each runner has a session named after its
+	# directory, so the audit can say which one is missing rather than that
+	# one of them is: "3 of 4" tells you nothing about whether the estate's
+	# own runner is among the three.
+	local missing=""
+	for dir in "${RUNNER_DIRS[@]}"; do
+		local name="runner-$(basename "$dir")"
+		tmux has-session -t "$name" 2>/dev/null || missing="$missing $name"
+	done
+	if [ -n "$missing" ]; then
+		say "RUNNERS NOT RUNNING:$missing"
+		problems=$((problems + 1))
+	fi
 	say "runner identities:"
 	for dir in "${RUNNER_DIRS[@]}"; do
 		[ -f "$dir/run.log" ] || continue
