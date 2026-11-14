@@ -111,6 +111,7 @@
     "check:refine-harness": "bun scripts/refine-harness.mjs check",
     "check:8gm-findings": "bun scripts/check-8gm-findings.mjs",
     "check:8gm-harness": "bun scripts/check-8gm-harness.mjs",
+    "check:repo-visibility": "bun scripts/check-repo-visibility.mjs",
     "check:runner-boundary": "node scripts/check-runner-boundary.mjs"
   },
   "workspaces": [
