@@ -335,10 +335,16 @@ report() {
 	# Visibility. An unreleased mirror of the code that is public is not
 	# protected by a secret scanner - a gitleaks config stops a secret being
 	# pushed, and says nothing about who can read the code. This reads every
-	# repository the forge exposes and fails when one of them is published.
-	if [ -x "$(command -v bun)" ] || [ -n "$BUN143" ]; then
+	# repository each forge exposes and fails when one of the estate's is
+	# published.
+	#
+	# The checker is found beside this script, not in the current directory:
+	# the audit's own copy - which is what the test runs - must not reach the
+	# live forges, and must not depend on where it was run from.
+	local vis_bun="${BUN143:-$(command -v bun 2>/dev/null)}"
+	if [ -n "$vis_bun" ] && [ -f "$(dirname "$0")/check-repo-visibility.mjs" ]; then
 		local vis_out
-		vis_out=$("$BUN143" scripts/check-repo-visibility.mjs 2>&1)
+		vis_out=$("$vis_bun" "$(dirname "$0")/check-repo-visibility.mjs" 2>&1)
 		local vis_rc=$?
 		echo "$vis_out" | sed 's/^/  /'
 		if [ "$vis_rc" -ne 0 ] && [ "$vis_rc" -ne 2 ]; then
