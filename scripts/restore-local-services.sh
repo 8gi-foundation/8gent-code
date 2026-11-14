@@ -291,6 +291,41 @@ report() {
 			problems=$((problems + 1))
 		fi
 	done
+	# The daemon's own secrets at rest. The operator token in daemon.token is
+	# what a caller presents to the gateway, and auth-proxy.json holds the
+	# provider credentials. OpenCode's breach was exactly this: stored
+	# provider keys, read by someone who should not have had them. The daemon
+	# writes its token at mode 600 by construction (packages/daemon/local-link.ts),
+	# but a property that is written correctly once is not a property anyone
+	# is watching - and a mode can be changed by anything that runs as this
+	# user.
+	#
+	# The check is "no world bits", not "exactly 600": a group-readable secret
+	# is a deliberate choice and is not this audit's business.
+	say "daemon secrets (at rest):"
+	if [ -d "$DATA_DIR" ]; then
+		local dmode
+		dmode=$(stat -c '%a' "$DATA_DIR" 2>/dev/null)
+		case "$dmode" in
+			*[1-7])
+				say "  $(basename "$DATA_DIR"): $dmode  <- READABLE BY OTHERS"
+				problems=$((problems + 1))
+				;;
+			*) say "  $(basename "$DATA_DIR"): $dmode" ;;
+		esac
+	fi
+	for f in daemon.token daemon.json auth-proxy.json; do
+		[ -f "$DATA_DIR/$f" ] || continue
+		local fmode
+		fmode=$(stat -c '%a' "$DATA_DIR/$f" 2>/dev/null)
+		case "$fmode" in
+			*[1-7])
+				say "  $f: $fmode  <- READABLE BY OTHERS"
+				problems=$((problems + 1))
+				;;
+			*) say "  $f: $fmode" ;;
+		esac
+	done
 	if have_docker_socket; then
 		say "docker socket: present"
 	else

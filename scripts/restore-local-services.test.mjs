@@ -55,8 +55,12 @@ function auditCopy() {
 }
 
 /** Run the copy with --check and hand back its exit code and output. */
-function runAudit(script) {
-	const result = Bun.spawnSync(["bash", script, "--check"], { stdout: "pipe", stderr: "pipe" });
+function runAudit(script, env = {}) {
+	const result = Bun.spawnSync(["bash", script, "--check"], {
+		stdout: "pipe",
+		stderr: "pipe",
+		env: { ...process.env, ...env },
+	});
 	return {
 		code: result.exitCode,
 		out: `${result.stdout.toString()}${result.stderr.toString()}`,
@@ -123,5 +127,24 @@ describe("the runner-boundary audit", () => {
 		expect(text).not.toContain("/home/artale/runner-ship");
 		expect(text).not.toContain("/home/artale/forgejo/runner");
 		expect(existsSync(join(CONFIG_DIR, "runner-ship.yml"))).toBe(true);
+	});
+
+	it("fails when a credential at rest is readable by others", () => {
+		// OpenCode's breach was stored provider keys, read by someone who
+		// should not have had them. The daemon writes its token at 600 by
+		// construction, and this says so when something else changes it: the
+		// check is the property, not the write that produced it.
+		const { script } = auditCopy();
+		const dataDir = mkdtempSync(join(tmpdir(), "audit-data-"));
+		try {
+			mkdirSync(join(dataDir, "controls"), { recursive: true });
+			writeFileSync(join(dataDir, "daemon.token"), "a secret", { mode: 0o644 });
+			const { code, out } = runAudit(script, { EIGHT_DATA_DIR: dataDir });
+			expect(out).toContain("daemon.token");
+			expect(out).toContain("READABLE BY OTHERS");
+			expect(code).not.toBe(0);
+		} finally {
+			rmSync(dataDir, { recursive: true, force: true });
+		}
 	});
 });
