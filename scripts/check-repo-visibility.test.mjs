@@ -21,6 +21,7 @@ import {
 	ESTATE_OWNERS,
 	checkAll,
 	estateRepos,
+	listRepos,
 	publicRepos,
 	readToken,
 	wslPath,
@@ -181,5 +182,50 @@ describe("the credential", () => {
 	it("translates a Windows path to its WSL path", () => {
 		expect(wslPath("C:\\Users\\Artale")).toBe("/mnt/c/Users/Artale");
 		expect(wslPath("/home/artale")).toBe("/home/artale");
+	});
+
+	it("picks the token whose host matches", () => {
+		const file = join(tmpdir(), `vis-credential-host-${process.pid}`);
+		writeFileSync(
+			file,
+			"http://artale:token-for-the-record@100.113.137.105%3a3000\n" +
+				"http://artale:token-for-the-estate@git.8gi.org\n",
+		);
+		try {
+			expect(readToken("/nonexistent-home", { GIT_CREDENTIALS_8GI: file }, "git.8gi.org")).toBe(
+				"token-for-the-estate",
+			);
+			expect(
+				readToken("/nonexistent-home", { GIT_CREDENTIALS_8GI: file }, "100.113.137.105"),
+			).toBe("token-for-the-record");
+		} finally {
+			unlinkSync(file);
+		}
+	});
+
+	it("falls back to the estate's shared token for a host the file does not name", () => {
+		const file = join(tmpdir(), `vis-credential-shared-${process.pid}`);
+		writeFileSync(file, "http://artale:the-shared-token@100.113.137.105%3a3000\n");
+		try {
+			expect(readToken("/nonexistent-home", { GIT_CREDENTIALS_8GI: file }, "git.8gi.org")).toBe(
+				"the-shared-token",
+			);
+		} finally {
+			unlinkSync(file);
+		}
+	});
+
+	it("treats a forge that does not answer as unreadable, not as clean", async () => {
+		const original = globalThis.fetch;
+		globalThis.fetch = async () => {
+			throw new Error("ETIMEDOUT");
+		};
+		try {
+			expect(
+				await listRepos("http://100.113.137.105:3000", { kind: "token", value: "x" }),
+			).toBeNull();
+		} finally {
+			globalThis.fetch = original;
+		}
 	});
 });

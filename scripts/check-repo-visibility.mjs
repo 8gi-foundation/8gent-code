@@ -70,24 +70,40 @@ export function credentialPaths(home = homedir(), env = process.env) {
 	return paths;
 }
 
-/** The token for a forge, read from the user's own credential file. */
-export function readToken(home = homedir(), env = process.env) {
+/**
+ * The token for a forge, read from the user's own credential file.
+ *
+ * The file holds one line per host, so the token is the one whose host
+ * matches: `http://user:token@host` - with a scheme, unlike
+ * .git-credentials. The scheme and the user are both optional, and the token
+ * is the part between the last colon and the at.
+ *
+ * The host is matched loosely, because the file writes the port as `%3a3000`
+ * and the address is sometimes a name and sometimes an IP.
+ */
+export function readToken(home = homedir(), env = process.env, host = "") {
+	const wanted = host.replace(/^https?:\/\//, "").replace(/%3a/gi, ":").toLowerCase();
+	const hostOnly = wanted.split(":")[0];
+	let first = "";
 	for (const path of credentialPaths(home, env)) {
 		if (!existsSync(path)) continue;
 		try {
 			for (const line of readFileSync(path, "utf8").split("\n")) {
-				// The file holds `http://user:token@host` - with a scheme,
-				// unlike .git-credentials. The scheme and the user are both
-				// optional, and the token is the part between the last colon
-				// and the at.
-				const m = /^(?:[a-z]+:\/\/)?[^:@]*:([^@]+)@/.exec(line.trim());
-				if (m) return m[1];
+				const m = /^(?:[a-z]+:\/\/)?[^:@]*:([^@]+)@(.+)$/.exec(line.trim());
+				if (!m) continue;
+				if (!first) first = m[1];
+				if (!wanted) return m[1];
+				const lineHost = m[2].replace(/%3a/gi, ":").toLowerCase();
+				if (lineHost === wanted || lineHost.split(":")[0] === hostOnly) return m[1];
 			}
 		} catch {
 			continue;
 		}
 	}
-	return "";
+	// The estate uses one token across its forges, and the file's first entry
+	// is that token - a forge the file does not name is served by it. The
+	// host match above is the refinement, not the only way to find a token.
+	return first;
 }
 
 /** The local instance's admin password, held in its own mode-600 file. */
@@ -103,16 +119,24 @@ export function readLocalPassword(path = "/home/artale/.forgejo-admin-password")
 /**
  * The forges the estate holds code on.
  *
- * Two, and they are different kinds of thing: the estate's own forge, and the
- * local instance, which is a scratch mirror of that forge taken on 4 October.
- * The mirror is the one that carried the public copy.
+ * Three, and they are different kinds of thing:
+ *
+ * - **git.8gi.org** - the estate's own forge, on a public address.
+ * - **the local instance** - a scratch mirror of the estate's forge taken on
+ *   4 October, which carries about fifty repositories the estate's own forge
+ *   does not have. This is the one that carried the public copy.
+ * - **the estate's system of record** - the Mac, at 100.113.137.105, on a
+ *   tailnet the estate's own boxes are not peers of. From those boxes it does
+ *   not answer, and the check says so rather than calling it clean; from a
+ *   machine on the Mac's tailnet it is the forge that matters most, and the
+ *   check reads it there.
  */
 export function defaultForges(env = process.env) {
 	return [
 		{
 			name: "git.8gi.org",
 			url: env.VISIBILITY_FORGE ?? DEFAULT_FORGE,
-			credential: { kind: "token", value: readToken(homedir(), env) },
+			credential: { kind: "token", value: readToken(homedir(), env, "git.8gi.org") },
 			owners: ESTATE_OWNERS,
 		},
 		{
@@ -121,11 +145,26 @@ export function defaultForges(env = process.env) {
 			credential: { kind: "basic", value: readLocalPassword() },
 			owners: ESTATE_OWNERS,
 		},
+		{
+			name: "the estate's system of record",
+			url: env.VISIBILITY_RECORD_FORGE ?? "http://100.113.137.105:3000",
+			credential: { kind: "token", value: readToken(homedir(), env, "100.113.137.105") },
+			owners: ESTATE_OWNERS,
+		},
 	];
 }
 
-/** Every repository the forge exposes. */
-export async function listRepos(forge = DEFAULT_FORGE, credential = { kind: "token", value: "" }) {
+/**
+ * Every repository the forge exposes.
+ *
+ * The read is bounded: a forge that does not answer must not hang the check,
+ * and a forge that does not answer is unreadable, not clean.
+ */
+export async function listRepos(
+	forge = DEFAULT_FORGE,
+	credential = { kind: "token", value: "" },
+	timeoutMs = 20000,
+) {
 	const headers = {};
 	if (credential.kind === "basic" && credential.value) {
 		const encoded = Buffer.from(`artale:${credential.value}`).toString("base64");
@@ -133,7 +172,15 @@ export async function listRepos(forge = DEFAULT_FORGE, credential = { kind: "tok
 	} else if (credential.value) {
 		headers.Authorization = `token ${credential.value}`;
 	}
-	const response = await fetch(`${forge}/api/v1/repos/search?limit=200`, { headers });
+	let response;
+	try {
+		response = await fetch(`${forge}/api/v1/repos/search?limit=200`, {
+			headers,
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+	} catch {
+		return null;
+	}
 	if (!response.ok) return null;
 	const body = await response.json();
 	return body.data ?? [];
