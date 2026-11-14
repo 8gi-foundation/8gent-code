@@ -178,7 +178,12 @@ describe("resolving the bun that runs the checker", () => {
 	it("rejects a bun that cannot open the file it would be asked about", () => {
 		// A binary that exists but is not a bun cannot see anything.
 		expect(bunCanSee("/bin/false", "whatever.ts")).toBe(false);
-	});
+		// These spawn a bun to find out what it can see, and bun's default
+		// per-test timeout is 5 seconds. Under load - the gates running, a
+		// factory running, a merge retry running - the spawn alone can take
+		// longer, and the test then fails on the clock rather than on the
+		// property.
+	}, 30000);
 
 	it("rejects a checker that answers but cannot see the tree", () => {
 		// No candidate here can check anything, so resolution must end with none
@@ -190,5 +195,5 @@ describe("resolving the bun that runs the checker", () => {
 		);
 		expect(r.bin).toBe(null);
 		expect(r.tried.length).toBeGreaterThan(0);
-	});
+	}, 30000);
 });

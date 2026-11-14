@@ -121,6 +121,15 @@
 			"aliases": [
 				"check:8gm-harness"
 			]
+		},
+		{
+			"name": "check-8gm-findings.mjs",
+			"file": "scripts/check-8gm-findings.mjs",
+			"kind": "entrypoint",
+			"$comment": "ci.yml runs `bun run check:8gm-findings`, which is this file's package.json script name. The workflow never spells the filename, so without this alias the gate that holds the findings to their schema reads as unwired.",
+			"aliases": [
+				"check:8gm-findings"
+			]
 		}
 	]
 }
