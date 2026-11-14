@@ -64,10 +64,10 @@ The issues the milestone holds today, read from the tracker:
 
 The issues the milestone holds today, read from the tracker:
 
-- **#11** (open) security: the RSI loop executes model-written code with the full parent environment, and with no boundary at all
-- **#12** (open) sandbox: the boundary cannot host the autoresearch benchmarks (mount, image pin, and argv secrets)
-- **#15** (open) host-CLI: checkHostCliAvailability() reports a broken binary as available - the gate cannot see a non-functional host CLI
-- **#16** (open) policy: integrity check is computed and exposed but never enforced by evaluatePolicy() - a tampered policy file does not stop host-CLI delegation
+- **#11** (closed) security: the RSI loop executes model-written code with the full parent environment, and with no boundary at all
+- **#12** (closed) sandbox: the boundary cannot host the autoresearch benchmarks (mount, image pin, and argv secrets)
+- **#15** (closed) host-CLI: checkHostCliAvailability() reports a broken binary as available - the gate cannot see a non-functional host CLI
+- **#16** (closed) policy: integrity check is computed and exposed but never enforced by evaluatePolicy() - a tampered policy file does not stop host-CLI delegation
 
 ## GitHub - `8gi-foundation/8gent-code`
 
