@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPT = join(REPO, "scripts", "restore-local-services.sh");
@@ -135,6 +135,26 @@ describe("the runner-boundary audit", () => {
 		const { script } = auditCopyWithDirs(9);
 		const { code, out } = runAudit(script);
 		expect(out).toContain("NOT ALL RUNNERS ARE RUNNING");
+		expect(code).not.toBe(0);
+	});
+
+	it("names the runner that is not running, not just the count", () => {
+		// A count is not a roster: "3 of 4" says nothing about whether the
+		// estate's own runner is among the three. The directories exist and
+		// match the repo, so the only thing missing is the session.
+		const { script, runnerDir } = auditCopy();
+		installClean(runnerDir);
+		const text = readFileSync(script, "utf8");
+		const second = join(dirname(runnerDir), "runner-absent");
+		mkdirSync(second, { recursive: true });
+		installClean(second);
+		const named = `RUNNER_DIRS=(\n\t${runnerDir}\n\t${second}\n)`;
+		writeFileSync(script, text.replace(/RUNNER_DIRS=\(\n(?:\t[^\n]*\n)*?\)/, named), {
+			mode: 0o755,
+		});
+		const { code, out } = runAudit(script);
+		expect(out).toContain("RUNNERS NOT RUNNING");
+		expect(out).toContain("runner-absent");
 		expect(code).not.toBe(0);
 	});
 
