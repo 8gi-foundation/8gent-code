@@ -6,19 +6,33 @@ nobody can check.
 
 ## 1. Unreleased code was public
 
-**`artale/8gent-code` on the Mac forge** - a mirror of the 8GI code, not
-released, `private: false`, 66 entries, created 2026-10-04 for the 8SO review.
-It carried a `.gitleaks.toml`.
+**`artale/8gent-code`** - a copy of the 8GI code, not released,
+`private: false`, created 2026-10-04 for the 8SO review, with a
+`.gitleaks.toml` inside it.
+
+It was found on the **local instance** - the scratch mirror of the estate's
+forge taken on 4 October, which carries about fifty repositories the estate's
+own forge does not have, including the `disler/*` scratch copies of other
+people's projects. The unauthenticated read of `artale/8gent-code` returned
+**200**: anyone could read the code.
 
 The anti-secret protection was there and the protection that was needed was
 not. A gitleaks config and a secret-scan workflow stop a secret being
 *pushed*; neither stops the code being *read* by anyone the forge publishes
 to. For a review copy, visibility is the whole point.
 
-**Now:** every repository on `git.8gi.org` is private - all 44 - and
-`scripts/check-repo-visibility.mjs` fails if one is not. The Mac's own copy is
-**still open**: that host does not answer on any port and is not on the
-tailnet, so its repositories could not be checked or changed. See #68.
+**Now:** it is private, and the unauthenticated read returns **404**.
+
+Every repository the estate owns is private on both forges - all 44 on
+`git.8gi.org`, all 10 on the local instance - and `scripts/check-repo-visibility.mjs`
+fails if one is not. The check reads **both** forges: the copy that was public
+was on the local one, so a check that read only the estate's own forge would
+have missed it.
+
+**What could not be checked:** the estate's system of record - the Mac, at
+`100.113.137.105` - does not answer on any port and is not a peer of this
+tailnet, so its repositories could not be read. The local instance is a mirror
+taken on 4 October; it says nothing about the Mac's state today. See #68.
 
 ## 2 and 3. The forge token and the tunnel secrets were readable
 
@@ -54,8 +68,11 @@ history worthless. That is the principal's call - see #65.
 ## The three rules, in one place
 
 1. **Visibility is a control.** A secret scanner is not a visibility control.
-   `scripts/check-repo-visibility.mjs` reads every repository and fails when
-   one is published.
+   `scripts/check-repo-visibility.mjs` reads every repository on every forge
+   the estate has code on, and fails when one of the estate's is published.
+   A scratch copy of somebody else's project is not the estate's leak; the
+   check counts those separately, so the exclusion is stated rather than
+   silent.
 2. **A read-only attribute is not protection.** It blocks writing. The
    protection on Windows is an ACL, and the only way to know it is right is to
    read it - `scripts/check-credential-acls.mjs` does.
@@ -67,7 +84,7 @@ history worthless. That is the principal's call - see #65.
 
 | check | what it holds | where |
 |---|---|---|
-| `scripts/check-repo-visibility.mjs` | no copy of the code is public | the host-side audit |
+| `scripts/check-repo-visibility.mjs` | no copy of the estate's code is public, on any forge | the host-side audit |
 | `scripts/check-credential-acls.mjs` | no credential file is readable by another account | the host-side audit |
 | `scripts/check-8gm-findings.mjs` | a finding carries a citation and a verdict | CI, and hourly |
 | `scripts/check-8gm-harness.mjs` | the harness's agents are not empty | CI, and hourly |
