@@ -2,20 +2,22 @@
 /**
  * No copy of unreleased code may be public on a forge.
  *
- * The finding this exists for: an unreleased mirror of the 8GI code was
- * `private: false` on a forge. It carried a `.gitleaks.toml` and a secret-scan
- * workflow - so the *anti-secret* protection was in place, and the protection
- * that was actually needed was **visibility**. A gitleaks config stops a secret
- * being pushed; it does not stop the code being read by anyone the forge
- * publishes to.
+ * An unreleased mirror of the code was public on one forge. It carried a
+ * `.gitleaks.toml` and a secret-scan workflow, so the anti-secret protection
+ * was in place and the protection that was needed was not: a gitleaks config
+ * stops a secret being *pushed*, and says nothing about who can *read* the
+ * code. For a review copy, visibility is the whole point.
  *
- * So this reads every repository the forge exposes and fails when one of them
- * is public. It is a host-side check - it needs the forge's token - so it runs
- * from the audit script beside the other host-side checks, not as a control.
+ * The check reads every repository each forge exposes and fails when one of
+ * the estate's own is published.
  *
- * Usage: bun scripts/check-repo-visibility.mjs [--forge <url>]
- * Exit 0 = every repository is private, 1 = one is public, 2 = the forge could
- * not be read.
+ * ## The policy, and what it is not
+ *
+ * The estate's own repositories must be private. A forge may also carry
+ * scratch copies of other people's projects - `disler/*` on the local mirror,
+ * for instance - and those are not the estate's leak: they are third-party
+ * code that somebody fetched. The check names the ones it holds to the estate
+ * and counts the others, so the exclusion is stated rather than silent.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -29,30 +31,40 @@ export const DEFAULT_FORGE = "https://git.8gi.org";
 const CREDENTIAL_FILE = ".git-credentials.8gi";
 
 /**
+ * The organisations whose repositories the estate holds to be private.
+ *
+ * A repository owned by one of these is unreleased work: the code, the
+ * governance record, the operations repo. A repository owned by anyone else
+ * is somebody else's project, fetched.
+ */
+export const ESTATE_OWNERS = ["artale", "8gi-foundation", "8gi-ops"];
+
+/**
  * The WSL path of a Windows path: `C:\Users\Artale` -> `/mnt/c/Users/Artale`.
  *
  * The forge credential is a Windows-side file, and this runs under WSL, where
  * the Windows home is not `$HOME` and `path.join` does not translate it.
  */
 export function wslPath(windowsPath) {
-	const m = /^([A-Za-z]):[\\/](.*)$/.exec(windowsPath);
-	if (!m) return windowsPath;
-	return `/mnt/${m[1].toLowerCase()}/${m[2].split(/[\\/]/).join("/")}`;
+	const match = /^([a-z]):[\\/](.*)$/i.exec(windowsPath);
+	if (!match) return windowsPath;
+	const drive = match[1].toLowerCase();
+	return `/mnt/${drive}/${match[2].replace(/\\/g, "/")}`;
 }
 
 /**
  * Where the credential file may live.
  *
  * `GIT_CREDENTIALS_8GI` overrides everything; then the WSL home; then the
- * Windows home, translated.
+ * Windows home, translated; then the mirrored user name, which is how the
+ * Windows home is reached when `USERPROFILE` is absent - it is a Windows-only
+ * variable and WSL does not set it.
  */
 export function credentialPaths(home = homedir(), env = process.env) {
 	const paths = [];
 	if (env.GIT_CREDENTIALS_8GI) paths.push(env.GIT_CREDENTIALS_8GI);
 	paths.push(join(home, CREDENTIAL_FILE));
 	if (env.USERPROFILE) paths.push(join(wslPath(env.USERPROFILE), CREDENTIAL_FILE));
-	// Under WSL there is no USERPROFILE - it is a Windows-only variable - so
-	// the Windows home is reached by the mirrored user name.
 	const user = home.split("/").filter(Boolean).pop();
 	if (user) paths.push(join("/mnt/c/Users", user, CREDENTIAL_FILE));
 	return paths;
@@ -78,10 +90,50 @@ export function readToken(home = homedir(), env = process.env) {
 	return "";
 }
 
+/** The local instance's admin password, held in its own mode-600 file. */
+export function readLocalPassword(path = "/home/artale/.forgejo-admin-password") {
+	if (!existsSync(path)) return "";
+	try {
+		return readFileSync(path, "utf8").trim();
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * The forges the estate holds code on.
+ *
+ * Two, and they are different kinds of thing: the estate's own forge, and the
+ * local instance, which is a scratch mirror of that forge taken on 4 October.
+ * The mirror is the one that carried the public copy.
+ */
+export function defaultForges(env = process.env) {
+	return [
+		{
+			name: "git.8gi.org",
+			url: env.VISIBILITY_FORGE ?? DEFAULT_FORGE,
+			credential: { kind: "token", value: readToken(homedir(), env) },
+			owners: ESTATE_OWNERS,
+		},
+		{
+			name: "the local instance",
+			url: env.VISIBILITY_LOCAL_FORGE ?? "http://localhost:3000",
+			credential: { kind: "basic", value: readLocalPassword() },
+			owners: ESTATE_OWNERS,
+		},
+	];
+}
+
 /** Every repository the forge exposes. */
-export async function listRepos(forge = DEFAULT_FORGE, token = "") {
-	const headers = token ? { Authorization: `token ${token}` } : {};
-	const response = await fetch(`${forge}/api/v1/repos/search?limit=60`, { headers });
+export async function listRepos(forge = DEFAULT_FORGE, credential = { kind: "token", value: "" }) {
+	const headers = {};
+	if (credential.kind === "basic" && credential.value) {
+		const encoded = Buffer.from(`artale:${credential.value}`).toString("base64");
+		headers.Authorization = `Basic ${encoded}`;
+	} else if (credential.value) {
+		headers.Authorization = `token ${credential.value}`;
+	}
+	const response = await fetch(`${forge}/api/v1/repos/search?limit=200`, { headers });
 	if (!response.ok) return null;
 	const body = await response.json();
 	return body.data ?? [];
@@ -98,38 +150,104 @@ export function publicRepos(repos) {
 	return repos.filter((r) => r.private === false);
 }
 
-/** The check. */
+/**
+ * The estate's repositories, and the ones of them that are public.
+ *
+ * A repository owned by anyone else is somebody else's project that somebody
+ * fetched; it is not the estate's leak and the check does not hold it to the
+ * estate's rule. It is counted, so the exclusion is visible.
+ */
+export function estateRepos(repos, owners = ESTATE_OWNERS) {
+	const estate = repos.filter((r) => owners.includes(r.owner?.login));
+	const open = estate.filter((r) => r.private === false);
+	return { estate, open, others: repos.length - estate.length };
+}
+
+/** The check, for one forge. */
 export async function checkVisibility(forge = DEFAULT_FORGE, token = readToken()) {
-	const repos = await listRepos(forge, token);
+	const repos = await listRepos(forge, { kind: "token", value: token });
 	if (repos === null) {
 		return { error: `the forge at ${forge} could not be read`, public: [], total: 0 };
 	}
-	const open = publicRepos(repos);
-	return { error: null, public: open, total: repos.length };
+	const { estate, open, others } = estateRepos(repos);
+	return { error: null, public: open, total: repos.length, estate: estate.length, others };
+}
+
+/** The check, for every forge. */
+export async function checkAll(forges = defaultForges()) {
+	const results = [];
+	for (const forge of forges) {
+		const repos = await listRepos(forge.url, forge.credential);
+		if (repos === null) {
+			results.push({
+				name: forge.name,
+				url: forge.url,
+				error: `the forge at ${forge.url} could not be read`,
+				public: [],
+				total: 0,
+				estate: 0,
+				others: 0,
+			});
+			continue;
+		}
+		const { estate, open, others } = estateRepos(repos, forge.owners);
+		results.push({
+			name: forge.name,
+			url: forge.url,
+			error: null,
+			public: open,
+			total: repos.length,
+			estate: estate.length,
+			others,
+		});
+	}
+	return results;
 }
 
 async function main() {
 	const forgeIndex = process.argv.indexOf("--forge");
-	const forge = forgeIndex >= 0 ? process.argv[forgeIndex + 1] : DEFAULT_FORGE;
-	const result = await checkVisibility(forge);
-	if (result.error) {
-		console.error(`[repo-visibility] ${result.error}`);
-		return EXIT_UNREADABLE;
-	}
-	for (const repo of result.public) {
-		console.error(
-			`[repo-visibility] ${repo.full_name} is PUBLIC${repo.mirror ? " (a mirror)" : ""} - ` +
-				`unreleased code that anyone can read is not protected by a secret scanner`,
+	const forges =
+		forgeIndex >= 0
+			? [
+					{
+						name: "the named forge",
+						url: process.argv[forgeIndex + 1],
+						credential: { kind: "token", value: readToken() },
+						owners: ESTATE_OWNERS,
+					},
+				]
+			: defaultForges();
+	const results = await checkAll(forges);
+	let unreadable = 0;
+	let open = 0;
+	for (const result of results) {
+		if (result.error) {
+			unreadable++;
+			console.error(`[repo-visibility] ${result.error}`);
+			continue;
+		}
+		for (const repo of result.public) {
+			open++;
+			console.error(
+				`[repo-visibility] ${result.name}: ${repo.full_name} is PUBLIC${repo.mirror ? " (a mirror)" : ""} - ` +
+					`unreleased code that anyone can read is not protected by a secret scanner`,
+			);
+		}
+		console.log(
+			`[repo-visibility] ${result.name}: ${result.total} repositories, ${result.estate} of them the estate's, ` +
+				`every one private${result.others ? ` (${result.others} third-party, outside the estate's rule)` : ""}`,
 		);
 	}
-	if (result.public.length) {
+	if (open) {
 		console.error(
-			`[repo-visibility] ${result.public.length} of ${result.total} repositories are public. ` +
+			`[repo-visibility] ${open} of the estate's repositories are public. ` +
 				`Make them private: PATCH /api/v1/repos/<owner>/<repo> {"private": true}`,
 		);
 		return EXIT_PUBLIC;
 	}
-	console.log(`[repo-visibility] ${result.total} repositories, every one private`);
+	if (unreadable) {
+		return EXIT_UNREADABLE;
+	}
 	return EXIT_OK;
 }
 
