@@ -119,6 +119,14 @@ jobs:
       - name: The coupling rule must hold
         run: bun run check:coupling
 
+      # An emptied agent is a silently broken agent: the packager copies it,
+      # the conformance check passes it, and the harness runs it. Twice in one
+      # session the elephant agent was found with zero lines while every gate
+      # was green, because the committed copy was whole and nothing looked at
+      # the file on disk.
+      - name: The 8GM harness must not be empty
+        run: bun run check:8gm-harness
+
       # The harness may refine the harness, and it may not refine the
       # governance. `config/8gm-refinements.json` is the history of every
       # refinement the 8GM harness has made of itself: the trigger that

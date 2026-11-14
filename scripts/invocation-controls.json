@@ -112,6 +112,15 @@
 			"name": "verify-presets.ts",
 			"file": "scripts/verify-presets.ts",
 			"kind": "entrypoint"
+		},
+		{
+			"name": "check-8gm-harness.mjs",
+			"file": "scripts/check-8gm-harness.mjs",
+			"kind": "entrypoint",
+			"$comment": "ci.yml runs `bun run check:8gm-harness`, which is this file's package.json script name. The workflow never spells the filename, so without this alias the gate that holds the harness reads as unwired.",
+			"aliases": [
+				"check:8gm-harness"
+			]
 		}
 	]
 }

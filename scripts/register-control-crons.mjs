@@ -171,6 +171,16 @@ export const CONTROLS = [
 		command: "bun run check:refine-harness",
 		expression: "48 * * * *",
 	},
+	{
+		// The harness must not be empty. An emptied agent is a silently
+		// broken agent: the packager copies it, the conformance check passes
+		// it, and the harness runs it. Nothing looked at the file on disk
+		// until it happened twice.
+		id: "control-8gm-harness",
+		name: "control: 8gm harness",
+		command: "bun run check:8gm-harness",
+		expression: "56 * * * *",
+	},
 	// NOT HERE: `scripts/restore-local-services.sh --check`.
 	//
 	// It is the only check that compares a runner on the machine with the

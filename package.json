@@ -109,6 +109,7 @@
     "check:ci-capabilities": "node scripts/check-ci-capabilities.mjs",
     "check:coupling": "bun scripts/check-coupling-rules.mjs",
     "check:refine-harness": "bun scripts/refine-harness.mjs check",
+    "check:8gm-harness": "bun scripts/check-8gm-harness.mjs",
     "check:runner-boundary": "node scripts/check-runner-boundary.mjs"
   },
   "workspaces": [
