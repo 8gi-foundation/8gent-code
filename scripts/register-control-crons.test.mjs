@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 import {
 	CONTROLS,
+	HOST_CHECKS,
+	REGISTERED_JOBS,
 	EXIT_DAEMON,
 	EXIT_EMPTY,
 	EXIT_MALFORMED,
@@ -117,6 +119,10 @@ const EXPECTED_IDS = [
 	"control-refine-harness",
 	"control-8gm-findings",
 	"control-8gm-harness",
+	// The host lane: checks that must see the machine and the network, which
+	// the control sandbox removes. Appended after the controls on purpose.
+	"host-restore-local-services",
+	"host-check-milestones",
 ];
 
 describe("register-control-crons", () => {
@@ -126,7 +132,7 @@ describe("register-control-crons", () => {
 		expect(result.status).toBe(0);
 
 		const jobs = readJobs(dir);
-		expect(jobs).toHaveLength(CONTROLS.length);
+		expect(jobs).toHaveLength(REGISTERED_JOBS);
 		expect(jobs.map((job) => job.id)).toEqual(EXPECTED_IDS);
 		for (const job of jobs) {
 			expect(job.type).toBe("shell");
@@ -140,7 +146,15 @@ describe("register-control-crons", () => {
 	it("runs every control inside the sandbox and records the verdict", () => {
 		const dir = freshDir();
 		run(dir);
+		// The host lane is deliberately outside the sandbox: those checks must
+		// see the machine and the network, which the sandbox removes. Every
+		// control is inside it, and no control may be outside.
+		const controls = HOST_CHECKS.map((check) => check.id);
 		for (const job of readJobs(dir)) {
+			if (controls.includes(job.id)) {
+				expect(job.payload).not.toContain("scripts/run-control.sh");
+				continue;
+			}
 			expect(job.payload).toContain("scripts/run-control.sh");
 			expect(job.payload).toContain(job.id);
 			expect(job.sentinel).toBe(join(dir, "controls", `${job.id}.evidence.json`));
@@ -156,7 +170,7 @@ describe("register-control-crons", () => {
 		const dir = freshDir();
 		run(dir);
 		const minutes = readJobs(dir).map((job) => job.expression);
-		expect(new Set(minutes).size).toBe(CONTROLS.length);
+		expect(new Set(minutes).size).toBe(REGISTERED_JOBS);
 		for (const expression of minutes) expect(expression).toMatch(/^\d+ \* \* \* \*$/);
 	});
 
@@ -196,11 +210,11 @@ describe("register-control-crons", () => {
 		const result = run(dir, "--json");
 		expect(result.status).toBe(0);
 		const summary = JSON.parse(result.stdout);
-		expect(summary.added).toBe(CONTROLS.length);
+		expect(summary.added).toBe(REGISTERED_JOBS);
 		expect(summary.untouched).toBe(1);
 
 		const jobs = readJobs(dir);
-		expect(jobs).toHaveLength(CONTROLS.length + 1);
+		expect(jobs).toHaveLength(REGISTERED_JOBS + 1);
 		expect(jobs[0]).toEqual(foreign);
 		expect(jobs[0].enabled).toBe(false);
 	});
@@ -232,7 +246,7 @@ describe("register-control-crons", () => {
 
 		const summary = JSON.parse(result.stdout);
 		expect(summary.dryRun).toBe(true);
-		expect(summary.added).toBe(CONTROLS.length);
+		expect(summary.added).toBe(REGISTERED_JOBS);
 		expect(summary.jobs.map((job) => job.id)).toEqual(EXPECTED_IDS);
 	});
 
@@ -294,7 +308,7 @@ describe("register-control-crons", () => {
 			"--force",
 		);
 		expect(result.status).toBe(0);
-		expect(readJobs(dir)).toHaveLength(CONTROLS.length);
+		expect(readJobs(dir)).toHaveLength(REGISTERED_JOBS);
 	});
 
 	posixIt("lets a CLI --dry-run through a detected daemon", () => {
@@ -338,7 +352,7 @@ describe("register-control-crons", () => {
 		const payload = JSON.parse(run(dir, "--json").stdout);
 		expect(payload.added).toBe(0);
 		expect(payload.updated).toBe(0);
-		expect(payload.unchanged).toBe(CONTROLS.length);
+		expect(payload.unchanged).toBe(REGISTERED_JOBS);
 	});
 
 	it("declares every control the product actually ships", () => {
