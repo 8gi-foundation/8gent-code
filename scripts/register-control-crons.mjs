@@ -346,6 +346,71 @@ export function toJob(control) {
 }
 
 /**
+ * The host-side lane.
+ *
+ * Every entry in `CONTROLS` runs through `run-control.sh`, which unshares the
+ * network and binds only the tree. That is right for a check that reads the
+ * repository, and wrong for one that must read the machine: the audit needs
+ * the runner directories, the process table, the tmux sessions and the
+ * forge - and inside the sandbox it would report five findings that are all
+ * true about the sandbox and false about the host. A permanently red control
+ * is worse than no control.
+ *
+ * So these run as the daemon's own shell jobs, unsandboxed and with the
+ * network, and they are named `host:` rather than `control:` so that the two
+ * lanes are distinguishable in the job list, in `lastExitCode`, and in any
+ * reading of the record.
+ *
+ * They are the checks the estate could not previously run at all: the audit
+ * that compares the machine with the repo, and the milestone check that
+ * compares the record with the trackers. Both were run by hand, which meant
+ * they were run when somebody remembered.
+ */
+export const HOST_CHECKS = [
+	{
+		id: "host-restore-local-services",
+		name: "host: machine matches the repo",
+		command: `bash ${join(REPO_ROOT, "scripts", "restore-local-services.sh")} --check`,
+		expression: "7 * * * *",
+		// The audit reads three forges over the network and walks the whole
+		// tree; the controls' 300s bound is not enough on a slow hour.
+		timeoutSeconds: 900,
+	},
+	{
+		id: "host-check-milestones",
+		name: "host: milestones match the record",
+		command: `bun ${join(REPO_ROOT, "scripts", "check-milestones.mjs")}`,
+		expression: "27 * * * *",
+		timeoutSeconds: 300,
+	},
+];
+
+/**
+ * How many jobs this registry owns: the sandboxed controls plus the
+ * host-side checks. One number, so a caller counting jobs does not have to
+ * know about the two lanes.
+ */
+export const REGISTERED_JOBS = CONTROLS.length + HOST_CHECKS.length;
+
+/** One `CronJob` record for a host-side check, in the daemon's field order. */
+export function toHostJob(check) {
+	return {
+		id: check.id,
+		name: check.name,
+		expression: check.expression,
+		type: "shell",
+		payload: check.command,
+		enabled: true,
+		lastRun: null,
+		nextRun: null,
+		lastExitCode: null,
+		lastFailure: null,
+		timeoutSeconds: check.timeoutSeconds ?? 300,
+		recurring: true,
+	};
+}
+
+/**
  * Attach an effect sentinel to each of our jobs.
  *
  * `CronJob` has no output field, so `check-loop-liveness.mjs` cannot answer
@@ -396,12 +461,26 @@ function withSentinels(jobs, dir) {
 /**
  * Fold the controls into the existing job list.
  *
+ * `entries` are either control definitions or already-built jobs. A built job
+ * carries an `id` and a `payload`; a definition carries `id` and `command`.
+ * The two lanes hand this different things - the controls a definition, the
+ * host checks a built job - and passing the wrong one used to turn the payload
+ * into `undefined` in silence, which is how a job runs nothing at all and
+ * still looks registered.
+ *
  * Existing order is kept, missing jobs are appended, and any job whose id is
  * not ours is passed through untouched. Only the definition is ours to
  * rewrite; `lastRun`/`nextRun` belong to the daemon and survive.
  */
-export function mergeJobs(existing, controls, dir) {
-	const desired = withSentinels(controls.map(toJob), dir);
+export function mergeJobs(existing, entries, dir) {
+	const desired = withSentinels(
+		entries.map((entry) =>
+			entry && typeof entry.payload === "string" && typeof entry.command !== "string"
+				? entry
+				: toJob(entry),
+		),
+		dir,
+	);
 	const byId = new Map(desired.map((job) => [job.id, job]));
 	const placed = new Set();
 	const seenOnce = new Set();
@@ -470,7 +549,8 @@ function report(file, jobs, summary, { dryRun, json }) {
 	);
 	if (dryRun) {
 		for (const job of jobs) {
-			console.log(`${prefix}would write ${job.id}  ${job.expression}  ${job.payload}`);
+			const payload = typeof job?.payload === "string" ? job.payload : "(none)";
+			console.log(`${prefix}would write ${job?.id}  ${job?.expression}  ${payload}`);
 		}
 	}
 	const changed = summary.added + summary.updated;
@@ -559,8 +639,22 @@ export function main(
 	}
 
 	const merged = mergeJobs(existing, controls, dirname(file));
-	const jobs = withSentinels(merged.jobs, dirname(file));
-	const summary = merged.summary;
+	// The host-side lane is appended after the controls and is deliberately
+	// NOT wrapped by `withSentinels`: that wrapper puts the command inside
+	// `run-control.sh`, whose sandbox is what these checks cannot run under.
+	const withHost = mergeJobs(merged.jobs, HOST_CHECKS.map(toHostJob), dirname(file));
+	const jobs = withSentinels(withHost.jobs, dirname(file));
+	// One job list, so the counts add up: the first pass reports the controls,
+	// and the second reports only the host checks it appended. Anything else
+	// reports "2 added" for a run that added fourteen.
+	const summary = {
+		added: merged.summary.added + withHost.summary.added,
+		updated: merged.summary.updated + withHost.summary.updated,
+		unchanged: merged.summary.unchanged + withHost.summary.unchanged,
+		// `untouched` is the property of the file, not of a lane: the second
+		// pass sees the controls as foreign, so its count is an artefact.
+		untouched: merged.summary.untouched,
+	};
 
 	if (!dryRun) {
 		try {
