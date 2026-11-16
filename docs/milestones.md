@@ -24,7 +24,7 @@ The issues the milestone holds today, read from the tracker:
 
 ### #2 Enforced execution boundaries
 
-*state open* - created 2026-10-01, no due date. 4 issues, 0 open.
+*state closed* - created 2026-10-01, no due date. 4 issues, 0 open. Closed on 16 November 2026 with all four issues closed: #11, #12, #15, #16.
 
 > Controls in 8gent that exist, are correctly implemented, and are not enforced on
 > the path they exist to protect.
