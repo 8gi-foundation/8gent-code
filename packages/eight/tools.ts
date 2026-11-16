@@ -10,6 +10,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type ExtractVideoMode, extractVideo, formatExtractVideoResult } from "@8gent/eyes/marlin";
 import { z } from "zod";
+import { decideReadSize } from "../decide/read";
+import type { Decider } from "../decide/index";
 import {
 	type FormattingStop,
 	checkDraftConstraints,
@@ -1005,6 +1007,28 @@ export const OFFICE_SPEC_PARAMETERS: Record<OfficeToolName, Record<string, unkno
 };
 
 export { REFUSAL_LEAD, REFUSAL_NOTE, refusalLead };
+
+/**
+ * The judge for read sizes, built once per process and only when it is first
+ * needed.
+ *
+ * `createDecider()` probes the machine for a backend, so a box with no local
+ * model would pay for a probe it will not use.
+ */
+let _readSizeDecider: Decider | null = null;
+let _readSizeDeciderTried = false;
+
+async function readSizeDecider(): Promise<Decider | null> {
+	if (_readSizeDeciderTried) return _readSizeDecider;
+	_readSizeDeciderTried = true;
+	try {
+		const { createDecider } = await import("../decide/index");
+		_readSizeDecider = createDecider();
+	} catch {
+		_readSizeDecider = null;
+	}
+	return _readSizeDecider;
+}
 
 export class ToolExecutor {
 	private workingDirectory: string;
@@ -3549,6 +3573,36 @@ export class ToolExecutor {
 	// File Operations
 	// ============================================
 
+	/**
+	 * The smaller slice System One says is enough, or undefined.
+	 *
+	 * Never throws and never enlarges a read: a truncated read can hide the
+	 * answer, and the judge's answer is advisory.
+	 */
+	private async suggestedReadLimit(
+		absolutePath: string,
+		lineCount: number,
+		requested: number,
+	): Promise<number | undefined> {
+		const rawLimit = process.env.EIGHT_DECIDE_READ_LIMIT;
+		const rawThreshold = process.env.EIGHT_DECIDE_READ_THRESHOLD;
+		if (rawLimit === undefined || rawThreshold === undefined) return undefined;
+		const suggested = Number(rawLimit);
+		const threshold = Number(rawThreshold);
+		if (!Number.isFinite(suggested) || !Number.isFinite(threshold)) return undefined;
+		if (suggested >= requested) return undefined;
+		const decider = await readSizeDecider();
+		if (!decider) return undefined;
+		const verdict = await decideReadSize({
+			requested,
+			suggested,
+			state: `file: ${path.basename(absolutePath)}\nlines: ${lineCount}`,
+			decider,
+			threshold,
+		});
+		return verdict.limit ?? undefined;
+	}
+
 	private async readFile(
 		filePath: string,
 		offsetArg?: unknown,
@@ -3594,7 +3648,20 @@ export class ToolExecutor {
 		// Anchors per row with EIGHT_EDIT_FORMAT=hashline (#3472), else `cat -n`.
 		const numberRows = hashlineEnabled() ? hashLines : numberLines;
 		const offset = positiveInt(offsetArg);
-		const limit = positiveInt(limitArg);
+		let limit = positiveInt(limitArg);
+		// M2: System One may say the model's slice is more than the question
+		// needs. It is advisory, and it may only make the slice smaller: a
+		// truncated read can hide the answer, and a suggestion that enlarges
+		// the read spends the tokens the decision exists to save.
+		//
+		// EIGHT_DECIDE_READ_LIMIT is the smaller slice to ask about, and
+		// EIGHT_DECIDE_READ_THRESHOLD the measured confidence above which the
+		// judge's answer is used. Without a measured threshold the model's own
+		// limit stands, exactly as before.
+		if (limit !== undefined) {
+			const suggested = await this.suggestedReadLimit(absolutePath, lines.length, limit);
+			if (suggested !== undefined) limit = suggested;
+		}
 
 		// A slice (#3375): the numbers stay the file's real line numbers.
 		if (offset !== undefined || limit !== undefined) {
