@@ -34,10 +34,30 @@ const originalFlag = process.env.PROVIDERS_ALLOW_HOST_CLI;
 // surfaces rate limits as exit code 7, the other uses `exec <prompt>` and
 // surfaces auth failures on a generic non-zero exit with a stderr hint.
 beforeAll(() => {
-	makeStub(stubDir, "stub-ok", "#!/bin/sh\necho ok\nexit 0\n");
-	makeStub(stubDir, "stub-ratelimit", "#!/bin/sh\necho 'rate limit exceeded' >&2\nexit 7\n");
-	makeStub(stubDir, "stub-exec-ok", "#!/bin/sh\necho exec-ok\nexit 0\n");
-	makeStub(stubDir, "stub-auth", "#!/bin/sh\necho 'please run login first' >&2\nexit 2\n");
+	// The stubs answer `--version` and exit 0, because a working binary
+	// does. The availability probe runs `--version` once, so a stub that
+	// fails on every argument is a stub that does not start - and the
+	// point of the probe is exactly that.
+	makeStub(
+		stubDir,
+		"stub-ok",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho ok\nexit 0\n",
+	);
+	makeStub(
+		stubDir,
+		"stub-ratelimit",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho 'rate limit exceeded' >&2\nexit 7\n",
+	);
+	makeStub(
+		stubDir,
+		"stub-exec-ok",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho exec-ok\nexit 0\n",
+	);
+	makeStub(
+		stubDir,
+		"stub-auth",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho 'please run login first' >&2\nexit 2\n",
+	);
 
 	process.env.PATH = `${stubDir}:${originalPath ?? ""}`;
 });
