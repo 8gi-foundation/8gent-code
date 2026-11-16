@@ -67,7 +67,14 @@ export function readToken(home = homedir(), env = process.env) {
 	return "";
 }
 
-/** The forge's milestones, with the issues under each one. */
+/**
+ * The forge's milestones, with the issues under each one.
+ *
+ * The issues are **paged**. The tracker holds more than a hundred, and a
+ * single page silently loses the older ones - which is how this check came to
+ * report that #11 and #12 "were in the record and not on the tracker" when
+ * they were there all along.
+ */
 export async function readForgeMilestones(
 	forge = DEFAULT_FORGE,
 	tracker = TRACKER,
@@ -80,12 +87,20 @@ export async function readForgeMilestones(
 	);
 	if (!milestonesResponse.ok) return null;
 	const milestones = await milestonesResponse.json();
-	const issuesResponse = await fetch(
-		`${forge}/api/v1/repos/${tracker}/issues?state=all&limit=100&type=issues`,
-		{ headers },
-	);
-	if (!issuesResponse.ok) return null;
-	const issues = await issuesResponse.json();
+
+	const issues = [];
+	for (let page = 1; page <= 20; page++) {
+		const response = await fetch(
+			`${forge}/api/v1/repos/${tracker}/issues?state=all&limit=50&page=${page}&type=issues`,
+			{ headers },
+		);
+		if (!response.ok) return null;
+		const batch = await response.json();
+		if (!Array.isArray(batch) || batch.length === 0) break;
+		issues.push(...batch);
+		if (batch.length < 50) break;
+	}
+
 	const held = new Map();
 	for (const issue of issues) {
 		const milestone = issue.milestone;
