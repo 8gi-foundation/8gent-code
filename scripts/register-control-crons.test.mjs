@@ -122,6 +122,8 @@ const EXPECTED_IDS = [
 	// The host lane: checks that must see the machine and the network, which
 	// the control sandbox removes. Appended after the controls on purpose.
 	"host-restore-local-services",
+	"host-check-control-verdicts",
+	"host-measure-decide-savings",
 	"host-check-milestones",
 ];
 
