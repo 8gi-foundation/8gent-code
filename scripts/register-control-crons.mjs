@@ -377,6 +377,17 @@ export const HOST_CHECKS = [
 		timeoutSeconds: 900,
 	},
 	{
+		// The reader: a control that is red and stays red has to be visible.
+		// #60 says a control cannot report the failure of its own scheduler;
+		// this one reads the verdicts the scheduler recorded, and fails when
+		// one has been red for longer than a period.
+		id: "host-check-control-verdicts",
+		name: "host: no control red for longer than a period",
+		command: `bun ${join(REPO_ROOT, "scripts", "check-control-verdicts.mjs")}`,
+		expression: "33 * * * *",
+		timeoutSeconds: 300,
+	},
+	{
 		id: "host-check-milestones",
 		name: "host: milestones match the record",
 		command: `bun ${join(REPO_ROOT, "scripts", "check-milestones.mjs")}`,
