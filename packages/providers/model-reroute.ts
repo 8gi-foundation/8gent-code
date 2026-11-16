@@ -19,6 +19,8 @@
  * to keep the providers -> orchestration import graph acyclic).
  */
 import { isLocalProvider } from "./local-providers";
+import { chooseRouting } from "../decide/routing";
+import type { Decider } from "../decide/index";
 
 /** Minimal shape of a detected, installed local model (mirrors DetectedModel). */
 export interface InstalledModel {
@@ -179,6 +181,95 @@ export function chooseRerouteModel(
 	}
 
 	return [...usable].sort((a, b) => b.score - a.score)[0] ?? null;
+}
+
+/**
+ * The judge for reroutes, built once per process and only when it is first
+ * needed.
+ *
+ * `createDecider()` probes the machine for a backend, so a box with no local
+ * model would pay for a probe it will not use.
+ */
+let _rerouteJudge: Decider | null = null;
+let _rerouteJudgeTried = false;
+
+async function rerouteJudge(): Promise<Decider | null> {
+	if (_rerouteJudgeTried) return _rerouteJudge;
+	_rerouteJudgeTried = true;
+	try {
+		const { createDecider } = await import("../decide/index");
+		_rerouteJudge = createDecider();
+	} catch {
+		_rerouteJudge = null;
+	}
+	return _rerouteJudge;
+}
+
+/**
+ * The measured confidence above which the judge's reroute is used.
+ *
+ * There is no default: without one the judge is not asked, and the reroute
+ * is exactly what it was.
+ */
+function rerouteThreshold(): number | undefined {
+	const raw = process.env.EIGHT_DECIDE_REROUTE_THRESHOLD;
+	if (raw === undefined) return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Choose the best installed model to reroute to, with System One proposing.
+ *
+ * The judge's suggestion is bounded by the same rules the rules here apply:
+ * the missing model is never a target, a model known to reject a tools
+ * payload is never a target for agentic work, and a model that is not
+ * installed is not a target at all. The judge chooses among the models that
+ * survive those rules, or it chooses nothing.
+ *
+ * Without a judge, or without a measured threshold, this is exactly
+ * `chooseRerouteModel`.
+ */
+export async function chooseRerouteModelWithJudge(
+	installed: InstalledModel[],
+	missingModel: string,
+	prefer: string[] = [],
+	judge?: Decider | null,
+	threshold?: number,
+): Promise<InstalledModel | null> {
+	if (!judge || threshold === undefined) {
+		return chooseRerouteModel(installed, missingModel, prefer);
+	}
+	// The same usable set the rules engine uses, so the judge is asked about
+	// models that could actually be chosen.
+	const missing = missingModel.trim().toLowerCase();
+	const usable = installed.filter(
+		(m) =>
+			m.score > 0 &&
+			m.toolCapable !== false &&
+			!isHashNamedModel(m.model) &&
+			m.model.trim().toLowerCase() !== missing,
+	);
+	if (usable.length === 0) return null;
+	// The operator's intended ordering comes first: a reroute that ignores
+	// the failover chain is not a reroute the operator asked for.
+	for (const name of prefer) {
+		const wanted = name.trim().toLowerCase();
+		const hit = usable.find((m) => m.model.trim().toLowerCase() === wanted);
+		if (hit) return hit;
+	}
+	const candidates = usable.map((m) => m.model);
+	const verdict = await chooseRouting({
+		candidates,
+		state: `the model ${missingModel} failed; the models installed are ${candidates.join(", ")}`,
+		fallback: "",
+		decider: judge,
+		threshold,
+	});
+	if (!verdict.model) return chooseRerouteModel(installed, missingModel, prefer);
+	const picked = usable.find((m) => m.model === verdict.model);
+	// A judge that names a model which is not usable has said nothing usable.
+	return picked ?? chooseRerouteModel(installed, missingModel, prefer);
 }
 
 /** Human-facing, provider-neutral message for the genuine no-model case. */
@@ -379,7 +470,13 @@ export async function callLocalModelWithReroute<T>(opts: {
 			const detected = await detect().catch(() => [] as InstalledModel[]);
 			// A pinned provider is never left for another one (#3746).
 			const installed = opts.pinned ? detected.filter((m) => m.provider === provider) : detected;
-			const chosen = chooseRerouteModel(installed, model, opts.prefer);
+			const chosen = await chooseRerouteModelWithJudge(
+				installed,
+				model,
+				opts.prefer,
+				await rerouteJudge(),
+				rerouteThreshold(),
+			);
 			if (!chosen) {
 				if (opts.pinned) {
 					const error = err instanceof Error ? err.message : String(err);
