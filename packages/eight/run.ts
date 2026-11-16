@@ -28,6 +28,8 @@ import { dropOllamaCloudNames } from "../core/ollama-cloud";
 import { resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
 import { readableModelName } from "../providers/model-reroute";
 import { autoSwitchLine, soleRunnableProvider } from "../providers/only-runnable";
+import { chooseRouting } from "../decide/routing";
+import type { Decider } from "../decide/index";
 import type { TurnStop } from "./agent";
 import type { RunEvent, RunStopInfo } from "./run-events";
 import { type RunSessionStore, defaultRunSessionStore } from "./run-session";
@@ -771,7 +773,14 @@ export function shouldShowRouteNotice(shown: Set<string>, key: string): boolean 
 export interface ProviderChoice {
 	provider: string;
 	model?: string;
-	source: "flag" | "saved" | "router";
+	/**
+	 * Where the choice came from.
+	 *
+	 * `judge` means System One chose the model. It is a fourth value because
+	 * "the judge chose this" and "the router chose this" are different facts,
+	 * and a reader of the record needs to tell them apart.
+	 */
+	source: "flag" | "saved" | "router" | "judge";
 	/** Set when a saved choice was unreachable and another provider was used. */
 	notice?: string;
 	/** The local provider that was not answering when the only keyed one was chosen (#4720). */
@@ -822,13 +831,100 @@ export async function resolveProviderChoice(
 			};
 	}
 	const provider = ollamaUp ? "ollama" : (req.routerFallback ?? "openrouter");
-	const model = await modelFor(provider);
+	let model = await modelFor(provider);
+	let source: ProviderChoice["source"] = "router";
+	// M6: the route is a typed decision too.
+	//
+	// The *provider* is a constraint - a flag, a saved choice, a reachable
+	// endpoint, a keyed key - and the router already applies all of them, so
+	// the judge is not asked about it. What is left is which of the installed
+	// local models answers, and that is a judgement: the biggest installed
+	// model is not always the one the request needs.
+	//
+	// It is advisory and it is bounded: the judge chooses among the models
+	// that are installed, or it chooses nothing, and without a measured
+	// threshold the router's model stands exactly as before.
+	if (provider === "ollama") {
+		const judged = await judgeTheRoute(model, provider);
+		if (judged.model) {
+			model = judged.model;
+			source = "judge";
+		}
+	}
 	const notice = saved
 		? `${providerLabel(saved.provider)} not reachable, using ${providerLabel(provider)} ${
 				model ?? defaultModelFor(provider)
 			}`
 		: undefined;
-	return { provider, model, source: "router", notice };
+	return { provider, model, source, notice };
+}
+
+/**
+ * The judge for the route, built once per process and only when it is first
+ * needed.
+ *
+ * `createDecider()` probes the machine for a backend, so a box with no local
+ * model would pay for a probe it will not use.
+ */
+let _routeJudge: Decider | null = null;
+let _routeJudgeTried = false;
+
+async function routeJudge(): Promise<Decider | null> {
+	if (_routeJudgeTried) return _routeJudge;
+	_routeJudgeTried = true;
+	try {
+		const { createDecider } = await import("../decide/index");
+		_routeJudge = createDecider();
+	} catch {
+		_routeJudge = null;
+	}
+	return _routeJudge;
+}
+
+/**
+ * The measured confidence above which the judge's route is used.
+ *
+ * There is no default: without one the judge is not asked and the router's
+ * model stands.
+ */
+function routeThreshold(): number | undefined {
+	const raw = process.env.EIGHT_DECIDE_ROUTE_THRESHOLD;
+	if (raw === undefined) return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Which of the installed local models should answer.
+ *
+ * The installed models are read lazily and through a dynamic import, because
+ * `packages/orchestration` imports `packages/providers` and a static import
+ * here would close that loop.
+ */
+async function judgeTheRoute(
+	current: string | undefined,
+	provider: string,
+): Promise<{ model: string | null }> {
+	const threshold = routeThreshold();
+	if (threshold === undefined) return { model: null };
+	const judge = await routeJudge();
+	if (!judge) return { model: null };
+	let installed: string[] = [];
+	try {
+		const { detectLocalModels } = await import("../orchestration/local-model-detect");
+		installed = (await detectLocalModels()).map((m) => m.model);
+	} catch {
+		return { model: null };
+	}
+	if (installed.length < 2) return { model: null };
+	const verdict = await chooseRouting({
+		candidates: installed,
+		state: `the request is going to ${provider}; the models installed are ${installed.join(", ")}`,
+		fallback: current ?? "",
+		decider: judge,
+		threshold,
+	});
+	return { model: verdict.model };
 }
 
 export const CHAT_RUNTIMES: ReadonlySet<string> = new Set([
