@@ -182,8 +182,27 @@ start_daemon() {
 	# The log is a redirection rather than a pipe, because `exec cmd | tee` does
 	# not exec: the shell forks a subshell for the pipeline and the session
 	# lives on that subshell's terms rather than the daemon's.
+	#
+	# The daemon's PATH must carry the LINUX bun's directory, not the binary.
+	#
+	# The daemon is started by the absolute path above, so the daemon itself
+	# runs the right bun. But its PATH is inherited, and on this box that
+	# inherited PATH resolves `bun` to the WINDOWS npm shim
+	# (/mnt/c/Users/Artale/AppData/Roaming/npm/bun). Every control runs inside
+	# `run-control.sh`, which binds the bun it finds on PATH into the sandbox
+	# and sets PATH=/bun:... inside it - so the sandbox got the Windows shim,
+	# and every sandboxed control exited 127 with "bun: not found".
+	#
+	# Seven controls were red for a day and nobody saw it, because the recorder
+	# writes the verdict to a file and to the bus, and nothing read either.
+	#
+	# The directory, not the file: putting the binary on PATH puts a file
+	# where a directory is expected, and the `bun` that then answers is
+	# whatever the inherited PATH had first.
+	local bun_dir
+	bun_dir=$(dirname "$BUN143")
 	tmux new-session -d -s 8gent-daemon \
-		"cd /home/artale/wide && exec $BUN143 --config=bin/bunfig.empty.toml run packages/daemon/scripts/start-local.ts >> $DATA_DIR/daemon.out 2>&1"
+		"cd /home/artale/wide && export PATH=$bun_dir:\$PATH && exec $BUN143 --config=bin/bunfig.empty.toml run packages/daemon/scripts/start-local.ts >> $DATA_DIR/daemon.out 2>&1"
 	# Starting is not the same as running. A start that reports success and
 	# leaves nothing running is a start that reports something it did not
 	# measure, so the check is the point, not the politeness.
