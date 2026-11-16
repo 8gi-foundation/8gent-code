@@ -388,6 +388,18 @@ export const HOST_CHECKS = [
 		timeoutSeconds: 300,
 	},
 	{
+		// M2's done-when is a number: tokens saved per session. This is the
+		// rig that produces it, and it runs hourly so the number is a
+		// reading rather than a promise. With no local model it reports
+		// "not measured" and exits 2 - which is not a failure of the code
+		// and not a saving of zero.
+		id: "host-measure-decide-savings",
+		name: "host: tokens saved per session",
+		command: `bun ${join(REPO_ROOT, "scripts", "measure-decide-savings.mjs")}`,
+		expression: "37 * * * *",
+		timeoutSeconds: 300,
+	},
+	{
 		id: "host-check-milestones",
 		name: "host: milestones match the record",
 		command: `bun ${join(REPO_ROOT, "scripts", "check-milestones.mjs")}`,
