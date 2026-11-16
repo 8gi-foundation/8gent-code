@@ -75,6 +75,15 @@ export function readVerdicts(dataDir = join(homedir(), ".8gent")) {
 				ageMinutes = null;
 			}
 		}
+		// A job that is not a sandboxed control leaves no evidence file - the
+		// host lane does not run through `run-control.sh` - and then the age
+		// comes from the job file's own last run. Without that, a host job
+		// that has been red for a week reads as "unknown age" and never
+		// counts as stale.
+		if (ageMinutes === null && job.lastRun) {
+			const when = Date.parse(job.lastRun);
+			if (Number.isFinite(when)) ageMinutes = (Date.now() - when) / 60000;
+		}
 		verdicts.push({
 			id: job.id,
 			name: job.name ?? job.id,
