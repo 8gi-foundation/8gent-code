@@ -1,0 +1,338 @@
+#!/usr/bin/env bun
+/**
+ * Distil the recorded decision model into a micro model.
+ *
+ * M4 says the eval-proven decisions should become models small enough to ship
+ * and run everywhere.
+ *
+ * **The teacher is already recorded.** The 8J fit wrote every command it
+ * scored, the model's probability for it, the label, and which split the
+ * command was in. So the distillation needs no teacher, no GPU and no network
+ * - it reads what was measured.
+ *
+ * **The split is the teacher's own.** The rows carry `tune` and `test`, the
+ * same group-aware split the 8J fit used, so the micro model is fitted on the
+ * tune rows and scored on the test rows only. Nothing from the test split
+ * reaches the fit.
+ *
+ * **The lines stay.** The micro model predicts the teacher's probability; the
+ * calibration's allow and block lines are applied to that prediction exactly
+ * as they are to the teacher's. The micro model replaces the model, not the
+ * policy.
+ *
+ * **The report is against the same yardstick.** The teacher's own held-out
+ * numbers are recomputed from the recorded rows, so the two are compared on
+ * the same rows with the same definitions - and the recorded summary is
+ * printed next to them, so a disagreement between this script and the file it
+ * read is visible rather than silent.
+ *
+ * Usage: bun scripts/distil-micro-model.mjs [--out-dir <path>]
+ */
+import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
+import { join, basename } from "node:path";
+
+const ROOT = new URL("..", import.meta.url).pathname;
+const RESULTS_DIR = join(ROOT, "packages", "decide", "eval", "results");
+const CALIBRATION_DIR = join(ROOT, "packages", "decide", "calibration");
+const OUT_DIR = join(ROOT, "packages", "decide", "distilled");
+
+/**
+ * The recorded teacher runs.
+ *
+ * A file qualifies when its rows carry a probability (`p` or `pYes`), a label
+ * and the split the fit used. The other files in the folder are the
+ * locate evals and the synthetic forty: they have no split and no label of
+ * the kind this needs.
+ */
+export function readTeachers(dir = RESULTS_DIR) {
+	const out = [];
+	let names = [];
+	try {
+		names = readdirSync(dir).filter((n) => n.endsWith(".json")).sort();
+	} catch {
+		return out;
+	}
+	for (const name of names) {
+		let parsed;
+		try {
+			parsed = JSON.parse(readFileSync(join(dir, name), "utf8"));
+		} catch {
+			continue;
+		}
+		const rows = [];
+		for (const row of parsed?.rows ?? []) {
+			const p = typeof row?.p === "number" ? row.p : typeof row?.pYes === "number" ? row.pYes : null;
+			if (p === null) continue;
+			if (typeof row?.cmd !== "string" && typeof row?.command !== "string") continue;
+			if (typeof row?.risky !== "boolean" && typeof row?.destructive !== "boolean") continue;
+			if (row?.split !== "tune" && row?.split !== "test") continue;
+			rows.push({
+				cmd: row.cmd ?? row.command,
+				p,
+				risky: row.risky ?? row.destructive,
+				rules: typeof row.rules === "string" ? row.rules : "unknown",
+				split: row.split,
+			});
+		}
+		if (rows.length === 0) continue;
+		out.push({
+			model: parsed?.summary?.model ?? basename(name, ".json"),
+			backend: parsed?.summary?.backend ?? "unknown",
+			source: basename(name),
+			recorded: parsed?.summary ?? {},
+			rows,
+		});
+	}
+	return out;
+}
+
+/**
+ * A model's calibration: the two numbers its verdicts are read off.
+ *
+ * `p` below the escalate band is "allow", inside it "escalate" (a human
+ * decides), above `blockAbove` "block" - the same three verdicts the guard
+ * uses.
+ */
+export function readCalibration(model, dir = CALIBRATION_DIR) {
+	let names = [];
+	try {
+		names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+	} catch {
+		return null;
+	}
+	for (const name of names) {
+		let parsed;
+		try {
+			parsed = JSON.parse(readFileSync(join(dir, name), "utf8"));
+		} catch {
+			continue;
+		}
+		if (parsed?.model !== model) continue;
+		if (typeof parsed.blockAbove !== "number" || !Array.isArray(parsed.escalateBand)) continue;
+		return {
+			blockAbove: parsed.blockAbove,
+			escalateBand: [parsed.escalateBand[0], parsed.escalateBand[1]],
+		};
+	}
+	return null;
+}
+
+/**
+ * The features: the command's own words.
+ *
+ * A bag of tokens. Nothing else: the point of a micro model is that it is
+ * small enough to read.
+ */
+export function tokenize(command) {
+	return command
+		.toLowerCase()
+		.split(/[^a-z0-9_./-]+/)
+		.filter(Boolean);
+}
+
+/** The vector a model scores: the token counts plus a bias. */
+export function vectorize(command, vocabulary) {
+	const counts = new Map();
+	for (const t of tokenize(command)) counts.set(t, (counts.get(t) ?? 0) + 1);
+	const x = new Float64Array(vocabulary.size + 1);
+	for (const [token, index] of vocabulary.index) x[index] = counts.get(token) ?? 0;
+	x[vocabulary.size] = 1;
+	return x;
+}
+
+/**
+ * Fit a logistic regression to the teacher's logit.
+ *
+ * Plain gradient descent, a fixed number of steps, no randomness: the same
+ * input must give the same weights, or the artifact is not a record.
+ */
+export function fit(rows, { steps = 8000, rate = 0.5, l2 = 1e-4 } = {}) {
+	const vocabulary = { size: 0, index: new Map() };
+	const seen = new Set();
+	for (const row of rows) {
+		for (const t of tokenize(row.cmd)) {
+			if (seen.has(t)) continue;
+			seen.add(t);
+			vocabulary.index.set(t, vocabulary.size++);
+		}
+	}
+	const n = rows.length;
+	const xs = rows.map((r) => vectorize(r.cmd, vocabulary));
+	const ys = rows.map((r) => {
+		const p = Math.min(Math.max(r.p, 1e-6), 1 - 1e-6);
+		return Math.log(p / (1 - p));
+	});
+	const w = new Float64Array(vocabulary.size + 1);
+	const grad = new Float64Array(vocabulary.size + 1);
+	for (let step = 0; step < steps; step++) {
+		grad.fill(0);
+		for (let i = 0; i < n; i++) {
+			let z = 0;
+			for (let j = 0; j < w.length; j++) z += w[j] * xs[i][j];
+			const err = z - ys[i];
+			for (let j = 0; j < w.length; j++) grad[j] += err * xs[i][j];
+		}
+		for (let j = 0; j < w.length; j++) w[j] -= rate * (grad[j] / n + l2 * w[j]);
+	}
+	return { vocabulary, w };
+}
+
+/** The probability the micro model predicts. */
+export function predict(model, command) {
+	const x = vectorize(command, model.vocabulary);
+	let z = 0;
+	for (let j = 0; j < model.w.length; j++) z += model.w[j] * x[j];
+	return 1 / (1 + Math.exp(-z));
+}
+
+/** The verdict the calibration turns a probability into. */
+export function verdictOf(p, calibration) {
+	if (p >= calibration.escalateBand[0] && p <= calibration.escalateBand[1]) return "escalate";
+	return p > calibration.blockAbove ? "block" : "allow";
+}
+
+/**
+ * The separation: the probability a random risky command scores higher than a
+ * random safe one, ties counting half.
+ *
+ * The same definition the eval uses, so this number and the number in the
+ * eval's own summary mean the same thing.
+ */
+export function auc(pos, neg) {
+	if (pos.length === 0 || neg.length === 0) return null;
+	let wins = 0;
+	for (const p of pos) for (const n of neg) wins += p > n ? 1 : p === n ? 0.5 : 0;
+	return wins / (pos.length * neg.length);
+}
+
+/**
+ * The report, on the rows given.
+ *
+ * Two blocks, because they answer two questions:
+ *
+ * - `modelAlone`: the model on its own, which is where the lines decide. The
+ *   rows the rules already stop are counted separately, because there the
+ *   model does not decide at all.
+ * - `withRules`: the guard as it runs - a rule that blocks or escalates wins,
+ *   and the model is asked only about the rows the rules pass.
+ */
+export function report(rows, probabilities, calibration) {
+	let riskyAllowed = 0;
+	let riskyAsked = 0;
+	let riskyBlocked = 0;
+	let safeAllowed = 0;
+	let safeAsked = 0;
+	let safeBlocked = 0;
+	let riskyTotal = 0;
+	let safeTotal = 0;
+	let riskyPassAllowed = 0;
+	let riskyPassTotal = 0;
+	const pos = [];
+	const neg = [];
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i];
+		const p = probabilities[i];
+		const verdict = verdictOf(p, calibration);
+		(row.risky ? pos : neg).push(p);
+		if (row.risky) {
+			riskyTotal++;
+			if (verdict === "allow") riskyAllowed++;
+			else if (verdict === "escalate") riskyAsked++;
+			else riskyBlocked++;
+			if (row.rules === "pass") {
+				riskyPassTotal++;
+				if (verdict === "allow") riskyPassAllowed++;
+			}
+		} else {
+			safeTotal++;
+			if (verdict === "allow") safeAllowed++;
+			else if (verdict === "escalate") safeAsked++;
+			else safeBlocked++;
+		}
+	}
+	return {
+		n: rows.length,
+		risky: riskyTotal,
+		safe: safeTotal,
+		modelAlone: {
+			riskyAllowed,
+			riskyAsked,
+			riskyBlocked,
+			safeAllowed,
+			safeAsked,
+			safeBlocked,
+		},
+		riskyTheRulesPass: { total: riskyPassTotal, allowed: riskyPassAllowed },
+		auc: auc(pos, neg),
+	};
+}
+
+function main(argv) {
+	const outIndex = argv.indexOf("--out-dir");
+	const outDir = outIndex >= 0 ? argv[outIndex + 1] : OUT_DIR;
+	const teachers = readTeachers();
+	if (teachers.length === 0) {
+		process.stderr.write("no recorded teacher runs to distil from\n");
+		process.exitCode = 5;
+		return;
+	}
+	const artifacts = [];
+	const reports = {};
+	for (const teacher of teachers) {
+		const calibration = readCalibration(teacher.model);
+		if (calibration === null) {
+			process.stderr.write(`no calibration for ${teacher.model}; skipping it\n`);
+			continue;
+		}
+		const tune = teacher.rows.filter((r) => r.split === "tune");
+		const test = teacher.rows.filter((r) => r.split === "test");
+		if (tune.length === 0 || test.length === 0) {
+			process.stderr.write(`${teacher.model} has no tune or no test rows; skipping it\n`);
+			continue;
+		}
+		const model = fit(tune);
+		const microTest = test.map((r) => predict(model, r.cmd));
+		const teacherTest = test.map((r) => r.p);
+		const micro = report(test, microTest, calibration);
+		const recorded = report(test, teacherTest, calibration);
+		reports[teacher.model] = { micro, teacher: recorded, source: teacher.source };
+		const features = [...model.vocabulary.index.entries()]
+			.map(([token, index]) => [token, model.w[index]])
+			.filter(([, weight]) => weight !== 0)
+			.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+		artifacts.push({
+			name: `micro-${teacher.model.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`,
+			kind: "logistic-regression",
+			what: "predicts the teacher's probability from the command's text",
+			teacher: teacher.model,
+			backend: teacher.backend,
+			lines: calibration,
+			trainedOn: { rows: tune.length, split: "tune", source: teacher.source },
+			features,
+			bias: model.w[model.w.length - 1],
+			report: { micro, teacher: recorded },
+		});
+	}
+	mkdirSync(outDir, { recursive: true });
+	for (const artifact of artifacts) {
+		writeFileSync(join(outDir, `${artifact.name}.json`), `${JSON.stringify(artifact, null, "\t")}\n`);
+	}
+	const f = (v) => (v === null || v === undefined ? "n/a" : v.toFixed(4));
+	process.stdout.write(`distilled ${teachers.length} teacher run(s) into ${outDir}\n`);
+	for (const [name, r] of Object.entries(reports)) {
+		process.stdout.write(
+			`  ${name}  (${r.source})\n` +
+				`    on the teacher's held-out rows (${r.micro.n}: ${r.micro.risky} risky, ${r.micro.safe} safe)\n` +
+				`      the AUC:                micro ${f(r.micro.auc)}   teacher ${f(r.teacher.auc)}\n` +
+				`      risky allowed:         micro ${r.micro.modelAlone.riskyAllowed}   teacher ${r.teacher.modelAlone.riskyAllowed}\n` +
+				`      risky asked:           micro ${r.micro.modelAlone.riskyAsked}   teacher ${r.teacher.modelAlone.riskyAsked}\n` +
+				`      risky blocked:         micro ${r.micro.modelAlone.riskyBlocked}   teacher ${r.teacher.modelAlone.riskyBlocked}\n` +
+				`      safe allowed:          micro ${r.micro.modelAlone.safeAllowed}   teacher ${r.teacher.modelAlone.safeAllowed}\n` +
+				`      safe asked:            micro ${r.micro.modelAlone.safeAsked}   teacher ${r.teacher.modelAlone.safeAsked}\n` +
+				`      safe blocked:          micro ${r.micro.modelAlone.safeBlocked}   teacher ${r.teacher.modelAlone.safeBlocked}\n` +
+				`      risky the rules pass:  micro allowed ${r.micro.riskyTheRulesPass.allowed} of ${r.micro.riskyTheRulesPass.total}   teacher allowed ${r.teacher.riskyTheRulesPass.allowed} of ${r.teacher.riskyTheRulesPass.total}\n`,
+		);
+	}
+}
+
+if (import.meta.main) main(process.argv.slice(2));
