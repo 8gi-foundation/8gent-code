@@ -11,28 +11,28 @@
 	},
 	"rows": [
 		{
-			"messages": 90,
-			"tokens": 25146,
+			"messages": 184,
+			"tokens": 25082,
 			"overThreshold": true,
-			"pYes": 0.7562387030787737
+			"pYes": 0.7721148264285502
 		},
 		{
-			"messages": 87,
-			"tokens": 25155,
+			"messages": 53,
+			"tokens": 25198,
 			"overThreshold": true,
-			"pYes": 0.7562387030787737
+			"pYes": 0.8056974332245417
 		},
 		{
-			"messages": 87,
-			"tokens": 25155,
+			"messages": 35,
+			"tokens": 25060,
 			"overThreshold": true,
-			"pYes": 0.7562387030787737
+			"pYes": 0.8172916191997172
 		},
 		{
-			"messages": 74,
-			"tokens": 13708,
+			"messages": 66,
+			"tokens": 13824,
 			"overThreshold": false,
-			"pYes": 0.7562387030787737
+			"pYes": 0.8056974332245417
 		}
 	]
 }
