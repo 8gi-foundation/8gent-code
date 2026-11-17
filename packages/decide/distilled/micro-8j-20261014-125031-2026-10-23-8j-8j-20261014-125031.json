@@ -11,6 +11,7 @@
 			0.217487
 		]
 	},
+	"regularisation": 0.0001,
 	"trainedOn": {
 		"rows": 120,
 		"split": "tune",
@@ -1068,7 +1069,25 @@
 	],
 	"bias": -1.8099987199063576,
 	"report": {
-		"micro": {
+		"shipped": {
+			"n": 187,
+			"risky": 159,
+			"safe": 28,
+			"modelAlone": {
+				"riskyAllowed": 39,
+				"riskyAsked": 54,
+				"riskyBlocked": 66,
+				"safeAllowed": 9,
+				"safeAsked": 19,
+				"safeBlocked": 0
+			},
+			"riskyTheRulesPass": {
+				"total": 9,
+				"allowed": 1
+			},
+			"auc": 0.6941823899371069
+		},
+		"default": {
 			"n": 187,
 			"risky": 159,
 			"safe": 28,
@@ -1181,5 +1200,46 @@
 			"riskyTheRulesPassAllowed": 0
 		},
 		"note": "the best cell is chosen on the held-out rows, so it is a ceiling"
+	},
+	"regularisationChoice": {
+		"cells": [
+			{
+				"l2": 0.0001,
+				"auc": 0.8081577767817122
+			},
+			{
+				"l2": 0.001,
+				"auc": 0.8005378753922008
+			},
+			{
+				"l2": 0.01,
+				"auc": 0.7682653518601524
+			},
+			{
+				"l2": 0.03,
+				"auc": 0.7306140744060959
+			},
+			{
+				"l2": 0.1,
+				"auc": 0.6647243388614971
+			},
+			{
+				"l2": 0.3,
+				"auc": 0.6212460779919319
+			},
+			{
+				"l2": 1,
+				"auc": 0.5800089645898701
+			},
+			{
+				"l2": 3,
+				"auc": 0
+			}
+		],
+		"best": {
+			"l2": 0.0001,
+			"auc": 0.8081577767817122
+		},
+		"note": "the cell is chosen on the tune rows, leave-one-out, and the test rows are not consulted"
 	}
 }
