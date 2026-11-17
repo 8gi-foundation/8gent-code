@@ -332,7 +332,7 @@ function main(argv) {
 			.filter(([, weight]) => weight !== 0)
 			.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
 		artifacts.push({
-			name: `micro-${teacher.model.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`,
+			name: `micro-${teacher.model.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${teacher.source.replace(/\.json$/, "").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`,
 			kind: "logistic-regression",
 			what: "predicts the teacher's calibrated pYes from the command's text",
 			teacher: teacher.model,
