@@ -22,7 +22,7 @@
  *
  * Usage: bun scripts/build-corpus.ts [sessionsDir] [outFile]
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 /** The marker the compaction uses, read from the code rather than typed here. */
@@ -139,9 +139,11 @@ export async function main(): Promise<void> {
 	const sh = short.map((r) => JSON.parse(r).tokens as number).sort((a, b) => a - b);
 	console.log(`  sessions read: ${files.length}`);
 	console.log(`  long threads (>= ${target} tokens): ${long.length}`);
-	if (lo.length) console.log(`    tokens min ${lo[0]}  median ${lo[lo.length >> 1]}  max ${lo[lo.length - 1]}`);
+	if (lo.length)
+		console.log(`    tokens min ${lo[0]}  median ${lo[lo.length >> 1]}  max ${lo[lo.length - 1]}`);
 	console.log(`  short threads (4+ turns, below it): ${short.length}`);
-	if (sh.length) console.log(`    tokens min ${sh[0]}  median ${sh[sh.length >> 1]}  max ${sh[sh.length - 1]}`);
+	if (sh.length)
+		console.log(`    tokens min ${sh[0]}  median ${sh[sh.length >> 1]}  max ${sh[sh.length - 1]}`);
 	console.log(`  written: ${outFile}`);
 }
 
