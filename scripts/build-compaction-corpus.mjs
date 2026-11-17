@@ -24,7 +24,14 @@
  * anything, and a history that is long but all recent work is exactly the
  * case the judge exists to catch.
  *
- * Usage: bun scripts/build-compaction-corpus.mjs [--out <path>]
+ * Usage: bun scripts/build-compaction-corpus.mjs [--sessions <dir>] [--out <path>]
+ *
+ * **The sessions directory is a flag because the population is a choice.**
+ * The harness's own sessions on this box are its test runs - the median is
+ * one message - so they give four histories of the size a compaction is
+ * asked about. The seat's own working sessions give many more, and they are
+ * the real thing: work that actually happened. The rows written are
+ * aggregates, never the messages themselves, so the file is safe to keep.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -42,7 +49,9 @@ export const COMPACT_AT = 0.75;
 export function readSessions(dir) {
 	let names = [];
 	try {
-		names = readdirSync(dir).filter((n) => n.endsWith(".jsonl")).sort();
+		names = readdirSync(dir)
+			.filter((n) => n.endsWith(".jsonl"))
+			.sort();
 	} catch {
 		return [];
 	}
@@ -64,6 +73,21 @@ export function readSessions(dir) {
 				continue;
 			}
 			const message = entry?.message;
+			if (entry.type === "tool_result") {
+				// A tool result is part of the model's context, and it is most
+				// of what fills it. The compaction marks these by content
+				// starting with "[tool_result]" and drops them from the older
+				// part of a history, so they are messages like any other.
+				//
+				// Without them a history is the prose alone - a fraction of the
+				// window - and the label, which is the harness's own answer
+				// about that history, is wrong for every row.
+				const result = entry.result;
+				if (typeof result === "string" && result) {
+					messages.push({ role: "tool", content: `[tool_result] ${result}` });
+				}
+				continue;
+			}
 			if (!message || typeof message !== "object") continue;
 			if (entry.type !== "user_message" && entry.type !== "assistant_message") continue;
 			const content =
@@ -135,7 +159,8 @@ async function main(argv) {
 		outIndex >= 0
 			? argv[outIndex + 1]
 			: join(ROOT, "packages", "decide", "eval", "results", "2026-11-17-compaction-corpus-1b.json");
-	const dir = join(homedir(), ".8gent", "sessions");
+	const dirIndex = argv.indexOf("--sessions");
+	const dir = dirIndex >= 0 ? argv[dirIndex + 1] : join(homedir(), ".8gent", "sessions");
 	const sessions = readSessions(dir);
 	process.stdout.write(`[corpus] ${sessions.length} sessions\n`);
 	if (sessions.length === 0) {
@@ -153,7 +178,9 @@ async function main(argv) {
 		let pYes = null;
 		try {
 			const { createDecider } = await import("../packages/decide/index");
-			const { COMPACTION_QUESTION, compactionState } = await import("../packages/decide/compaction");
+			const { COMPACTION_QUESTION, compactionState } = await import(
+				"../packages/decide/compaction"
+			);
 			const decider = createDecider();
 			const answer = await decider.noul(compactionState(history.messages), COMPACTION_QUESTION);
 			pYes = answer.probabilities.yes;
