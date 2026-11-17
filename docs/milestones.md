@@ -24,11 +24,11 @@ The issues the milestone holds today, read from the tracker:
 
 **M2's number, measured on 17 November 2026.** The corpus the measurement needed did not exist: `records/conversations.jsonl` was empty, and the sessions on this box are the harness's own test runs. It exists now - `bun scripts/build-corpus.ts` reads the seat's own sessions and cuts each one at the compaction threshold, keeping the long threads and the short ones, because a corpus with one kind cannot say which threshold is right. 29 long histories (24,507-24,923 tokens) and 64 short ones. It is the seat's private material, so the file is ignored and untracked, and only the builder lands.
 
-The judge answers too, through the local llama.cpp path: a model in `~/.8gent/models/decide`, which is a symlink to the local 1B model.
+The judge answers too, through the local llama.cpp path: a model in `~/.8gent/models/decide`, which is a symlink to the local model. Both the 1B and the 8B teacher are here now - the 8B's sha256 matches its pin.
 
 `bun scripts/measure-corpus-savings.ts` - at a stated threshold of **0.9** the compaction is skipped for every long history measured, and **124,361 tokens are avoided over five histories: 24,872 a session**. At 0.5 and at 0.7 the answer is zero tokens skipped.
 
-**The number is conditional on the threshold, and the threshold is not measured.** The local judge answers in a step, not a grade - 0.5 and 0.7 give zero, 0.9 gives everything - so it cannot say which histories are worth summarising, only how sure it is of the same answer for all of them. The 8B teacher is still downloading; the threshold wants that judge, or a sweep wide enough to find a grade.
+**The threshold is still not measured, and now it is known why.** The 8B teacher grades where the 1B could not: its probability spans 0.2552-0.3974 across the 40 over-threshold histories, instead of one number for all of them. But the corpus holds **one** history under the threshold, and the fit turns on that single row - its 0.2936 sits inside the over-threshold range, so the allow line and the block line cross and the fitter refuses to write a number. The population is what is missing, not the judge: the corpus needs histories that do not fill the window - the long-but-all-recent-work kind - and a join that fills the window cannot make them.
 
 ### #2 Enforced execution boundaries
 
