@@ -62,14 +62,23 @@ export function measureSession(history) {
  * The rig.
  *
  * Returns what it measured and, when nothing could be measured, why.
+ *
+ * **The rig drives the decision; it does not read a counter.** The harness's
+ * counter only moves when the harness compacts, and the rig is not the
+ * harness - so reading the counter measured nothing at all, and reported a
+ * zero that looked like a measurement. The rig asks the consumer the question
+ * the harness asks, with the consumer switched on, and reads the answer.
+ *
+ * **The threshold is stated, and the number is conditional on it.** The
+ * consumer takes the probability above which a history is worth summarising,
+ * and that number has not been measured - the guard's calibration is a
+ * different question's. So the rig requires a threshold, prints the one it
+ * used, and a run without one says "not measured" rather than reporting a
+ * saving of zero.
  */
 export async function measureDecideSavings(opts = {}) {
 	const history = opts.history ?? syntheticSession();
 	const session = measureSession(history);
-
-	// The compaction consumer's own counter, which the harness reads.
-	const { compactionSavings } = await import("../packages/eight/compaction");
-	const before = compactionSavings();
 
 	// The backend that would answer, so the report can name it. With no
 	// backend the rig says so rather than reporting a saving of zero.
@@ -84,12 +93,35 @@ export async function measureDecideSavings(opts = {}) {
 		note = err instanceof Error ? err.message : String(err);
 	}
 
+	const raw = opts.threshold ?? process.env.EIGHT_DECIDE_COMPACTION_THRESHOLD;
+	const threshold = raw === undefined || raw === null ? undefined : Number(raw);
+	const thresholded = threshold !== undefined && Number.isFinite(threshold);
+
+	// The decision, with the consumer switched on. `overThreshold` is true:
+	// the session is over the harness's own compaction threshold, which is the
+	// case the consumer exists for.
+	const { decideCompactionWithSystemOne } = await import("../packages/eight/compaction");
+	const env = {
+		EIGHT_DECIDE_COMPACTION: "1",
+		EIGHT_DECIDE_COMPACTION_THRESHOLD: thresholded ? String(threshold) : undefined,
+	};
+	const decision = await decideCompactionWithSystemOne(history, true, env, opts.judge ?? null);
+
+	// The saving is only a measurement when the judge answered. Without a
+	// backend, without a threshold, or with a judge that could not answer, the
+	// consumer fell back to the old behaviour and the difference is zero for a
+	// reason that has nothing to do with the decision being right.
+	const measured = decision.source === "judge";
+
 	return {
 		session,
 		backend,
 		note,
-		measured: backend !== "none",
-		tokensAvoided: compactionSavings().tokensAvoided - before.tokensAvoided,
+		threshold: thresholded ? threshold : null,
+		source: decision.source,
+		compacted: decision.compacted,
+		measured,
+		tokensAvoided: decision.tokensAvoided,
 	};
 }
 
@@ -98,16 +130,27 @@ async function main() {
 	console.log(`[decide-savings] session: ${result.session.turns} turns, ${result.session.tokens} tokens`);
 	console.log(`[decide-savings] the backend that would answer: ${result.backend}`);
 	if (result.note) console.log(`[decide-savings] ${result.note}`);
+	console.log(
+		`[decide-savings] the threshold: ${result.threshold === null ? "none" : result.threshold}` +
+			`   the decision's source: ${result.source}` +
+			`   it compacted: ${result.compacted}`,
+	);
 	if (!result.measured) {
-		console.error(
-			"[decide-savings] not measured: no local backend answered. " +
-				"A saving of zero here means no model, not no saving.",
-		);
+		// Three ways to have no measurement, and they are not the same thing:
+		// no backend, no threshold, or a judge that could not answer.
+		const why =
+			result.threshold === null
+				? "no threshold: the probability above which a history is worth summarising has not been measured, and the consumer falls back to the old behaviour without one. Set EIGHT_DECIDE_COMPACTION_THRESHOLD to measure at a stated threshold."
+				: result.source === "no-judge"
+					? "no judge answered: the consumer fell back to the old behaviour. A saving of zero here means no answer, not no saving."
+					: "no local backend answered. A saving of zero here means no model, not no saving.";
+		console.error(`[decide-savings] not measured: ${why}`);
 		return EXIT_NOT_MEASURED;
 	}
 	console.log(
 		`[decide-savings] tokens avoided by the decisions: ${result.tokensAvoided} ` +
-			`(${((result.tokensAvoided / Math.max(1, result.session.tokens)) * 100).toFixed(1)}% of the session)`,
+			`(${((result.tokensAvoided / Math.max(1, result.session.tokens)) * 100).toFixed(1)}% of the session)` +
+			`   at threshold ${result.threshold}`,
 	);
 	return EXIT_MEASURED;
 }
