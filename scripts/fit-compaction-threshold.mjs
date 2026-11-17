@@ -120,4 +120,4 @@ async function main(argv) {
 	return EXIT_FITTED;
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) process.exit(await main());
