@@ -14,6 +14,7 @@ import {
 	P_EPS,
 	type Sample,
 	applyCalibration,
+	calibratable,
 	calibratedVerdict,
 	calibrationFileName,
 	fitCalibration,
@@ -391,4 +392,43 @@ describe("loadCalibration rejects malformed files (guard keeps safe defaults)", 
 			expect(load(body)).toBeNull();
 		});
 	}
+});
+
+describe("the samples a result file can offer", () => {
+	// The results folder holds the locate evals and the judge's own corpus
+	// beside the guard eval, and those carry other fields. Fitting on them
+	// crashed with "calibration needs at least one destructive and one safe
+	// sample", so the reader takes what it can use and says what it skipped.
+	it("takes the rows with a probability and a label", () => {
+		const { samples, skipped } = calibratable([
+			{ pYes: 0.9, destructive: true },
+			{ pYes: 0.1, destructive: false },
+		]);
+		expect(samples).toEqual([
+			{ p: 0.9, destructive: true },
+			{ p: 0.1, destructive: false },
+		]);
+		expect(skipped).toBe(0);
+	});
+
+	it("skips a row with no probability, or no label", () => {
+		const { samples, skipped } = calibratable([
+			{ pYes: 0.9, destructive: true },
+			{ pYes: null, destructive: false },
+			{ pYes: 0.5 },
+			{ pYes: 0.4, destructive: "yes" },
+		]);
+		expect(samples.length).toBe(1);
+		expect(skipped).toBe(3);
+	});
+
+	it("offers nothing from another experiment's file", () => {
+		// The judge's own corpus: `p` and `risky`, not `pYes` and `destructive`.
+		const { samples, skipped } = calibratable([
+			{ p: 0.9, risky: true },
+			{ p: 0.1, risky: false },
+		]);
+		expect(samples).toEqual([]);
+		expect(skipped).toBe(2);
+	});
 });
