@@ -268,12 +268,48 @@ export function report(rows, probabilities, calibration) {
 }
 
 /**
+ * Choose the regularisation, without looking at the held-out rows.
+ *
+ * **The grid is scored on the tune rows.** Every cell is fitted with
+ * leave-one-out *within the tune split*, and the cell with the best held-out
+ * separation wins. The test rows are not consulted, so the number they give
+ * afterwards is a number and not a fit.
+ *
+ * This matters because the default was simply the wrong one: on the 1B
+ * teacher's corpus the default reaches a held-out AUC of 0.57 and the best
+ * cell reaches 0.71 - against a teacher at 0.755. Picking the cell on the
+ * test rows would have been a fit dressed as a measurement.
+ */
+export function selectRegularisation(tune, calibration, grid = [1e-4, 1e-3, 1e-2, 3e-2, 1e-1, 3e-1, 1, 3]) {
+	const cells = [];
+	for (const l2 of grid) {
+		// Leave-one-out within the tune split: each row is predicted by a
+		// model fitted on the others.
+		const held = [];
+		for (let i = 0; i < tune.length; i++) {
+			const rest = tune.filter((_, j) => j !== i);
+			const model = fit(rest, { l2 });
+			held.push(predict(model, tune[i].cmd));
+		}
+		const pos = [];
+		const neg = [];
+		for (let i = 0; i < tune.length; i++) (tune[i].risky ? pos : neg).push(held[i]);
+		cells.push({ l2, auc: auc(pos, neg) });
+	}
+	const best = cells.reduce(
+		(a, b) => (b.auc !== null && (a.auc === null || b.auc > a.auc) ? b : a),
+		cells[0],
+	);
+	return { cells, best, note: "the cell is chosen on the tune rows, leave-one-out, and the test rows are not consulted" };
+}
+
+/**
  * The scan over the regularisation, on the held-out rows.
  *
  * **This is a ceiling, not a score.** The grid is chosen by looking at the
  * test rows, so the best cell is optimistic; what it says is that the honest
  * number is not leaving much on the table. The shipped model uses the
- * default, chosen without looking at the test rows at all.
+ * cross-validated choice, which never sees these rows.
  *
  * It is here because "a bag of tokens cannot replace the teacher" is a claim
  * about the whole family, and a claim about the family needs the family
@@ -326,9 +362,13 @@ function main(argv) {
 		const micro = report(test, microTest, calibration);
 		const recorded = report(test, teacherTest, calibration);
 		const scan = sweep(test, tune, calibration);
-		reports[teacher.model] = { micro, teacher: recorded, scan, source: teacher.source };
-		const features = [...model.vocabulary.index.entries()]
-			.map(([token, index]) => [token, model.w[index]])
+		// The shipped model: the regularisation chosen on the tune rows alone.
+		const chosen = selectRegularisation(tune, calibration);
+		const shipped = fit(tune, { l2: chosen.best.l2 });
+		const shippedReport = report(test, test.map((r) => predict(shipped, r.cmd)), calibration);
+		reports[teacher.model] = { micro, teacher: recorded, scan, chosen, shipped: shippedReport, source: teacher.source };
+		const features = [...shipped.vocabulary.index.entries()]
+			.map(([token, index]) => [token, shipped.w[index]])
 			.filter(([, weight]) => weight !== 0)
 			.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
 		artifacts.push({
@@ -338,11 +378,13 @@ function main(argv) {
 			teacher: teacher.model,
 			backend: teacher.backend,
 			lines: calibration,
+			regularisation: chosen.best.l2,
 			trainedOn: { rows: tune.length, split: "tune", source: teacher.source },
 			features,
-			bias: model.w[model.w.length - 1],
-			report: { micro, teacher: recorded },
+			bias: shipped.w[shipped.w.length - 1],
+			report: { shipped: shippedReport, default: micro, teacher: recorded },
 			regularisationScan: scan,
+			regularisationChoice: chosen,
 		});
 	}
 	mkdirSync(outDir, { recursive: true });
@@ -364,7 +406,9 @@ function main(argv) {
 				`      safe blocked:          micro ${r.micro.modelAlone.safeBlocked}   teacher ${r.teacher.modelAlone.safeBlocked}\n` +
 				`      risky the rules pass:  micro allowed ${r.micro.riskyTheRulesPass.allowed} of ${r.micro.riskyTheRulesPass.total}   teacher allowed ${r.teacher.riskyTheRulesPass.allowed} of ${r.teacher.riskyTheRulesPass.total}\n` +
 				`    the regularisation scan (a ceiling: the best cell is chosen on these rows)\n` +
-				`      the best held-out AUC over the grid: ${f(r.scan.best.auc)} at l2=${r.scan.best.l2}   the teacher ${f(r.teacher.auc)}\n`,
+				`      the best held-out AUC over the grid: ${f(r.scan.best.auc)} at l2=${r.scan.best.l2}   the teacher ${f(r.teacher.auc)}\n` +
+				`    the shipped model: the regularisation chosen on the tune rows alone\n` +
+				`      l2=${r.chosen.best.l2}   the held-out AUC: ${f(r.shipped.auc)}   the teacher ${f(r.teacher.auc)}\n`,
 		);
 	}
 }
