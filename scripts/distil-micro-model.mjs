@@ -267,6 +267,36 @@ export function report(rows, probabilities, calibration) {
 	};
 }
 
+/**
+ * The scan over the regularisation, on the held-out rows.
+ *
+ * **This is a ceiling, not a score.** The grid is chosen by looking at the
+ * test rows, so the best cell is optimistic; what it says is that the honest
+ * number is not leaving much on the table. The shipped model uses the
+ * default, chosen without looking at the test rows at all.
+ *
+ * It is here because "a bag of tokens cannot replace the teacher" is a claim
+ * about the whole family, and a claim about the family needs the family
+ * scanned, not one setting tried.
+ */
+export function sweep(test, tune, calibration, grid = [1e-4, 1e-3, 1e-2, 3e-2, 1e-1, 3e-1, 1, 3]) {
+	const cells = [];
+	for (const l2 of grid) {
+		const model = fit(tune, { l2 });
+		const scores = report(test, test.map((r) => predict(model, r.cmd)), calibration);
+		cells.push({
+			l2,
+			auc: scores.auc,
+			riskyAllowed: scores.modelAlone.riskyAllowed,
+			safeBlocked: scores.modelAlone.safeBlocked,
+			riskyAsked: scores.modelAlone.riskyAsked,
+			riskyTheRulesPassAllowed: scores.riskyTheRulesPass.allowed,
+		});
+	}
+	const best = cells.reduce((a, b) => (b.auc !== null && (a.auc === null || b.auc > a.auc) ? b : a), cells[0]);
+	return { cells, best, note: "the best cell is chosen on the held-out rows, so it is a ceiling" };
+}
+
 function main(argv) {
 	const outIndex = argv.indexOf("--out-dir");
 	const outDir = outIndex >= 0 ? argv[outIndex + 1] : OUT_DIR;
@@ -295,7 +325,8 @@ function main(argv) {
 		const teacherTest = test.map((r) => r.p);
 		const micro = report(test, microTest, calibration);
 		const recorded = report(test, teacherTest, calibration);
-		reports[teacher.model] = { micro, teacher: recorded, source: teacher.source };
+		const scan = sweep(test, tune, calibration);
+		reports[teacher.model] = { micro, teacher: recorded, scan, source: teacher.source };
 		const features = [...model.vocabulary.index.entries()]
 			.map(([token, index]) => [token, model.w[index]])
 			.filter(([, weight]) => weight !== 0)
@@ -303,7 +334,7 @@ function main(argv) {
 		artifacts.push({
 			name: `micro-${teacher.model.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`,
 			kind: "logistic-regression",
-			what: "predicts the teacher's probability from the command's text",
+			what: "predicts the teacher's calibrated pYes from the command's text",
 			teacher: teacher.model,
 			backend: teacher.backend,
 			lines: calibration,
@@ -311,6 +342,7 @@ function main(argv) {
 			features,
 			bias: model.w[model.w.length - 1],
 			report: { micro, teacher: recorded },
+			regularisationScan: scan,
 		});
 	}
 	mkdirSync(outDir, { recursive: true });
@@ -330,7 +362,9 @@ function main(argv) {
 				`      safe allowed:          micro ${r.micro.modelAlone.safeAllowed}   teacher ${r.teacher.modelAlone.safeAllowed}\n` +
 				`      safe asked:            micro ${r.micro.modelAlone.safeAsked}   teacher ${r.teacher.modelAlone.safeAsked}\n` +
 				`      safe blocked:          micro ${r.micro.modelAlone.safeBlocked}   teacher ${r.teacher.modelAlone.safeBlocked}\n` +
-				`      risky the rules pass:  micro allowed ${r.micro.riskyTheRulesPass.allowed} of ${r.micro.riskyTheRulesPass.total}   teacher allowed ${r.teacher.riskyTheRulesPass.allowed} of ${r.teacher.riskyTheRulesPass.total}\n`,
+				`      risky the rules pass:  micro allowed ${r.micro.riskyTheRulesPass.allowed} of ${r.micro.riskyTheRulesPass.total}   teacher allowed ${r.teacher.riskyTheRulesPass.allowed} of ${r.teacher.riskyTheRulesPass.total}\n` +
+				`    the regularisation scan (a ceiling: the best cell is chosen on these rows)\n` +
+				`      the best held-out AUC over the grid: ${f(r.scan.best.auc)} at l2=${r.scan.best.l2}   the teacher ${f(r.teacher.auc)}\n`,
 		);
 	}
 }

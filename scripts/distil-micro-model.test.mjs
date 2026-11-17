@@ -8,6 +8,7 @@ import {
 	readCalibration,
 	readTeachers,
 	report,
+	sweep,
 	tokenize,
 	verdictOf,
 } from "./distil-micro-model.mjs";
@@ -121,5 +122,36 @@ describe("the teacher's held-out numbers, recomputed from the recorded rows", ()
 		expect(recomputed.modelAlone.safeAllowed).toBe(stored.test.modelOnly.safeAllowed);
 		expect(recomputed.modelAlone.safeAsked).toBe(stored.test.modelOnly.safeAsked);
 		expect(recomputed.modelAlone.safeBlocked).toBe(stored.test.modelOnly.safeBlocked);
+	});
+});
+
+describe("the ceiling of the token bag", () => {
+	// The claim "a bag of the command's own words cannot replace the teacher"
+	// is a claim about the whole family, so the family is scanned: every
+	// regularisation in the grid, each fitted on the tune rows and scored on
+	// the held-out ones. The best cell is chosen on the held-out rows, so it
+	// is a ceiling and not a score.
+	const teachers = readTeachers();
+	const eightJ = teachers.find((t) => t.model === "8j-20261014-125031");
+	const lines = readCalibration("8j-20261014-125031");
+	const tune = eightJ.rows.filter((r) => r.split === "tune");
+	const test = eightJ.rows.filter((r) => r.split === "test");
+
+	it("finds no setting that reaches the teacher's separation", () => {
+		const scan = sweep(test, tune, lines);
+		expect(scan.cells.length).toBeGreaterThan(1);
+		// The teacher's own AUC on the same rows.
+		const teacherScan = report(test, test.map((r) => r.p), lines);
+		expect(teacherScan.auc).toBeGreaterThan(0.95);
+		// The best cell of the whole grid stays far below it.
+		expect(scan.best.auc).not.toBeNull();
+		expect(scan.best.auc).toBeLessThan(teacherScan.auc);
+		expect(scan.best.auc).toBeLessThan(0.8);
+	});
+
+	it("says that the best cell is a ceiling", () => {
+		const scan = sweep(test, tune, lines);
+		expect(scan.note).toContain("ceiling");
+		expect(scan.best).toBe(scan.cells.reduce((a, b) => (b.auc > a.auc ? b : a), scan.cells[0]));
 	});
 });
