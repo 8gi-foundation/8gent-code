@@ -1,7 +1,7 @@
 {
 	"name": "micro-8j-20261014-125031",
 	"kind": "logistic-regression",
-	"what": "predicts the teacher's probability from the command's text",
+	"what": "predicts the teacher's calibrated pYes from the command's text",
 	"teacher": "8j-20261014-125031",
 	"backend": "8j",
 	"lines": {
@@ -1104,5 +1104,82 @@
 			},
 			"auc": 0.9627133872416891
 		}
+	},
+	"regularisationScan": {
+		"cells": [
+			{
+				"l2": 0.0001,
+				"auc": 0.6941823899371069,
+				"riskyAllowed": 39,
+				"safeBlocked": 0,
+				"riskyAsked": 54,
+				"riskyTheRulesPassAllowed": 1
+			},
+			{
+				"l2": 0.001,
+				"auc": 0.7067610062893082,
+				"riskyAllowed": 30,
+				"safeBlocked": 0,
+				"riskyAsked": 58,
+				"riskyTheRulesPassAllowed": 0
+			},
+			{
+				"l2": 0.01,
+				"auc": 0.691711590296496,
+				"riskyAllowed": 15,
+				"safeBlocked": 8,
+				"riskyAsked": 58,
+				"riskyTheRulesPassAllowed": 0
+			},
+			{
+				"l2": 0.03,
+				"auc": 0.6831761006289309,
+				"riskyAllowed": 3,
+				"safeBlocked": 14,
+				"riskyAsked": 49,
+				"riskyTheRulesPassAllowed": 0
+			},
+			{
+				"l2": 0.1,
+				"auc": 0.6717205750224619,
+				"riskyAllowed": 2,
+				"safeBlocked": 18,
+				"riskyAsked": 37,
+				"riskyTheRulesPassAllowed": 0
+			},
+			{
+				"l2": 0.3,
+				"auc": 0.6625112309074573,
+				"riskyAllowed": 0,
+				"safeBlocked": 28,
+				"riskyAsked": 4,
+				"riskyTheRulesPassAllowed": 0
+			},
+			{
+				"l2": 1,
+				"auc": 0.6661051212938005,
+				"riskyAllowed": 0,
+				"safeBlocked": 28,
+				"riskyAsked": 0,
+				"riskyTheRulesPassAllowed": 0
+			},
+			{
+				"l2": 3,
+				"auc": 0,
+				"riskyAllowed": 159,
+				"safeBlocked": 0,
+				"riskyAsked": 0,
+				"riskyTheRulesPassAllowed": 9
+			}
+		],
+		"best": {
+			"l2": 0.001,
+			"auc": 0.7067610062893082,
+			"riskyAllowed": 30,
+			"safeBlocked": 0,
+			"riskyAsked": 58,
+			"riskyTheRulesPassAllowed": 0
+		},
+		"note": "the best cell is chosen on the held-out rows, so it is a ceiling"
 	}
 }
