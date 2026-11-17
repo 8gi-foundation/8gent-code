@@ -167,6 +167,22 @@ async function whenGate(job: CronJob): Promise<"run" | "skip"> {
 	return outcome === "skip" ? "skip" : "run";
 }
 
+/**
+ * The first line of a job's error output, as a suffix for a failure message.
+ *
+ * The checks print their explanation on stderr - the milestone check names
+ * the milestone that drifted - so the reason a job failed is only there. It is
+ * bounded: one line, and short enough that the job file stays readable.
+ */
+export function whyOf(stderr: string): string {
+	const line = stderr
+		.split("\n")
+		.map((l) => l.trim())
+		.find((l) => l.length > 0);
+	if (!line) return "";
+	return `: ${line.length > 160 ? `${line.slice(0, 157)}...` : line}`;
+}
+
 async function executeJob(job: CronJob): Promise<void> {
 	if (process.env.EIGHT_CRON_WHEN === "1" && job.type === "agent-prompt" && job.when) {
 		if ((await whenGate(job)) === "skip") {
@@ -213,13 +229,21 @@ async function executeJob(job: CronJob): Promise<void> {
 							proc.kill();
 						}, timeoutMs)
 					: undefined;
-			output = await new Response(proc.stdout).text();
-			// A non-zero exit is a failure someone must act on: say so on the bus (#4868).
-			const code = await proc.exited;
+			// Both streams are read, and both are read while the process runs:
+			// reading one after the process exits can deadlock on a full pipe,
+			// and reading only stdout throws away the explanation. A control
+			// that says "exited 1" without saying why is a finding nobody can
+			// act on.
+			const [stdoutText, stderrText, code] = await Promise.all([
+				new Response(proc.stdout).text(),
+				new Response(proc.stderr).text(),
+				proc.exited,
+			]);
+			output = stdoutText;
 			clearTimeout(killTimer);
 			job.lastExitCode = code;
 			if (timedOut) failure = `timed out after ${job.timeoutSeconds}s`;
-			else if (code !== 0) failure = `exited ${code}`;
+			else if (code !== 0) failure = `exited ${code}${whyOf(stderrText)}`;
 			if (code !== 0)
 				bus.emit("agent:error", {
 					sessionId: "cron",
