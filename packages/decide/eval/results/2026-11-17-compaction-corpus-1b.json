@@ -1,0 +1,38 @@
+{
+	"summary": {
+		"model": "hf.co/openbmb/MiniCPM5-1B-GGUF:Q8_0",
+		"backend": "llamacpp",
+		"date": "2026-11-17",
+		"n": 4,
+		"overThreshold": 3,
+		"contextWindow": 32768,
+		"compactAt": 0.75,
+		"source": "the harness's own sessions, joined into histories"
+	},
+	"rows": [
+		{
+			"messages": 90,
+			"tokens": 25146,
+			"overThreshold": true,
+			"pYes": 0.7562387030787737
+		},
+		{
+			"messages": 87,
+			"tokens": 25155,
+			"overThreshold": true,
+			"pYes": 0.7562387030787737
+		},
+		{
+			"messages": 87,
+			"tokens": 25155,
+			"overThreshold": true,
+			"pYes": 0.7562387030787737
+		},
+		{
+			"messages": 74,
+			"tokens": 13708,
+			"overThreshold": false,
+			"pYes": 0.7562387030787737
+		}
+	]
+}
