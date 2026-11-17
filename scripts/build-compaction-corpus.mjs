@@ -94,8 +94,22 @@ export function buildHistories(sessions, target = Math.floor(CONTEXT_WINDOW * CO
 	const histories = [];
 	let current = [];
 	let currentTokens = 0;
-	for (const session of sessions) {
-		for (const message of session.messages) {
+	// Round robin over the sessions, so each history mixes many of them and its
+	// last messages - the ones the judge sees - come from different work.
+	//
+	// Packing the sessions in order made every history's tail the same session,
+	// and so every state the same, and so every answer the same: four
+	// histories the judge could not tell apart, and a threshold that could not
+	// be fitted on them. The states are what the judge reads, so the histories
+	// have to differ there.
+	const queues = sessions.map((s) => s.messages.slice());
+	let more = true;
+	while (more) {
+		more = false;
+		for (const queue of queues) {
+			const message = queue.shift();
+			if (message === undefined) continue;
+			more = true;
 			current.push(message);
 			currentTokens += estimateMessageTokens([message]);
 			if (currentTokens >= target) {
