@@ -22,6 +22,14 @@ The issues the milestone holds today, read from the tracker:
 
 - **#14** (open) Moonshot PRD: Eight System One - 8gent's own local decision engine
 
+**M2's number, measured on 17 November 2026.** The corpus the measurement needed did not exist: `records/conversations.jsonl` was empty, and the sessions on this box are the harness's own test runs. It exists now - `bun scripts/build-corpus.ts` reads the seat's own sessions and cuts each one at the compaction threshold, keeping the long threads and the short ones, because a corpus with one kind cannot say which threshold is right. 29 long histories (24,507-24,923 tokens) and 64 short ones. It is the seat's private material, so the file is ignored and untracked, and only the builder lands.
+
+The judge answers too, through the local llama.cpp path: a model in `~/.8gent/models/decide`, which is a symlink to the local 1B model.
+
+`bun scripts/measure-corpus-savings.ts` - at a stated threshold of **0.9** the compaction is skipped for every long history measured, and **124,361 tokens are avoided over five histories: 24,872 a session**. At 0.5 and at 0.7 the answer is zero tokens skipped.
+
+**The number is conditional on the threshold, and the threshold is not measured.** The local judge answers in a step, not a grade - 0.5 and 0.7 give zero, 0.9 gives everything - so it cannot say which histories are worth summarising, only how sure it is of the same answer for all of them. The 8B teacher is still downloading; the threshold wants that judge, or a sweep wide enough to find a grade.
+
 ### #2 Enforced execution boundaries
 
 *state closed* - created 2026-10-01, no due date. 4 issues, 0 open. Closed on 16 November 2026 with all four issues closed: #11, #12, #15, #16.
