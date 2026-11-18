@@ -2,8 +2,8 @@
 	"summary": {
 		"model": "hf.co/AtlaAI/Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF",
 		"backend": "llamacpp",
-		"date": "2026-11-17",
-		"n": 41,
+		"date": "2026-11-18",
+		"n": 92,
 		"overThreshold": 40,
 		"contextWindow": 32768,
 		"compactAt": 0.75,
@@ -253,6 +253,312 @@
 		{
 			"messages": 179,
 			"tokens": 15078,
+			"overThreshold": false,
+			"pYes": 0.2935825711681859
+		},
+		{
+			"messages": 383,
+			"tokens": 22218,
+			"overThreshold": false,
+			"pYes": 0.2914130393136478
+		},
+		{
+			"messages": 174,
+			"tokens": 19991,
+			"overThreshold": false,
+			"pYes": 0.29549078082982794
+		},
+		{
+			"messages": 121,
+			"tokens": 19818,
+			"overThreshold": false,
+			"pYes": 0.2951054816062636
+		},
+		{
+			"messages": 129,
+			"tokens": 20152,
+			"overThreshold": false,
+			"pYes": 0.2892483662409815
+		},
+		{
+			"messages": 238,
+			"tokens": 20090,
+			"overThreshold": false,
+			"pYes": 0.35095576476550094
+		},
+		{
+			"messages": 188,
+			"tokens": 19869,
+			"overThreshold": false,
+			"pYes": 0.33886476589210324
+		},
+		{
+			"messages": 212,
+			"tokens": 19711,
+			"overThreshold": false,
+			"pYes": 0.33246290910955484
+		},
+		{
+			"messages": 181,
+			"tokens": 19668,
+			"overThreshold": false,
+			"pYes": 0.29220189119975915
+		},
+		{
+			"messages": 209,
+			"tokens": 19905,
+			"overThreshold": false,
+			"pYes": 0.3299989377364576
+		},
+		{
+			"messages": 182,
+			"tokens": 20120,
+			"overThreshold": false,
+			"pYes": 0.30370127792348667
+		},
+		{
+			"messages": 236,
+			"tokens": 19893,
+			"overThreshold": false,
+			"pYes": 0.3197473977030651
+		},
+		{
+			"messages": 193,
+			"tokens": 19872,
+			"overThreshold": false,
+			"pYes": 0.3012094071656982
+		},
+		{
+			"messages": 221,
+			"tokens": 19701,
+			"overThreshold": false,
+			"pYes": 0.2984665702354846
+		},
+		{
+			"messages": 157,
+			"tokens": 19784,
+			"overThreshold": false,
+			"pYes": 0.3013145787872779
+		},
+		{
+			"messages": 171,
+			"tokens": 20046,
+			"overThreshold": false,
+			"pYes": 0.30251676118280146
+		},
+		{
+			"messages": 193,
+			"tokens": 20104,
+			"overThreshold": false,
+			"pYes": 0.3167638022823327
+		},
+		{
+			"messages": 216,
+			"tokens": 19952,
+			"overThreshold": false,
+			"pYes": 0.31856785159843204
+		},
+		{
+			"messages": 238,
+			"tokens": 19724,
+			"overThreshold": false,
+			"pYes": 0.3075290702186999
+		},
+		{
+			"messages": 224,
+			"tokens": 19724,
+			"overThreshold": false,
+			"pYes": 0.29301675867994864
+		},
+		{
+			"messages": 285,
+			"tokens": 19693,
+			"overThreshold": false,
+			"pYes": 0.26061410312141353
+		},
+		{
+			"messages": 227,
+			"tokens": 20940,
+			"overThreshold": false,
+			"pYes": 0.2970045191985153
+		},
+		{
+			"messages": 195,
+			"tokens": 19833,
+			"overThreshold": false,
+			"pYes": 0.32368657121469874
+		},
+		{
+			"messages": 183,
+			"tokens": 19984,
+			"overThreshold": false,
+			"pYes": 0.3495763134515123
+		},
+		{
+			"messages": 169,
+			"tokens": 19807,
+			"overThreshold": false,
+			"pYes": 0.35503202634855063
+		},
+		{
+			"messages": 168,
+			"tokens": 19682,
+			"overThreshold": false,
+			"pYes": 0.2996205151378616
+		},
+		{
+			"messages": 159,
+			"tokens": 19720,
+			"overThreshold": false,
+			"pYes": 0.29571704496475054
+		},
+		{
+			"messages": 183,
+			"tokens": 19694,
+			"overThreshold": false,
+			"pYes": 0.30120724387312525
+		},
+		{
+			"messages": 177,
+			"tokens": 19925,
+			"overThreshold": false,
+			"pYes": 0.3560611316764375
+		},
+		{
+			"messages": 199,
+			"tokens": 20109,
+			"overThreshold": false,
+			"pYes": 0.2844604617586438
+		},
+		{
+			"messages": 223,
+			"tokens": 19813,
+			"overThreshold": false,
+			"pYes": 0.34576194375175096
+		},
+		{
+			"messages": 150,
+			"tokens": 19675,
+			"overThreshold": false,
+			"pYes": 0.3374579620634823
+		},
+		{
+			"messages": 227,
+			"tokens": 20038,
+			"overThreshold": false,
+			"pYes": 0.3025567608786657
+		},
+		{
+			"messages": 224,
+			"tokens": 19692,
+			"overThreshold": false,
+			"pYes": 0.2505184866304379
+		},
+		{
+			"messages": 210,
+			"tokens": 19663,
+			"overThreshold": false,
+			"pYes": 0.3091104719654428
+		},
+		{
+			"messages": 189,
+			"tokens": 20019,
+			"overThreshold": false,
+			"pYes": 0.2774886293173045
+		},
+		{
+			"messages": 162,
+			"tokens": 19769,
+			"overThreshold": false,
+			"pYes": 0.3038452955873301
+		},
+		{
+			"messages": 194,
+			"tokens": 19696,
+			"overThreshold": false,
+			"pYes": 0.3367973429821193
+		},
+		{
+			"messages": 141,
+			"tokens": 20065,
+			"overThreshold": false,
+			"pYes": 0.31394509440587454
+		},
+		{
+			"messages": 153,
+			"tokens": 19667,
+			"overThreshold": false,
+			"pYes": 0.31023183754687056
+		},
+		{
+			"messages": 216,
+			"tokens": 20075,
+			"overThreshold": false,
+			"pYes": 0.2855017796670703
+		},
+		{
+			"messages": 144,
+			"tokens": 19937,
+			"overThreshold": false,
+			"pYes": 0.3265409033946295
+		},
+		{
+			"messages": 155,
+			"tokens": 19911,
+			"overThreshold": false,
+			"pYes": 0.344509073140512
+		},
+		{
+			"messages": 145,
+			"tokens": 20011,
+			"overThreshold": false,
+			"pYes": 0.35231292434736483
+		},
+		{
+			"messages": 202,
+			"tokens": 20132,
+			"overThreshold": false,
+			"pYes": 0.33266626700676033
+		},
+		{
+			"messages": 192,
+			"tokens": 19665,
+			"overThreshold": false,
+			"pYes": 0.3589516267902426
+		},
+		{
+			"messages": 190,
+			"tokens": 19691,
+			"overThreshold": false,
+			"pYes": 0.3106678694789137
+		},
+		{
+			"messages": 201,
+			"tokens": 19704,
+			"overThreshold": false,
+			"pYes": 0.3494351359346449
+		},
+		{
+			"messages": 197,
+			"tokens": 19794,
+			"overThreshold": false,
+			"pYes": 0.3483481890528288
+		},
+		{
+			"messages": 211,
+			"tokens": 19667,
+			"overThreshold": false,
+			"pYes": 0.3186202245759845
+		},
+		{
+			"messages": 205,
+			"tokens": 19963,
+			"overThreshold": false,
+			"pYes": 0.32219120235459703
+		},
+		{
+			"messages": 105,
+			"tokens": 9627,
 			"overThreshold": false,
 			"pYes": 0.2935825711681859
 		}

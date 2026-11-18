@@ -44,6 +44,11 @@ const ROOT = new URL("..", import.meta.url).pathname;
 export const CONTEXT_WINDOW = 32768;
 /** The harness compacts at 75% of the window. */
 export const COMPACT_AT = 0.75;
+/**
+ * Where the second kind of history is joined: below the compaction
+ * threshold, so the history is long but does not fill the window.
+ */
+export const UNDER_JOIN_AT = 0.6;
 
 /** Every session's messages, in order. */
 export function readSessions(dir) {
@@ -168,7 +173,14 @@ async function main(argv) {
 		process.exitCode = 5;
 		return;
 	}
-	const histories = buildHistories(sessions);
+	// Both kinds are wanted: histories that fill the window, and histories
+	// that do not. A join at the compaction threshold gives the first kind
+	// and one leftover; the second kind needs its own join, below the
+	// threshold, or the fit turns on a single row and says nothing.
+	const histories = [
+		...buildHistories(sessions),
+		...buildHistories(sessions, Math.floor(CONTEXT_WINDOW * UNDER_JOIN_AT)),
+	];
 	const over = histories.filter((h) => overThreshold(h));
 	process.stdout.write(
 		`[corpus] ${histories.length} histories: ${over.length} over the threshold, ${histories.length - over.length} under\n`,
