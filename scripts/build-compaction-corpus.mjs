@@ -7,11 +7,14 @@
  * files, never the whole history), and the judge (the local 1B one). What is
  * missing is the population and the label.
  *
- * **The label is the harness's own behaviour.** The harness compacts a history
- * when its used fraction of the context window reaches `1 - threshold` - 0.75
- * of 32768 tokens by default. So the truth for a history is the ratio's
- * answer, and the corpus is the set of histories whose ratio the judge is
- * scored against.
+ * **The harness's own behaviour marks the population; a judgement is the
+ * label.** The harness compacts a history when its used fraction of the
+ * context window reaches `1 - threshold` - 0.75 of 32768 tokens by default -
+ * and that rule is how the two kinds of history are found. It is *not* the
+ * answer to "is this history worth summarising?": a history can be long and
+ * full of work worth keeping. So the corpus says which label it carries - the
+ * harness's rule, or a judgement about the work (`--judgements <file>`) - and
+ * a threshold is only ever fitted on the judgement.
  *
  * **The population is built from the sessions the harness wrote.** Each one is
  * too short to be a compaction candidate - the median is one message and
@@ -35,7 +38,7 @@
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { estimateMessageTokens } from "../packages/eight/compaction";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -158,6 +161,62 @@ export function overThreshold(history) {
 	return history.tokens >= CONTEXT_WINDOW * COMPACT_AT;
 }
 
+/**
+ * The judgements about the work, if there are any.
+ *
+ * **The label has to answer the question, and only a judgement does.** The
+ * question is "is this history worth summarising?" and the harness's own
+ * behaviour - the history filling 75% of the window - is a proxy for it: a
+ * history can be long and full of work worth keeping, or short and full of
+ * work worth summarising. So the harness's rule stays as the population's
+ * marker, and the label a threshold is fitted on comes from a judgement about
+ * the work.
+ *
+ * The file is `{ "by": "<who judged>", "date": "<when>", "labels": { "<history id>": true|false } }`.
+ * A history with no entry is simply not judged, and the fit leaves it out.
+ */
+export function readJudgements(path) {
+	if (!path) return null;
+	let doc;
+	try {
+		doc = JSON.parse(readFileSync(path, "utf8"));
+	} catch (err) {
+		throw new Error(
+			`the judgements file cannot be read: ${err instanceof Error ? err.message : String(err)}`,
+		);
+	}
+	const labels = doc?.labels;
+	if (!labels || typeof labels !== "object" || Array.isArray(labels)) {
+		throw new Error("the judgements file has no `labels` map");
+	}
+	return {
+		by: typeof doc.by === "string" ? doc.by : "unknown",
+		date: typeof doc.date === "string" ? doc.date : null,
+		file: basename(path),
+		labels,
+	};
+}
+
+/** The label a corpus carries: a judgement, or the harness's own rule. */
+export function labelFor(judgements) {
+	if (!judgements) {
+		return {
+			column: "overThreshold",
+			kind: "proxy",
+			source: "harness-compaction",
+			question: "the harness compacts when the history fills 75% of the window",
+		};
+	}
+	return {
+		column: "worthSummarising",
+		kind: "judgement",
+		by: judgements.by,
+		date: judgements.date,
+		file: judgements.file,
+		question: "is this history worth summarising?",
+	};
+}
+
 async function main(argv) {
 	const outIndex = argv.indexOf("--out");
 	const outPath =
@@ -166,6 +225,15 @@ async function main(argv) {
 			: join(ROOT, "packages", "decide", "eval", "results", "2026-11-17-compaction-corpus-1b.json");
 	const dirIndex = argv.indexOf("--sessions");
 	const dir = dirIndex >= 0 ? argv[dirIndex + 1] : join(homedir(), ".8gent", "sessions");
+	const judgementsIndex = argv.indexOf("--judgements");
+	const judgementsPath = judgementsIndex >= 0 ? argv[judgementsIndex + 1] : null;
+	let judgements = null;
+	if (judgementsPath) {
+		judgements = readJudgements(judgementsPath);
+		process.stdout.write(
+			`[corpus] the judgements: ${judgements.by} (${Object.keys(judgements.labels).length} histories)\n`,
+		);
+	}
 	const sessions = readSessions(dir);
 	process.stdout.write(`[corpus] ${sessions.length} sessions\n`);
 	if (sessions.length === 0) {
@@ -186,7 +254,7 @@ async function main(argv) {
 		`[corpus] ${histories.length} histories: ${over.length} over the threshold, ${histories.length - over.length} under\n`,
 	);
 	const rows = [];
-	for (const history of histories) {
+	for (const [index, history] of histories.entries()) {
 		let pYes = null;
 		try {
 			const { createDecider } = await import("../packages/decide/index");
@@ -199,12 +267,22 @@ async function main(argv) {
 		} catch (err) {
 			process.stderr.write(`  ${err instanceof Error ? err.message : String(err)}\n`);
 		}
+		// The history's id is what a judgement is written against, so the
+		// judgement file and the corpus can be read together.
+		const id = `h${index}`;
+		const judged = judgements ? judgements.labels[id] : undefined;
 		rows.push({
+			id,
 			messages: history.messages.length,
 			tokens: history.tokens,
 			overThreshold: overThreshold(history),
+			worthSummarising: typeof judged === "boolean" ? judged : null,
 			pYes,
 		});
+	}
+	const judgedCount = rows.filter((r) => r.worthSummarising !== null).length;
+	if (judgements) {
+		process.stdout.write(`[corpus] ${judgedCount} of ${rows.length} histories judged\n`);
 	}
 	mkdirSync(join(outPath, ".."), { recursive: true });
 	writeFileSync(
@@ -219,6 +297,7 @@ async function main(argv) {
 					overThreshold: over.length,
 					contextWindow: CONTEXT_WINDOW,
 					compactAt: COMPACT_AT,
+					label: labelFor(judgements),
 					source: "the harness's own sessions, joined into histories",
 				},
 				rows,
