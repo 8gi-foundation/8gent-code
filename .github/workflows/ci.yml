@@ -103,6 +103,17 @@ jobs:
       - name: Foreign runtimes must stay declared
         run: bun run check:foreign-runtimes
 
+      # The compaction's threshold is the probability above which a history is
+      # worth summarising. The fitter refuses a corpus labelled by the
+      # harness's own behaviour - the history filling 75% of the window - so
+      # a line fitted on it answers a different question. This checks the
+      # published artefact, because an artefact is a file in the repository
+      # and a file can arrive by another road: a hand edit, an older fitter,
+      # a merge. A threshold that does not name a judgement, and who made it,
+      # fails here.
+      - name: A published compaction threshold must name its judgement
+        run: bun run check:compaction-label
+
       # The rule that says which packages must not import which - "the policy
       # engine must not depend on the agent it polices" - was declared in
       # architecture.rules.json and checked by packages/ast-index/arch-rules.ts,

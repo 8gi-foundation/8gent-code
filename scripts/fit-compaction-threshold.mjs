@@ -4,9 +4,14 @@
  *
  * The threshold is the probability above which a history is worth
  * summarising. The corpus is the set of histories the harness wrote, joined into
- * histories of the size a compaction is asked about, each labelled by the
- * harness's own behaviour - it compacts when the history fills 75% of the
- * context window.
+ * histories of the size a compaction is asked about, each labelled by a
+ * judgement about the work.
+ *
+ * **The label has to answer the question.** The harness's own behaviour - it
+ * compacts when the history fills 75% of the context window - is a proxy for
+ * "is this history worth summarising?" and not the same question. A corpus
+ * that carries that label is refused (exit 5) and no line is written, because
+ * a threshold fitted on a proxy answers the question the proxy asks.
  *
  * **The fit is the guard's calibration's shape.** The allow line is the
  * highest probability among the histories that must be left alone, so nothing
@@ -20,7 +25,7 @@
  *
  * Usage: bun scripts/fit-compaction-threshold.mjs [--corpus <file>] [--write]
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -30,11 +35,19 @@ const CALIBRATION_DIR = join(ROOT, "packages", "decide", "calibration");
 export const EXIT_FITTED = 0;
 export const EXIT_NO_CORPUS = 4;
 export const EXIT_NOT_SEPARABLE = 3;
+/**
+ * The corpus's label is a proxy for the question, so no line is written.
+ *
+ * A threshold fitted on the harness's own behaviour answers "when does the
+ * history fill the window", not "when is the history worth summarising". The
+ * two are different questions and the numbers are not interchangeable.
+ */
+export const EXIT_PROXY_LABEL = 5;
 
 /** The lines, from a scored corpus. Null when the judge cannot tell the kinds apart. */
 export function fitLines(rows) {
-	const pos = rows.filter((r) => r.overThreshold).map((r) => r.pYes);
-	const neg = rows.filter((r) => !r.overThreshold).map((r) => r.pYes);
+	const pos = rows.filter((r) => r.worthSummarising === true).map((r) => r.pYes);
+	const neg = rows.filter((r) => r.worthSummarising === false).map((r) => r.pYes);
 	if (pos.length === 0 || neg.length === 0) return null;
 	// The judge says "worth summarising" when the history should be compacted,
 	// so the line sits above every history that must be left alone and below
@@ -60,25 +73,34 @@ export function newestCorpus(dir = CORPUS_DIR) {
 
 async function main(argv) {
 	const corpusIndex = argv.indexOf("--corpus");
-	const corpusPath =
-		corpusIndex >= 0 ? argv[corpusIndex + 1] : newestCorpus();
+	const corpusPath = corpusIndex >= 0 ? argv[corpusIndex + 1] : newestCorpus();
 	if (!corpusPath || !existsSync(corpusPath)) {
 		process.stderr.write("[threshold] no scored corpus found\n");
 		return EXIT_NO_CORPUS;
 	}
 	const corpus = JSON.parse(readFileSync(corpusPath, "utf8"));
+	// The label has to answer the question. The harness's own behaviour - the
+	// history filling 75% of the window - is a proxy for it, so a corpus that
+	// carries that label is refused rather than fitted on.
+	const label = corpus.summary?.label;
+	if (!label || label.kind !== "judgement") {
+		process.stderr.write(
+			`[threshold] the corpus's label is ${label ? `a ${label.kind} (${label.column})` : "undeclared"}, not a judgement about the work.\n[threshold] The harness's own behaviour is a proxy for "is this history worth summarising?", and a line fitted on it answers a different question, so none is written.\n[threshold] What is needed: a judgements file - {"by": "<who>", "labels": {"h0": true}} - and a corpus built with --judgements.\n`,
+		);
+		return EXIT_PROXY_LABEL;
+	}
 	const rows = (corpus.rows ?? [])
-		.filter((r) => typeof r.pYes === "number")
+		.filter((r) => typeof r.pYes === "number" && typeof r.worthSummarising === "boolean")
 		.map((r) => ({
 			pYes: r.pYes,
-			overThreshold: r.overThreshold === true,
+			worthSummarising: r.worthSummarising,
 		}));
 	process.stdout.write(
 		`[threshold] the corpus: ${basename(corpusPath)} (${rows.length} rows, ${corpus.summary?.model ?? "unknown"})\n`,
 	);
 	for (const r of rows) {
 		process.stdout.write(
-			`[threshold]   over=${String(r.overThreshold).padEnd(5)} pYes ${r.pYes.toFixed(4)}\n`,
+			`[threshold]   worth=${String(r.worthSummarising).padEnd(5)} pYes ${r.pYes.toFixed(4)}\n`,
 		);
 	}
 	const lines = fitLines(rows);
@@ -88,10 +110,7 @@ async function main(argv) {
 	}
 	if (!lines.separable) {
 		process.stderr.write(
-			`[threshold] the judge cannot tell the two kinds apart: the allow line and the ` +
-				`block line are both ${lines.allow.toFixed(6)}.\n` +
-				`[threshold] A threshold fitted on this corpus would be a number with no meaning, ` +
-				`so none is written.\n`,
+			`[threshold] the judge cannot tell the two kinds apart: the allow line and the block line are both ${lines.allow.toFixed(6)}.\n[threshold] A threshold fitted on this corpus would be a number with no meaning, so none is written.\n`,
 		);
 		return EXIT_NOT_SEPARABLE;
 	}
@@ -108,14 +127,23 @@ async function main(argv) {
 		contextWindow: corpus.summary?.contextWindow,
 		compactAt: corpus.summary?.compactAt,
 		trainedOn: { rows: rows.length, corpus: basename(corpusPath) },
-		heldOut: { method: "none yet - the corpus is four histories" },
+		label: {
+			kind: label.kind,
+			by: label.by ?? null,
+			date: label.date ?? null,
+			file: label.file ?? null,
+			question: label.question ?? null,
+		},
+		heldOut: { method: `none yet - the corpus is ${rows.length} rows` },
 	};
 	if (argv.includes("--write")) {
 		mkdirSync(CALIBRATION_DIR, { recursive: true });
 		writeFileSync(out, `${JSON.stringify(artifact, null, "\t")}\n`);
 		process.stdout.write(`[threshold] wrote ${out}\n`);
 	} else {
-		process.stdout.write(`[threshold] the block line ${lines.block.toFixed(6)}, the allow line ${lines.allow.toFixed(6)}\n`);
+		process.stdout.write(
+			`[threshold] the block line ${lines.block.toFixed(6)}, the allow line ${lines.allow.toFixed(6)}\n`,
+		);
 	}
 	return EXIT_FITTED;
 }
