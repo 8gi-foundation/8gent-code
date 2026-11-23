@@ -13,9 +13,18 @@
  * repository's real configs and the real runners are never touched.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPT = join(REPO, "scripts", "restore-local-services.sh");
@@ -33,22 +42,42 @@ afterEach(() => {
  * The runner directory is replaced wholesale and the docker-socket probe is
  * stubbed: the socket's presence is a property of the host the runners live
  * on, and the machine running this suite is not that host.
+ *
+ * The runner's PROCESSES are stubbed too, and that is what this suite was
+ * missing. The audit counts the forgejo-runner processes on the machine and
+ * compares the count with the number of runner directories, so on a machine
+ * whose runners happen to be stopped the "clean" case failed - it asserted
+ * the machine's state instead of the audit's. The copy counts the fixture's
+ * own runners, and says the daemon is up. The repo's path is the machine's
+ * path, so it is pointed at this checkout for the same reason.
+ *
+ * `runnerCount` says how many of the fixture's runners are running, and
+ * `sessions` says whether each of them has its tmux session.
  */
-function auditCopy() {
+function auditCopy({ runnerCount = null, sessions = true } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "runner-audit-"));
 	dirs.push(root);
 	const runnerDir = join(root, "runner-ship");
 	mkdirSync(runnerDir, { recursive: true });
 
 	let text = readFileSync(SCRIPT, "utf8");
+	text = text.replace(/RUNNER_DIRS=\(\n(?:[^\n]*\n)*?\)/, `RUNNER_DIRS=(\n\t${runnerDir}\n)`);
+	text = text.replace(/have_docker_socket\(\) \{[^}]*\}/, "have_docker_socket() { return 0; }");
+	text = text.replaceAll("/home/artale/wide", REPO);
 	text = text.replace(
-		/RUNNER_DIRS=\(\n(?:[^\n]*\n)*?\)/,
-		`RUNNER_DIRS=(\n\t${runnerDir}\n)`,
+		"runner_count=$(pgrep -x forgejo-runner | wc -l)",
+		runnerCount === null ? "runner_count=${#RUNNER_DIRS[@]}" : `runner_count=${runnerCount}`,
 	);
 	text = text.replace(
-		/have_docker_socket\(\) \{[^}]*\}/,
-		"have_docker_socket() { return 0; }",
+		"daemon_count=$(pgrep -f 'packages/daemon/scripts/start-local' | wc -l)",
+		"daemon_count=1",
 	);
+	if (sessions) {
+		text = text.replace(
+			/tmux has-session -t "\$name" 2>\/dev\/null \|\| missing="\$missing \$name"/,
+			"true",
+		);
+	}
 	const script = join(root, "restore.sh");
 	writeFileSync(script, text, { mode: 0o755 });
 	return { script, runnerDir };
@@ -61,8 +90,8 @@ function auditCopy() {
  * directories. Five directories and four runners is a runner that is not
  * running, which every other check in the audit misses: they all read files.
  */
-function auditCopyWithDirs(count) {
-	const { script } = auditCopy();
+function auditCopyWithDirs(count, options = {}) {
+	const { script } = auditCopy(options);
 	const names = Array.from({ length: count }, (_, i) => `\t/nowhere/runner-${i}`).join("\n");
 	const text = readFileSync(script, "utf8").replace(
 		/RUNNER_DIRS=\(\n(?:\t[^\n]*\n)*?\)/,
@@ -132,7 +161,7 @@ describe("the runner-boundary audit", () => {
 		// Every other check in the audit reads a file, so a dead runner
 		// passed all of them: the audit said the machine matched the repo
 		// while the repo's own runner was gone.
-		const { script } = auditCopyWithDirs(9);
+		const { script } = auditCopyWithDirs(9, { runnerCount: 0 });
 		const { code, out } = runAudit(script);
 		expect(out).toContain("NOT ALL RUNNERS ARE RUNNING");
 		expect(code).not.toBe(0);
@@ -142,7 +171,7 @@ describe("the runner-boundary audit", () => {
 		// A count is not a roster: "3 of 4" says nothing about whether the
 		// estate's own runner is among the three. The directories exist and
 		// match the repo, so the only thing missing is the session.
-		const { script, runnerDir } = auditCopy();
+		const { script, runnerDir } = auditCopy({ sessions: false });
 		installClean(runnerDir);
 		const text = readFileSync(script, "utf8");
 		const second = join(dirname(runnerDir), "runner-absent");
