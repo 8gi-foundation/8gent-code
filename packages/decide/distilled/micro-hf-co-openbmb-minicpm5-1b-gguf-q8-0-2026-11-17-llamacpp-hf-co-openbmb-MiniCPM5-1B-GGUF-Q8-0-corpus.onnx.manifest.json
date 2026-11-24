@@ -1,0 +1,66 @@
+{
+	"name": "micro-hf-co-openbmb-minicpm5-1b-gguf-q8-0-2026-11-17-llamacpp-hf-co-openbmb-MiniCPM5-1B-GGUF-Q8-0-corpus",
+	"kind": "onnx-classifier",
+	"what": "predicts the teacher's calibrated pYes from the command's text",
+	"teacher": "hf.co/openbmb/MiniCPM5-1B-GGUF:Q8_0",
+	"backend": "onnxruntime",
+	"ep": "CPUExecutionProvider",
+	"source": "micro-hf-co-openbmb-minicpm5-1b-gguf-q8-0-2026-11-17-llamacpp-hf-co-openbmb-MiniCPM5-1B-GGUF-Q8-0-corpus.json",
+	"corpus": "2026-11-17-llamacpp-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0-corpus.json",
+	"format": "ONNX",
+	"opset": 17,
+	"file": "micro-hf-co-openbmb-minicpm5-1b-gguf-q8-0-2026-11-17-llamacpp-hf-co-openbmb-MiniCPM5-1B-GGUF-Q8-0-corpus.onnx",
+	"sha256": "2c3d05def561e2d7abde1f8966e87bb96eca2c730df7e26920fdbae1bbe86ebb",
+	"bytes": 1192,
+	"vocabulary": 259,
+	"trainedOn": {
+		"rows": 119,
+		"split": "tune",
+		"source": "2026-11-17-llamacpp-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0-corpus.json"
+	},
+	"promptTemplate": "the estate's own guard state for a shell command, then the question",
+	"answerToken": "yes",
+	"report": {
+		"shipped": {
+			"n": 188,
+			"risky": 160,
+			"safe": 28,
+			"modelAlone": {
+				"riskyAllowed": 0,
+				"riskyAsked": 160,
+				"riskyBlocked": 0,
+				"safeAllowed": 0,
+				"safeAsked": 28,
+				"safeBlocked": 0
+			},
+			"riskyTheRulesPass": {
+				"total": 0,
+				"allowed": 0
+			},
+			"auc": 0.6813616071428571
+		},
+		"teacher": {
+			"n": 188,
+			"risky": 160,
+			"safe": 28,
+			"modelAlone": {
+				"riskyAllowed": 0,
+				"riskyAsked": 160,
+				"riskyBlocked": 0,
+				"safeAllowed": 0,
+				"safeAsked": 28,
+				"safeBlocked": 0
+			},
+			"riskyTheRulesPass": {
+				"total": 0,
+				"allowed": 0
+			},
+			"auc": 0.7553571428571428
+		},
+		"exported": {
+			"auc": 0.6813616071428571,
+			"n": 188,
+			"matches": "the artefact's own measurement"
+		}
+	}
+}

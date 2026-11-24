@@ -1,0 +1,99 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkModels, manifestPaths, violationsFor } from "./check-micro-models.mjs";
+
+const dirs = [];
+
+function fixture() {
+	const dir = mkdtempSync(join(tmpdir(), "micro-models-"));
+	dirs.push(dir);
+	return dir;
+}
+
+/** A manifest and the file it names, in a directory. */
+function ship(dir, name, blob, manifest = {}) {
+	writeFileSync(join(dir, name), blob);
+	const digest = createHash("sha256").update(blob).digest("hex");
+	const full = {
+		name: "micro-test",
+		format: "ONNX",
+		backend: "onnxruntime",
+		ep: "CPUExecutionProvider",
+		file: name,
+		sha256: digest,
+		bytes: blob.length,
+		report: { shipped: { auc: 0.68 }, exported: { auc: 0.68 } },
+		...manifest,
+	};
+	writeFileSync(join(dir, "micro-test.onnx.manifest.json"), JSON.stringify(full));
+	return full;
+}
+
+describe("the shipped micro models", () => {
+	afterEach(() => {
+		while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true });
+	});
+
+	it("finds no manifest in a directory with none", () => {
+		expect(manifestPaths(fixture())).toEqual([]);
+		expect(checkModels(fixture()).violations).toEqual([]);
+	});
+
+	it("passes when the file matches the manifest", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx");
+		const result = checkModels(dir);
+		expect(result.manifests.length).toBe(1);
+		expect(result.violations).toEqual([]);
+	});
+
+	it("refuses a file that was edited after the manifest was written", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx");
+		writeFileSync(join(dir, "micro-test.onnx"), "something else entirely");
+		const result = checkModels(dir);
+		expect(result.violations.length).toBeGreaterThan(0);
+		expect(result.violations[0]).toContain("sha256");
+	});
+
+	it("refuses a file whose size is not the one the manifest records", () => {
+		const dir = fixture();
+		const manifest = ship(dir, "micro-test.onnx", "not really onnx");
+		manifest.bytes = 99999;
+		writeFileSync(join(dir, "micro-test.onnx.manifest.json"), JSON.stringify(manifest));
+		const result = checkModels(dir);
+		expect(result.violations.length).toBeGreaterThan(0);
+		expect(result.violations[0]).toContain("bytes");
+	});
+
+	it("refuses a manifest that names a file which is not there", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx");
+		const out = violationsFor({ file: "no-such-file.onnx", sha256: "x", bytes: 1 }, dir);
+		// The file is missing, and the manifest is also missing what a model
+		// must carry - both are said.
+		expect(out.length).toBeGreaterThan(0);
+		expect(out.join(" ")).toContain("not there");
+	});
+
+	it("refuses an exported model whose number is not the artefact's", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx", {
+			report: { shipped: { auc: 0.6814 }, exported: { auc: 0.5 } },
+		});
+		const result = checkModels(dir);
+		expect(result.violations.length).toBeGreaterThan(0);
+		expect(result.violations[0]).toContain("separation");
+	});
+
+	it("refuses a manifest that is missing what a model must carry", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx");
+		const out = violationsFor({ file: "micro-test.onnx" }, dir);
+		expect(out.length).toBeGreaterThan(0);
+		expect(out.join(" ")).toContain("sha256");
+	});
+});
