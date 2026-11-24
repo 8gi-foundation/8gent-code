@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"tree": "79b86ea11c2d68544efe56b834e6d3c8378ccab9",
+	"tree": "13440c4b319034b515178a2c654e1962d015610c",
 	"generatedBy": "scripts/check-foreign-runtimes.mjs",
 	"note": "Declares the foreign-runtime perimeter (Swift, Python) at one measured tree so that a runtime cannot change here without the checker failing; a file present in the repo but absent from this manifest is a finding.",
 	"measurement": {
@@ -22,7 +22,7 @@
 			"relevance": "cited in the ticket as the shape to follow; it rejects coincidental mentions rather than counting them as invocations"
 		},
 		"perimeterToolingExcluded": "these paths describe the perimeter rather than call into it, and every one of them spells the foreign basenames; they are excluded from the call-site measurement and the exclusion is printed in the check's output",
-		"tree": "79b86ea11c2d68544efe56b834e6d3c8378ccab9",
+		"tree": "13440c4b319034b515178a2c654e1962d015610c",
 		"rewrittenBy": "check-foreign-runtimes.mjs --write"
 	},
 	"runtimes": [
@@ -435,6 +435,7 @@
 					"path": "packages/eyes/marlin/marlin_sidecar/server.py",
 					"lines": 108,
 					"callSites": [
+						"packages/decide/distilled/micro-hf-co-atlaai-selene-1-mini-llama-3-1-8b-q4-k-m-gguf-latest-2026-11-24-estate-and-seat-8b-jsonl.json",
 						"packages/decide/eval/results/2026-11-24-estate-and-seat-8b.jsonl",
 						"packages/eyes/marlin/README.md",
 						"packages/table/message-audio.ts"
