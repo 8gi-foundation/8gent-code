@@ -122,6 +122,17 @@ jobs:
       - name: A published compaction threshold must name its judgement
         run: bun run check:compaction-label
 
+      # A micro model is a file, and a file can arrive by another road: a
+      # hand edit, an older export, a merge from elsewhere. The distilled
+      # models ship as ONNX now - a runtime on another platform cannot load
+      # a JSON of weights - and each one has a manifest carrying what
+      # ENGINE.md says a model carries: the sha256 and byte size of the file,
+      # the format, the pinned backend and execution provider, the prompt
+      # template and the answer token. This checks the file against its own
+      # manifest, and that the manifest's numbers are the artefact's.
+      - name: A shipped micro model must match its manifest
+        run: bun run check:micro-models
+
       # The rule that says which packages must not import which - "the policy
       # engine must not depend on the agent it polices" - was declared in
       # architecture.rules.json and checked by packages/ast-index/arch-rules.ts,
