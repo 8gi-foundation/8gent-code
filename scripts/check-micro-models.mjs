@@ -84,6 +84,31 @@ export function violationsFor(manifest, dir = DISTILLED_DIR) {
 			);
 		}
 	}
+	// And the artefact the manifest names must say the same thing. The check
+	// above compares the manifest with itself; this compares it with the file
+	// the manifest was made from, which is the file that can drift - a re-fit
+	// rewrites the artefact and leaves the manifest behind.
+	if (typeof manifest.source === "string" && exported?.auc !== undefined) {
+		const artefactPath = join(dir, manifest.source);
+		if (!existsSync(artefactPath)) {
+			out.push(`the artefact it names is not there: ${manifest.source}`);
+		} else {
+			let artefact = null;
+			try {
+				artefact = JSON.parse(readFileSync(artefactPath, "utf8"));
+			} catch (err) {
+				out.push(
+					`the artefact it names cannot be read: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+			const artefactAuc = artefact?.report?.shipped?.auc;
+			if (typeof artefactAuc === "number" && Math.abs(artefactAuc - exported.auc) > 1e-9) {
+				out.push(
+					`the artefact's own separation is ${artefactAuc}, the manifest claims ${exported.auc}`,
+				);
+			}
+		}
+	}
 	return out;
 }
 

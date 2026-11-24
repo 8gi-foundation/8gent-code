@@ -96,4 +96,31 @@ describe("the shipped micro models", () => {
 		expect(out.length).toBeGreaterThan(0);
 		expect(out.join(" ")).toContain("sha256");
 	});
+
+	it("refuses a manifest whose number is not the artefact's own", () => {
+		// The manifest is made from the artefact, so a re-fit that rewrites the
+		// artefact and leaves the manifest behind must be caught.
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx", {
+			source: "micro-artefact.json",
+			report: { shipped: { auc: 0.68 }, exported: { auc: 0.68 } },
+		});
+		writeFileSync(
+			join(dir, "micro-artefact.json"),
+			JSON.stringify({ report: { shipped: { auc: 0.6309 } } }),
+		);
+		const result = checkModels(dir);
+		expect(result.violations.length).toBeGreaterThan(0);
+		expect(result.violations.join(" ")).toContain("the artefact's own separation");
+	});
+
+	it("refuses a manifest that names an artefact which is not there", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx", {
+			source: "no-such-artefact.json",
+			report: { shipped: { auc: 0.68 }, exported: { auc: 0.68 } },
+		});
+		const result = checkModels(dir);
+		expect(result.violations.join(" ")).toContain("the artefact it names is not there");
+	});
 });
