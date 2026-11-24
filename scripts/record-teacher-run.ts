@@ -252,7 +252,7 @@ async function main() {
 			out,
 			`${JSON.stringify({
 				summary: {
-					model: "hf.co/AtlaAI/Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF",
+					model: "hf.co/AtlaAI/Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF:latest",
 					backend: "llamacpp",
 					date: new Date().toISOString().slice(0, 10),
 					source: "the estate's judge set and the seat's own shell commands",
