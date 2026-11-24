@@ -10,7 +10,7 @@
 	"format": "ONNX",
 	"opset": 17,
 	"file": "micro-hf-co-openbmb-minicpm5-1b-gguf-q8-0-2026-11-17-llamacpp-hf-co-openbmb-MiniCPM5-1B-GGUF-Q8-0-corpus.onnx",
-	"sha256": "2c3d05def561e2d7abde1f8966e87bb96eca2c730df7e26920fdbae1bbe86ebb",
+	"sha256": "4e2d4df75a80c534b08fff7e68e23047385de09f410213ba24aae66c0b30ded5",
 	"bytes": 1192,
 	"vocabulary": 259,
 	"trainedOn": {
@@ -37,7 +37,7 @@
 				"total": 0,
 				"allowed": 0
 			},
-			"auc": 0.6813616071428571
+			"auc": 0.6309151785714285
 		},
 		"teacher": {
 			"n": 188,
@@ -58,7 +58,7 @@
 			"auc": 0.7553571428571428
 		},
 		"exported": {
-			"auc": 0.6813616071428571,
+			"auc": 0.6309151785714285,
 			"n": 188,
 			"matches": "the artefact's own measurement"
 		}
