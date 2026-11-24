@@ -61,8 +61,16 @@ jobs:
       # codes, and if the code producing 2/3/4/5 regressed to always returning
       # 0, CI would stay green. The glob is shell-expanded, so a new suite is
       # picked up without editing this file.
+      #
+      # The timeout is raised because bun's default is 5 seconds a test, and
+      # these suites have tests that take 4 to 70 seconds - the invocation
+      # checker over two hundred generated repositories is 70.5 s, and the
+      # manifest cases are 12-31 s. With the default, the same commit is green
+      # on a quiet box and red on a busy one, and the failure reads as a
+      # broken test rather than as the machine's load. Two minutes still
+      # catches a hang; it just does not cut off a slow, correct test.
       - name: Control suites must be able to fail
-        run: bun test scripts/*.test.mjs
+        run: bun test --timeout 120000 scripts/*.test.mjs
 
       # Seven more suites live in scripts/ and are written in TypeScript, so
       # the glob above never picked them up - and `bun run test` is
@@ -74,7 +82,7 @@ jobs:
       # green in a way nothing was checking. The glob is shell-expanded, so a
       # new suite is picked up without editing this file.
       - name: Control suites (TypeScript) must be able to fail
-        run: bun test scripts/*.test.ts
+        run: bun test --timeout 120000 scripts/*.test.ts
 
       # The marketplace publishes six gates for a plugin
       # (cursor/plugins/create-plugin/rules/plugin-quality-gates.mdc). Those
