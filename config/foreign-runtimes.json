@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"tree": "ee46f63a268ad15aa04bace138865e4bf0039e2c",
+	"tree": "a87c21a08d56de1653c62f6e0812473006673800",
 	"generatedBy": "scripts/check-foreign-runtimes.mjs",
 	"note": "Declares the foreign-runtime perimeter (Swift, Python) at one measured tree so that a runtime cannot change here without the checker failing; a file present in the repo but absent from this manifest is a finding.",
 	"measurement": {
@@ -22,7 +22,7 @@
 			"relevance": "cited in the ticket as the shape to follow; it rejects coincidental mentions rather than counting them as invocations"
 		},
 		"perimeterToolingExcluded": "these paths describe the perimeter rather than call into it, and every one of them spells the foreign basenames; they are excluded from the call-site measurement and the exclusion is printed in the check's output",
-		"tree": "ee46f63a268ad15aa04bace138865e4bf0039e2c",
+		"tree": "a87c21a08d56de1653c62f6e0812473006673800",
 		"rewrittenBy": "check-foreign-runtimes.mjs --write"
 	},
 	"runtimes": [
@@ -242,9 +242,9 @@
 				".py"
 			],
 			"status": "live",
-			"reason": "Four Python surfaces: the packages/eyes/marlin sidecar (imported and spawned by TypeScript), packages/kernel/train_lora.py (invoked by local-trainer.ts and scripts/nightly-train.ts), the packages/decide/serve-8j judge backend (referenced by packages/decide/backends/eightj.ts), and the benchmarks/harbor_adapter research harness (eight_agent.py has no call site in the tree; the two __init__.py markers are empty and their recorded call sites are basename matches).",
-			"fileCount": 30,
-			"totalLines": 4237,
+			"reason": "Five Python surfaces: the packages/eyes/marlin sidecar (imported and spawned by TypeScript), packages/kernel/train_lora.py (invoked by local-trainer.ts and scripts/nightly-train.ts), the packages/decide/serve-8j judge backend (referenced by packages/decide/backends/eightj.ts), the benchmarks/harbor_adapter research harness (eight_agent.py has no call site in the tree; the two __init__.py markers are empty and their recorded call sites are basename matches), and scripts/export-micro-onnx.py (the micro model's ONNX export; run by hand, with no call site in the tree).",
+			"fileCount": 31,
+			"totalLines": 4431,
 			"files": [
 				{
 					"path": "benchmarks/__init__.py",
@@ -497,7 +497,12 @@
 						"packages/kernel/pair-adapter.ts",
 						"scripts/nightly-train.ts"
 					]
-				}
+				},
+			{
+				"path": "scripts/export-micro-onnx.py",
+				"lines": 194,
+				"callSites": []
+			}
 			],
 			"ciInvokers": [],
 			"ciInvokersNote": "No workflow runs repo Python. release-install-smoke.yml uses `python3 -m http.server` purely as a static file server for the install smoke test."
