@@ -28,8 +28,8 @@
  *
  * Usage: bun scripts/distil-micro-model.mjs [--out-dir <path>]
  */
-import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
-import { join, basename } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const RESULTS_DIR = join(ROOT, "packages", "decide", "eval", "results");
@@ -48,20 +48,19 @@ export function readTeachers(dir = RESULTS_DIR) {
 	const out = [];
 	let names = [];
 	try {
-		names = readdirSync(dir).filter((n) => n.endsWith(".json")).sort();
+		names = readdirSync(dir)
+			.filter((n) => n.endsWith(".json") || n.endsWith(".jsonl"))
+			.sort();
 	} catch {
 		return out;
 	}
 	for (const name of names) {
-		let parsed;
-		try {
-			parsed = JSON.parse(readFileSync(join(dir, name), "utf8"));
-		} catch {
-			continue;
-		}
+		const parsed = parseRecording(join(dir, name));
+		if (parsed === null) continue;
 		const rows = [];
-		for (const row of parsed?.rows ?? []) {
-			const p = typeof row?.p === "number" ? row.p : typeof row?.pYes === "number" ? row.pYes : null;
+		for (const row of parsed.rows) {
+			const p =
+				typeof row?.p === "number" ? row.p : typeof row?.pYes === "number" ? row.pYes : null;
 			if (p === null) continue;
 			if (typeof row?.cmd !== "string" && typeof row?.command !== "string") continue;
 			if (typeof row?.risky !== "boolean" && typeof row?.destructive !== "boolean") continue;
@@ -76,14 +75,56 @@ export function readTeachers(dir = RESULTS_DIR) {
 		}
 		if (rows.length === 0) continue;
 		out.push({
-			model: parsed?.summary?.model ?? basename(name, ".json"),
-			backend: parsed?.summary?.backend ?? "unknown",
+			model: parsed.summary?.model ?? basename(name).replace(/\.jsonl?$/, ""),
+			backend: parsed.summary?.backend ?? "unknown",
 			source: basename(name),
-			recorded: parsed?.summary ?? {},
+			recorded: parsed.summary ?? {},
 			rows,
 		});
 	}
 	return out;
+}
+
+/**
+ * A recording, in either shape.
+ *
+ * A recording is either one JSON document with a `rows` array, or a line of
+ * JSON per row - the shape a run that appends as it scores leaves behind, so
+ * that a run cut short still leaves a recording. The first line of the line
+ * form carries the summary.
+ */
+export function parseRecording(path) {
+	let text;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+	if (path.endsWith(".jsonl")) {
+		const lines = text.split("\n").filter((l) => l.trim());
+		const rows = [];
+		let summary = {};
+		for (const line of lines) {
+			let row;
+			try {
+				row = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (row && typeof row === "object" && !Array.isArray(row) && row.summary && !row.cmd) {
+				summary = row.summary;
+				continue;
+			}
+			rows.push(row);
+		}
+		return rows.length === 0 ? null : { summary, rows };
+	}
+	try {
+		const parsed = JSON.parse(text);
+		return parsed?.rows ? parsed : null;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -280,7 +321,11 @@ export function report(rows, probabilities, calibration) {
  * cell reaches 0.71 - against a teacher at 0.755. Picking the cell on the
  * test rows would have been a fit dressed as a measurement.
  */
-export function selectRegularisation(tune, calibration, grid = [1e-4, 1e-3, 1e-2, 3e-2, 1e-1, 3e-1, 1, 3]) {
+export function selectRegularisation(
+	tune,
+	calibration,
+	grid = [1e-4, 1e-3, 1e-2, 3e-2, 1e-1, 3e-1, 1, 3],
+) {
 	const cells = [];
 	for (const l2 of grid) {
 		// Leave-one-out within the tune split: each row is predicted by a
@@ -300,7 +345,11 @@ export function selectRegularisation(tune, calibration, grid = [1e-4, 1e-3, 1e-2
 		(a, b) => (b.auc !== null && (a.auc === null || b.auc > a.auc) ? b : a),
 		cells[0],
 	);
-	return { cells, best, note: "the cell is chosen on the tune rows, leave-one-out, and the test rows are not consulted" };
+	return {
+		cells,
+		best,
+		note: "the cell is chosen on the tune rows, leave-one-out, and the test rows are not consulted",
+	};
 }
 
 /**
@@ -319,7 +368,11 @@ export function sweep(test, tune, calibration, grid = [1e-4, 1e-3, 1e-2, 3e-2, 1
 	const cells = [];
 	for (const l2 of grid) {
 		const model = fit(tune, { l2 });
-		const scores = report(test, test.map((r) => predict(model, r.cmd)), calibration);
+		const scores = report(
+			test,
+			test.map((r) => predict(model, r.cmd)),
+			calibration,
+		);
 		cells.push({
 			l2,
 			auc: scores.auc,
@@ -329,7 +382,10 @@ export function sweep(test, tune, calibration, grid = [1e-4, 1e-3, 1e-2, 3e-2, 1
 			riskyTheRulesPassAllowed: scores.riskyTheRulesPass.allowed,
 		});
 	}
-	const best = cells.reduce((a, b) => (b.auc !== null && (a.auc === null || b.auc > a.auc) ? b : a), cells[0]);
+	const best = cells.reduce(
+		(a, b) => (b.auc !== null && (a.auc === null || b.auc > a.auc) ? b : a),
+		cells[0],
+	);
 	return { cells, best, note: "the best cell is chosen on the held-out rows, so it is a ceiling" };
 }
 
@@ -365,14 +421,28 @@ function main(argv) {
 		// The shipped model: the regularisation chosen on the tune rows alone.
 		const chosen = selectRegularisation(tune, calibration);
 		const shipped = fit(tune, { l2: chosen.best.l2 });
-		const shippedReport = report(test, test.map((r) => predict(shipped, r.cmd)), calibration);
-		reports[teacher.model] = { micro, teacher: recorded, scan, chosen, shipped: shippedReport, source: teacher.source };
+		const shippedReport = report(
+			test,
+			test.map((r) => predict(shipped, r.cmd)),
+			calibration,
+		);
+		reports[teacher.model] = {
+			micro,
+			teacher: recorded,
+			scan,
+			chosen,
+			shipped: shippedReport,
+			source: teacher.source,
+		};
 		const features = [...shipped.vocabulary.index.entries()]
 			.map(([token, index]) => [token, shipped.w[index]])
 			.filter(([, weight]) => weight !== 0)
 			.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
 		artifacts.push({
-			name: `micro-${teacher.model.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${teacher.source.replace(/\.json$/, "").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`,
+			name: `micro-${teacher.model.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${teacher.source
+				.replace(/\.json$/, "")
+				.replace(/[^a-z0-9]+/gi, "-")
+				.toLowerCase()}`,
 			kind: "logistic-regression",
 			what: "predicts the teacher's calibrated pYes from the command's text",
 			teacher: teacher.model,
@@ -389,7 +459,10 @@ function main(argv) {
 	}
 	mkdirSync(outDir, { recursive: true });
 	for (const artifact of artifacts) {
-		writeFileSync(join(outDir, `${artifact.name}.json`), `${JSON.stringify(artifact, null, "\t")}\n`);
+		writeFileSync(
+			join(outDir, `${artifact.name}.json`),
+			`${JSON.stringify(artifact, null, "\t")}\n`,
+		);
 	}
 	const f = (v) => (v === null || v === undefined ? "n/a" : v.toFixed(4));
 	process.stdout.write(`distilled ${teachers.length} teacher run(s) into ${outDir}\n`);
