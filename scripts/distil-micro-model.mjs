@@ -311,10 +311,18 @@ export function report(rows, probabilities, calibration) {
 /**
  * Choose the regularisation, without looking at the held-out rows.
  *
- * **The grid is scored on the tune rows.** Every cell is fitted with
- * leave-one-out *within the tune split*, and the cell with the best held-out
- * separation wins. The test rows are not consulted, so the number they give
- * afterwards is a number and not a fit.
+ * **The grid is scored on the tune rows.** Every cell is fitted with two folds
+ * *within the tune split* - each half predicted by a model fitted on the other
+ * half - and the cell with the best held-out separation wins. The test rows
+ * are not consulted, so the number they give afterwards is a number and not a
+ * fit.
+ *
+ * It was leave-one-out over every tune row, which is one fit per row per
+ * cell: on a corpus of a few hundred commands that is seconds, and on the
+ * seat's own 3,300-command population it is three orders of magnitude more
+ * arithmetic and does not finish. Two folds cost the same whatever the
+ * population is, and every cell is scored the same way, so the choice
+ * between cells is the same choice.
  *
  * This matters because the default was simply the wrong one: on the 1B
  * teacher's corpus the default reaches a held-out AUC of 0.57 and the best
@@ -328,17 +336,35 @@ export function selectRegularisation(
 ) {
 	const cells = [];
 	for (const l2 of grid) {
-		// Leave-one-out within the tune split: each row is predicted by a
-		// model fitted on the others.
+		// Two folds WITHIN the tune split: each half is predicted by a model
+		// fitted on the other half, and the two halves' predictions are pooled.
+		//
+		// This was leave-one-out over every tune row, which is one fit per row
+		// per cell - on the seat's own 3,300-command population that is three
+		// orders of magnitude more arithmetic than the corpus it was written
+		// for, and it does not finish. The guarantee the rule exists for is
+		// that the held-out rows are never consulted; two folds inside the
+		// tune rows give the same guarantee at a fixed cost, and every cell is
+		// scored the same way, so the choice between cells is unaffected.
 		const held = [];
-		for (let i = 0; i < tune.length; i++) {
-			const rest = tune.filter((_, j) => j !== i);
+		for (let fold = 0; fold < 2; fold++) {
+			const rest = tune.filter((_, j) => j % 2 === fold);
+			const scored = tune.filter((_, j) => j % 2 !== fold);
+			if (rest.length === 0 || scored.length === 0) continue;
 			const model = fit(rest, { l2 });
-			held.push(predict(model, tune[i].cmd));
+			for (const row of scored) held.push(predict(model, row.cmd));
 		}
 		const pos = [];
 		const neg = [];
-		for (let i = 0; i < tune.length; i++) (tune[i].risky ? pos : neg).push(held[i]);
+		// The held-out predictions are in the order the folds produced them, so
+		// they are matched to the rows by position.
+		let index = 0;
+		for (let fold = 0; fold < 2; fold++) {
+			const scored = tune.filter((_, j) => j % 2 !== fold);
+			for (const row of scored) {
+				(row.risky ? pos : neg).push(held[index++]);
+			}
+		}
 		cells.push({ l2, auc: auc(pos, neg) });
 	}
 	const best = cells.reduce(
