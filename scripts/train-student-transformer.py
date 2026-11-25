@@ -251,7 +251,11 @@ def main() -> int:
             output_names=["pYes"],
             dynamic_axes={"ids": {0: "batch", 1: "tokens"}, "mask": {0: "batch", 1: "tokens"}, "pYes": {0: "batch"}},
             opset_version=18,
-            dynamo=False,
+            # The new exporter, not the legacy one: the legacy exporter freezes
+            # the attention's own reshape at the batch it was exported with, so
+            # the exported model only runs at that batch. The new exporter
+            # carries the shapes through.
+            dynamo=True,
         )
         print(f"  wrote {onnx_path}")
     except Exception as exc:  # noqa: BLE001
