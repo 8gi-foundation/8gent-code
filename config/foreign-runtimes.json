@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"tree": "13440c4b319034b515178a2c654e1962d015610c",
+	"tree": "f6cfc40f42c657e47f7d3137c0966f67ce82d568",
 	"generatedBy": "scripts/check-foreign-runtimes.mjs",
 	"note": "Declares the foreign-runtime perimeter (Swift, Python) at one measured tree so that a runtime cannot change here without the checker failing; a file present in the repo but absent from this manifest is a finding.",
 	"measurement": {
@@ -22,7 +22,7 @@
 			"relevance": "cited in the ticket as the shape to follow; it rejects coincidental mentions rather than counting them as invocations"
 		},
 		"perimeterToolingExcluded": "these paths describe the perimeter rather than call into it, and every one of them spells the foreign basenames; they are excluded from the call-site measurement and the exclusion is printed in the check's output",
-		"tree": "13440c4b319034b515178a2c654e1962d015610c",
+		"tree": "f6cfc40f42c657e47f7d3137c0966f67ce82d568",
 		"rewrittenBy": "check-foreign-runtimes.mjs --write"
 	},
 	"runtimes": [
