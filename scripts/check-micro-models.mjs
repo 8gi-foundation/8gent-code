@@ -27,12 +27,41 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { homedir } from "node:os";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const DISTILLED_DIR = join(ROOT, "packages", "decide", "distilled");
 
 export const EXIT_OK = 0;
 export const EXIT_VIOLATION = 1;
+
+/**
+ * Where a model's file lives.
+ *
+ * "repository" - beside the manifest, in the tree. The micro models the
+ * distillation writes are a kilobyte or two each, so they sit in the tree and
+ * the check reads them there.
+ *
+ * "modelStore" - under the model store, with the path the manifest gives
+ * relative to it. A model with tens of millions of parameters is 152 MB in
+ * fp32, which does not belong in a repository; the teachers already live in
+ * the store beside it. The manifest says which, so the check does not have
+ * to guess.
+ */
+export function modelStore() {
+	return process.env.EIGHT_MODEL_DIR || join(homedir(), ".8gent", "models");
+}
+
+/** The file a manifest names, resolved. */
+export function modelPath(manifest, dir = DISTILLED_DIR) {
+	if (typeof manifest?.file !== "string") return null;
+	if (manifest.location === "modelStore") {
+		const storePath = typeof manifest.storePath === "string" ? manifest.storePath : null;
+		if (storePath === null) return null;
+		return join(modelStore(), storePath);
+	}
+	return join(dir, manifest.file);
+}
 
 /** The manifests that ship beside a model file. */
 export function manifestPaths(dir = DISTILLED_DIR) {
@@ -57,7 +86,11 @@ export function violationsFor(manifest, dir = DISTILLED_DIR) {
 		}
 	}
 	if (typeof manifest.file !== "string") return out;
-	const path = join(dir, manifest.file);
+	const path = modelPath(manifest, dir);
+	if (path === null) {
+		out.push("it names a file in the model store but gives no storePath");
+		return out;
+	}
 	if (!existsSync(path)) {
 		out.push(`the file it names is not there: ${manifest.file}`);
 		return out;

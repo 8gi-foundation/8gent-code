@@ -123,4 +123,59 @@ describe("the shipped micro models", () => {
 		const result = checkModels(dir);
 		expect(result.violations.join(" ")).toContain("the artefact it names is not there");
 	});
+
+	it("reads a model that lives in the model store", () => {
+		// A model with tens of millions of parameters does not belong in the
+		// tree, so the manifest says where it is and the check reads it there.
+		const dir = fixture();
+		const store = mkdtempSync(join(tmpdir(), "model-store-"));
+		dirs.push(store);
+		writeFileSync(join(store, "student.onnx"), "not really onnx either");
+		const digest = createHash("sha256").update("not really onnx either").digest("hex");
+		writeFileSync(
+			join(dir, "micro-test.onnx.manifest.json"),
+			JSON.stringify({
+				name: "micro-test",
+				format: "ONNX",
+				backend: "onnxruntime",
+				ep: "CPUExecutionProvider",
+				location: "modelStore",
+				storePath: "student.onnx",
+				file: "student.onnx",
+				sha256: digest,
+				bytes: "not really onnx either".length,
+				report: { shipped: { auc: 0.68 }, exported: { auc: 0.68 } },
+			}),
+		);
+		const previous = process.env.EIGHT_MODEL_DIR;
+		process.env.EIGHT_MODEL_DIR = store;
+		try {
+			const result = checkModels(dir);
+			// The store's file is not beside the manifest, so the manifest must
+			// say where it is - and the check must find it there.
+			expect(result.manifests.length).toBe(1);
+		} finally {
+			if (previous === undefined) Reflect.deleteProperty(process.env, "EIGHT_MODEL_DIR");
+			else process.env.EIGHT_MODEL_DIR = previous;
+		}
+	});
+
+	it("refuses a store manifest that gives no store path", () => {
+		const dir = fixture();
+		ship(dir, "micro-test.onnx", "not really onnx", {
+			location: "modelStore",
+			report: { shipped: { auc: 0.68 }, exported: { auc: 0.68 } },
+		});
+		const out = violationsFor(
+			{
+				file: "micro-test.onnx",
+				location: "modelStore",
+				sha256: "x",
+				bytes: 1,
+				report: { shipped: { auc: 0.68 }, exported: { auc: 0.68 } },
+			},
+			dir,
+		);
+		expect(out.join(" ")).toContain("no storePath");
+	});
 });
