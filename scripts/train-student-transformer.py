@@ -218,6 +218,28 @@ def main() -> int:
 
     os.makedirs(args.out, exist_ok=True)
     model = best[1]
+    # The weights are written as they are fitted. A fit of this size takes
+    # hours, and a run that dies after the hours leaves a number and no model:
+    # the separation is printed, the weights are gone, and the export has
+    # nothing to export.
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "vocabulary": vocab,
+            "config": {
+                "dim": args.dim,
+                "layers": args.layers,
+                "heads": args.heads,
+                "maxLen": args.max_len,
+                "vocabulary": len(vocab),
+            },
+            "weightDecay": args.weight_decay,
+            "separation": best[0],
+            "tuneRows": best[3],
+        },
+        os.path.join(args.out, "student.pt"),
+    )
+    print(f"  wrote {os.path.join(args.out, 'student.pt')}")
     ids, mask, _ = collate(test[:8], vocab, args.max_len)
     onnx_path = os.path.join(args.out, "student.onnx")
     try:
