@@ -178,4 +178,19 @@ describe("the shipped micro models", () => {
 		);
 		expect(out.join(" ")).toContain("no storePath");
 	});
+
+	it("finds the shipped models when it is run the way CI runs it", () => {
+		// CI runs `bun run check:micro-models` - a package.json script. Under
+		// one, the module's URL comes back as file://wsl.localhost/... and a
+		// root taken from it does not exist, so the check used to find no
+		// model, print "no exported micro model ships yet" and exit 0. That
+		// is a gate that passes everything, so it is run here the way CI runs
+		// it: through the package script, not directly.
+		const result = Bun.spawnSync([process.execPath, "run", "check:micro-models"], {
+			cwd: new URL("..", import.meta.url).pathname,
+		});
+		const out = `${result.stdout.toString()}${result.stderr.toString()}`;
+		expect(out).not.toContain("no exported micro model ships yet");
+		expect(result.exitCode).toBe(0);
+	});
 });
