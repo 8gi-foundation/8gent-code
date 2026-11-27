@@ -26,11 +26,23 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
 import { homedir } from "node:os";
+import { basename, join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname;
-const DISTILLED_DIR = join(ROOT, "packages", "decide", "distilled");
+/**
+ * The shipped models' directory.
+ *
+ * The path is relative, and deliberately so. `import.meta.url` is not usable
+ * here: under a package.json script - which is how CI runs this check - the
+ * module's URL comes back as `file://wsl.localhost/Ubuntu-24.04/home/...`,
+ * whose path is `/Ubuntu-24.04/home/...`, a directory that does not exist. The
+ * check then finds no model, prints "no exported micro model ships yet" and
+ * exits 0, so a shipped model whose manifest is false passes CI. `process.cwd()`
+ * is no better under that script: bun returns the same UNC form, though the
+ * kernel's working directory - which a relative path is resolved against - is
+ * correct. `check-milestones.mjs` reads its record the same way.
+ */
+const DISTILLED_DIR = "packages/decide/distilled";
 
 export const EXIT_OK = 0;
 export const EXIT_VIOLATION = 1;

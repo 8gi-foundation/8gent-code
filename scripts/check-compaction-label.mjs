@@ -17,8 +17,15 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname;
-const CALIBRATION_DIR = join(ROOT, "packages", "decide", "calibration");
+/**
+ * The compaction's artefacts, relative to the working directory.
+ *
+ * The path is relative for the reason `check-micro-models.mjs` sets out at
+ * length: `import.meta.url` comes back in a UNC form under a package.json
+ * script, so the root it yields does not exist, and the check would find no
+ * threshold and pass a published proxy threshold in CI.
+ */
+const CALIBRATION_DIR = "packages/decide/calibration";
 
 export const EXIT_OK = 0;
 export const EXIT_VIOLATION = 1;
