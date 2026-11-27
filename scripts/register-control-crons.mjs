@@ -162,6 +162,18 @@ export const CONTROLS = [
 		expression: "18 * * * *",
 	},
 	{
+		// The clone must be able to push to exactly one declared target, and
+		// to no other: the seat's lineage is reachable under six different
+		// heads, and until the topology was declared a push to the wrong
+		// remote - including the mirror of a public repository - was
+		// accepted. The check reads the remotes git reports and the
+		// declaration in config/git-topology.json; it never writes.
+		id: "control-git-topology",
+		name: "control: git topology",
+		command: "node scripts/check-git-topology.mjs",
+		expression: "12 * * * *",
+	},
+	{
 		// The refinement history of the 8GM harness: every refinement the
 		// harness has made of itself, with the trigger that proposed it and
 		// the outcome it produced. It reads only the tree, so it runs inside
