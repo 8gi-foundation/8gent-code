@@ -38,24 +38,68 @@ jobs:
       - name: Get PR diff
         run: git diff origin/${{ github.base_ref }}...HEAD > /tmp/pr.diff
 
+      - name: Configure the reviewer provider
+        run: |
+          # 8gent's provider registry ships with `openrouter` disabled and reads
+          # ~/.8gent/providers.json. On a fresh runner there is none, so the review
+          # command falls into its interactive setup menu and produces no output.
+          mkdir -p ~/.8gent
+          cat > ~/.8gent/providers.json <<'JSON'
+          {
+            "activeProvider": "groq",
+            "activeModel": "openai/gpt-oss-120b",
+            "providers": {
+              "groq": { "enabled": true },
+              "openrouter": { "enabled": true }
+            }
+          }
+          JSON
+
       - name: Run 8gent review
         env:
+          # The keys live on the steps that need them, not on the job: at job
+          # level every step in the job can read them. The post-review guard needs
+          # them too, otherwise it concludes "no secret on this repo" while the
+          # review step had one.
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
           # warning the harness printed, which then broke the parse below.
-          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err || true
+          #
+          # The exit code is KEPT, not swallowed. This step used to end in "|| true",
+          # so a reviewer that could not review still left the review check green: the
+          # gate looked enforced and enforced nothing. A review that did not happen has
+          # to fail the job.
+          set +e
+          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err
+          echo "review exit: $?"
+          # The reviewer may fail; its reason is printed and the verdict is
+          # checked below. Everything after this is strict again.
+          set -e
+
           echo "--- review stderr ---"
           cat /tmp/review.err || true
 
       - name: Post review comment
         env:
+          # The keys live on the steps that need them, not on the job: at job
+          # level every step in the job can read them. The post-review guard needs
+          # them too, otherwise it concludes "no secret on this repo" while the
+          # review step had one.
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # The reviewer needs a model. There is no OPENROUTER_API_KEY secret on
-          # this repo and no local model on the runner, so a non-JSON body is the
-          # NORMAL case, not an anomaly. Report that plainly instead of dying on
-          # JSON.parse and painting the PR red for a reason unrelated to the code.
+          # The reviewer needs a model that can complete a tool-using turn. The
+          # OPENROUTER_API_KEY on this repo can list models but 401s every chat request,
+          # and the GROQ route fails on the second call because 8gent replays
+          # reasoning_content (8gent-code#370). Until one of those is fixed the reviewer
+          # cannot review. This is the NORMAL case, so report it plainly.
+          # A non-JSON body is reported plainly instead of dying on JSON.parse,
+          # and then the check fails below: the reason is posted, and the gate
+          # still holds.
           BODY=$(bun -e "
             const raw = (await Bun.stdin.text()).trim();
             let out;
@@ -71,3 +115,15 @@ jobs:
           " < /tmp/review.json)
           gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments \
             -f body="$BODY"
+            # The comment explains a failed review; the check still has to fail. An
+            # unenforced review is worse than no review, because it reads as green.
+            # The decision lives in a script, where it can be tested, rather than in a
+            # 150-character shell one-liner.
+            # The marker, not the exit code: a runtime that swallows an exit status
+            # would turn this gate green when it should be red.
+            bun scripts/require-review-verdict.ts < /tmp/review.json > /tmp/verdict.out 2>/tmp/verdict.err || true
+            cat /tmp/verdict.err || true
+            if ! grep -q "^VERDICT OK$" /tmp/verdict.out; then
+              echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
+              exit 1
+            fi

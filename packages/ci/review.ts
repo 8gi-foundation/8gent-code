@@ -1,5 +1,13 @@
 /**
- * 8gent CI Review - AI code review. Ollama local, OpenRouter fallback.
+ * 8gent CI Review - AI code review. Ollama local first, then a hosted provider.
+ *
+ * The reviewer is a plain chat completion: no tools, so a provider that cannot do a
+ * tool round trip can still review. Providers are tried in order and the first one
+ * that answers wins.
+ *
+ * When NO provider answers, reviewDiff returns null rather than a string that reads
+ * like a review. The CI check has to tell "reviewed" from "no reviewer", and a
+ * sentence such as "Review unavailable" is not a review.
  */
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
 
@@ -39,25 +47,57 @@ async function tryOllama(diff: string): Promise<string | null> {
 	}
 }
 
-async function tryOpenRouter(diff: string): Promise<string | null> {
-	const key = process.env.OPENROUTER_API_KEY;
+/** A hosted provider that speaks the OpenAI chat-completions shape. */
+interface HostedProvider {
+	name: string;
+	baseUrl: string;
+	keyEnv: string;
+	model: string;
+}
+
+/**
+ * The hosted providers, in the order they are tried.
+ *
+ * Groq comes before OpenRouter: OpenRouter's key on this repo can list models but
+ * 401s every chat request, and a provider that cannot answer is a provider that is
+ * not there. The model is the one the CI workflow pins, so the two agree.
+ */
+const HOSTED_PROVIDERS: HostedProvider[] = [
+	{
+		name: "groq",
+		baseUrl: "https://api.groq.com/openai/v1",
+		keyEnv: "GROQ_API_KEY",
+		model: process.env.EIGHT_REVIEW_MODEL || "openai/gpt-oss-120b",
+	},
+	{
+		name: "openrouter",
+		baseUrl: "https://openrouter.ai/api/v1",
+		keyEnv: "OPENROUTER_API_KEY",
+		model: "meta-llama/llama-4-scout:free",
+	},
+];
+
+async function tryHosted(provider: HostedProvider, diff: string): Promise<string | null> {
+	const key = process.env[provider.keyEnv];
 	if (!key) return null;
 	try {
-		const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+		const res = await fetch(`${provider.baseUrl}/chat/completions`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 				Authorization: `Bearer ${key}`,
-				"HTTP-Referer": "https://8gent.dev",
-				"X-Title": "8gent Code Review",
+				...(provider.name === "openrouter"
+					? { "HTTP-Referer": "https://8gent.dev", "X-Title": "8gent Code Review" }
+					: {}),
 			},
 			body: JSON.stringify({
-				model: "meta-llama/llama-4-scout:free",
+				model: provider.model,
 				messages: [
 					{ role: "system", content: REVIEW_PROMPT },
 					{ role: "user", content: diff.slice(0, 24000) },
 				],
 			}),
+			signal: AbortSignal.timeout(120000),
 		});
 		if (!res.ok) return null;
 		return ((await res.json()) as any).choices?.[0]?.message?.content || null;
@@ -66,8 +106,22 @@ async function tryOpenRouter(diff: string): Promise<string | null> {
 	}
 }
 
-export async function reviewDiff(diff: string): Promise<string> {
+/**
+ * Review a diff. Returns the review, or null when no provider answered - null is not
+ * a review and must not be posted as one.
+ */
+export async function reviewDiff(diff: string): Promise<string | null> {
 	if (!diff.trim()) return "No changes to review.";
-	const result = (await tryOllama(diff)) || (await tryOpenRouter(diff));
-	return result || "Review unavailable - no Ollama model or OPENROUTER_API_KEY found.";
+	const local = await tryOllama(diff);
+	if (local) return local;
+	for (const provider of HOSTED_PROVIDERS) {
+		const hosted = await tryHosted(provider, diff);
+		if (hosted) return hosted;
+	}
+	return null;
+}
+
+/** The providers the reviewer will try, in order. For the failure message. */
+export function reviewProviderNames(): string {
+	return ["ollama", ...HOSTED_PROVIDERS.map((p) => p.name)].join(", ");
 }
