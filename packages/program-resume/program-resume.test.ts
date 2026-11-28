@@ -98,26 +98,26 @@ describe("the reported command", () => {
 
 describe("the token", () => {
 	test("is taken out of the environment and returned", () => {
-		const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
+		const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: "/usr/bin", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
 		expect(takeProgramResumeToken(env)).toBe("secret");
 		expect(env[PROGRAM_RESUME_TOKEN_ENV]).toBeUndefined();
 		expect(env.PATH).toBe("/usr/bin");
 	});
 
 	test("is undefined when the terminal does not advertise support", () => {
-		const env: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+		const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: "/usr/bin" };
 		expect(takeProgramResumeToken(env)).toBeUndefined();
 	});
 
 	test("never reaches a child environment", () => {
-		const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
+		const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: "/usr/bin", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
 		const child = withoutProgramResumeToken(env);
 		expect(child[PROGRAM_RESUME_TOKEN_ENV]).toBeUndefined();
 		expect(child.PATH).toBe("/usr/bin");
 	});
 
 	test("leaves the caller's environment alone", () => {
-		const env: NodeJS.ProcessEnv = { [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
+		const env: NodeJS.ProcessEnv = { NODE_ENV: "test", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
 		withoutProgramResumeToken(env);
 		expect(env[PROGRAM_RESUME_TOKEN_ENV]).toBe("secret");
 	});
