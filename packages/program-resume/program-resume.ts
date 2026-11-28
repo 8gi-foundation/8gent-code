@@ -7,7 +7,7 @@
  * directory it ran in. Without the restrictions the terminal would resume a session with
  * MORE access than the user chose.
  *
- * Spec: https://www.superlogical.com/rex/docs/build/program-resume
+ * Spec: the Program Resume Protocol (OSC 7577) spec
  *
  * This is 8gent's port of pi v1.7.0's reference implementation, so the wire format, the
  * limits and the safe refusals are identical. Anything that cannot be carried is refused

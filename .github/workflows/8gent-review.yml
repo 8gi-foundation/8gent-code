@@ -61,8 +61,6 @@ jobs:
           JSON
 
       - name: Run 8gent review
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
           # warning the harness printed, which then broke the parse below.
