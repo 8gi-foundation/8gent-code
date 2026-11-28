@@ -90,8 +90,16 @@ jobs:
       - name: "Type check: harness (bin/8gent.ts, tsconfig.harness.json)"
         run: bun run check:harness
 
+      # The same scoping as the Biome steps below, and for the same reason: new debt
+      # fails, old debt shrinks with every edit. A repo-wide lint cannot pass while
+      # main carries its old debt, and a gate that cannot pass is not a gate - it is
+      # every PR red for a reason nobody touched.
       - name: Lint
-        run: bun run lint
+        env:
+          BIOME_SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          set -o pipefail
+          git diff -z --name-only --diff-filter=ACMR $BIOME_SINCE...HEAD -- . ':!package.json' | xargs -0 -r bunx biome lint
 
       # #4135: biome check (lint, format, import order) and format:check were run
       # by no workflow. main still carries 664 unformatted files and 272 unsorted
