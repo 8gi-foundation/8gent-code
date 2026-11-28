@@ -40,11 +40,25 @@ jobs:
 
       - name: Run 8gent review
         env:
+          # Both hosted providers are tried, Groq first: this repo's OpenRouter key
+          # can list models but 401s on chat requests, and a provider that cannot
+          # answer is a provider that is not there.
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
           # warning the harness printed, which then broke the parse below.
-          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err || true
+          #
+          # The exit code is KEPT, not swallowed. This step used to end in "|| true",
+          # so a reviewer that could not review still left the review check green: the
+          # gate looked enforced and enforced nothing. A review that did not happen has
+          # to fail the job.
+          set +e
+          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err
+          REVIEW_EXIT=$?
+          set -e
+          echo "review exit: $REVIEW_EXIT"
+
           echo "--- review stderr ---"
           cat /tmp/review.err || true
 
@@ -52,10 +66,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # The reviewer needs a model. There is no OPENROUTER_API_KEY secret on
-          # this repo and no local model on the runner, so a non-JSON body is the
-          # NORMAL case, not an anomaly. Report that plainly instead of dying on
-          # JSON.parse and painting the PR red for a reason unrelated to the code.
+          # The reviewer needs a model. This repo has GROQ_API_KEY and
+          # OPENROUTER_API_KEY as secrets, and the runner has no local model, so a
+          # non-JSON body is the NORMAL case, not an anomaly. Report that plainly
+          # instead of dying on JSON.parse and painting the PR red for a reason
+          # unrelated to the code.
           BODY=$(bun -e "
             const raw = (await Bun.stdin.text()).trim();
             let out;
@@ -71,3 +86,13 @@ jobs:
           " < /tmp/review.json)
           gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments \
             -f body="$BODY"
+            # The comment explains a failed review; the check still has to fail. An
+            # unenforced review is worse than no review, because it reads as green.
+            # The gate announces the verdict with a MARKER on stdout. The shell
+            # reads the marker, not an exit code: an exit code can be swallowed by
+            # the runtime, and a swallowed exit code reads GREEN when it should
+            # read RED.
+            if ! bun scripts/require-review-verdict.ts < /tmp/review.json | grep -qx "VERDICT OK"; then
+              echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
+              exit 1
+            fi
