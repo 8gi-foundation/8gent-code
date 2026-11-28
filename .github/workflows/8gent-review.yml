@@ -109,7 +109,11 @@ jobs:
             # unenforced review is worse than no review, because it reads as green.
             # The decision lives in a script, where it can be tested, rather than in a
             # 150-character shell one-liner.
-            if ! bun scripts/require-review-verdict.ts < /tmp/review.json; then
+            # The marker, not the exit code: a runtime that swallows an exit status
+            # would turn this gate green when it should be red.
+            bun scripts/require-review-verdict.ts < /tmp/review.json > /tmp/verdict.out 2>/tmp/verdict.err || true
+            cat /tmp/verdict.err || true
+            if ! grep -q "^VERDICT OK$" /tmp/verdict.out; then
               echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
               exit 1
             fi

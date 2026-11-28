@@ -16,6 +16,10 @@
  * it should be RED, which is the one thing this gate exists to prevent.
  *
  * Usage:  bun scripts/require-review-verdict.ts < review.json
+ * Output: VERDICT OK on stdout when there is a verdict; the reason on stderr when
+ *         there is not. The MARKER, not the exit code, is what the gate checks: on
+ *         this machine bun -e "process.exit(3)" exits 0, so a gate that trusts an
+ *         exit code can read GREEN when it should read RED.
  * Exit:   0 when there is a verdict, 1 when there is not.
  */
 
@@ -44,4 +48,5 @@ if (parsed.success !== true) {
 
 if (typeof parsed.review !== "string" || parsed.review.length === 0) fail("the review is empty");
 
+console.log("VERDICT OK");
 process.exit(0);
