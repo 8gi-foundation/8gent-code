@@ -107,7 +107,7 @@ jobs:
             -f body="$BODY"
             # The comment explains a failed review; the check still has to fail. An
             # unenforced review is worse than no review, because it reads as green.
-            if ! bun -e "const raw=(await Bun.stdin.text()).trim(); if(!raw) process.exit(1); try { const j=JSON.parse(raw); process.exit(j && j.review ? 0 : 1); } catch { process.exit(1); }" < /tmp/review.json; then
+            if ! bun -e "const raw=(await Bun.stdin.text()).trim(); if(!raw) process.exit(1); try { const j=JSON.parse(raw); process.exit(j && j.success === true && typeof j.review === "string" && j.review.length > 0 ? 0 : 1); } catch { process.exit(1); }" < /tmp/review.json; then
               echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
               exit 1
             fi
