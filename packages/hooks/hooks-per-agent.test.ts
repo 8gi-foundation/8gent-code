@@ -46,7 +46,16 @@ beforeAll(() => {
 			shellLog,
 		],
 		{
-			env: { ...process.env, HOME: home, EIGHT_HOOKS_YAML: yaml },
+			env: {
+					...process.env,
+					HOME: home,
+					// os.homedir() on Windows reads USERPROFILE, not HOME, so HOME alone
+					// let the fixture register its hook in the REAL ~/.8gent/hooks.json -
+					// pointing at a temp dir that is deleted afterwards, which breaks every
+					// later command in the user own agent.
+					EIGHT_DATA_DIR: path.join(home, ".8gent"),
+					EIGHT_HOOKS_YAML: yaml,
+				},
 			stdout: "pipe",
 			stderr: "pipe",
 		},

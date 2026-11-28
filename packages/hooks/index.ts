@@ -273,7 +273,9 @@ export class HookManager {
 	private yamlHooks: YamlHookConfig[] = [];
 
 	constructor(configPath?: string) {
-		this.configPath = configPath || path.join(os.homedir(), ".8gent", "hooks.json");
+		this.configPath =
+			configPath ||
+			path.join(process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"), "hooks.json");
 		this.config = this.loadConfig();
 		this.yamlHooks = this.loadYamlHooks();
 		this.sessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
