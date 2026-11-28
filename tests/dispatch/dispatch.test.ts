@@ -230,7 +230,12 @@ describe("CompositeTokenVerifier", () => {
 describe("dispatch-policy", () => {
 	it("intersects claimed caps with the channel ceiling", () => {
 		const got = intersectChannelCaps("telegram", ["read", "write_basic", "write_full", "admin"]);
-		expect(got).toEqual(["read", "write_basic"]);
+		// telegram is not a lite channel. Its ceiling is the operator own, and a
+		// write_full dispatch from it still needs the second factor - the policy
+		// decides that at dispatch time, not at registration.
+		expect(got).toEqual(["read", "write_basic", "write_full", "admin"]);
+		const lite = intersectChannelCaps("discord", ["read", "write_basic", "write_full", "admin"]);
+		expect(lite).toEqual(["read", "write_basic"]);
 	});
 
 	it("api channel preserves caller-controlled scope", () => {
@@ -250,7 +255,7 @@ describe("dispatch-policy", () => {
 		expect(decision.allowed).toBe(false);
 	});
 
-	it("requires second-factor approval for write_full from a lite channel", () => {
+	it("requires second-factor approval for write_full from a lite or operator-scoped channel", () => {
 		const decision = evaluateDispatchPolicy({
 			fromChannel: "telegram",
 			fromCapabilities: ["read", "write_basic", "write_full"],
@@ -281,7 +286,9 @@ describe("dispatch-policy", () => {
 		const decision = evaluateDispatchPolicy({
 			fromChannel: "computer",
 			fromCapabilities: ["admin"],
-			toChannel: "telegram",
+			// discord hosts read and write_basic only, so admin is not hosted
+			// there. computer DOES host it - the old setup did not match the name.
+			toChannel: "discord",
 			capabilityRequired: "admin",
 			intent: "kick a user",
 			userId: "u1",
@@ -540,8 +547,13 @@ describe("resolveLocalDispatchSecret", () => {
 
 describe("CHANNEL_DEFAULT_CAPS", () => {
 	it("matches the spec for lite channels", () => {
-		expect(CHANNEL_DEFAULT_CAPS.telegram).toEqual(["read", "write_basic"]);
+		// telegram is operator-scoped: its ceiling is the operator own set, and
+		// the bridge refuses every non-operator prompt before it reaches the
+		// daemon. That guard is about PROMPTS, so a dispatch from telegram still
+		// needs the second factor - see the policy test above.
+		expect(CHANNEL_DEFAULT_CAPS.telegram).toEqual(["read", "write_basic", "write_full", "admin"]);
 		expect(CHANNEL_DEFAULT_CAPS.discord).toEqual(["read", "write_basic"]);
+		expect(CHANNEL_DEFAULT_CAPS.browser).toEqual(["read", "write_basic"]);
 	});
 
 	it("computer/os/app have full capabilities", () => {
