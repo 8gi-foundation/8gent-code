@@ -18,12 +18,6 @@ jobs:
       # workflow was added. The review step never ran once.
       contents: read
       pull-requests: write
-    env:
-      # Job level, not step level: the post-review step's guard needs to see
-      # these too, otherwise it concludes 'no secret on this repo' while the
-      # review step had one.
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -61,6 +55,13 @@ jobs:
           JSON
 
       - name: Run 8gent review
+        env:
+          # The keys live on the steps that need them, not on the job: at job
+          # level every step in the job can read them. The post-review guard needs
+          # them too, otherwise it concludes "no secret on this repo" while the
+          # review step had one.
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
           # warning the harness printed, which then broke the parse below.
@@ -77,6 +78,13 @@ jobs:
           cat /tmp/review.err || true
 
       - name: Post review comment
+        env:
+          # The keys live on the steps that need them, not on the job: at job
+          # level every step in the job can read them. The post-review guard needs
+          # them too, otherwise it concludes "no secret on this repo" while the
+          # review step had one.
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
