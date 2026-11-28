@@ -398,6 +398,9 @@ import { outCommand, toggleLatestOutput } from "./lib/tool-output-state.js";
 import { type ToolTrailEntry, toTrailEntry } from "./lib/tool-trail.js";
 import { turnEndedInError } from "./lib/turn-outcome.js";
 import { refreshSlashNames, voiceTranscriptText } from "./lib/voice-transcript.js";
+import { createProgramResumeReporter } from "./lib/program-resume.js";
+import { buildResumeCommand } from "./lib/program-resume-command.js";
+import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { BTWView } from "./screens/BTWView.js";
 import { ControlView } from "./screens/ControlView.js";
 import { type ConversationEntry, HistoryScreen } from "./screens/HistoryScreen.js";
@@ -1571,6 +1574,30 @@ export function App({
 	/** One no per session: after it, /dj play stops asking and shows the command as before. */
 	const djInstallDeclinedRef = useRef(false);
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+	// OSC 7577: tell the terminal how to bring this session back. The command is
+	// read at report time, so a session switch replaces the old command, and the
+	// flags the session was started with are repeated as typed - a terminal must
+	// not be able to resume a session with more access than it had.
+	const programResumeReporter = React.useMemo(
+		() =>
+			createProgramResumeReporter({
+				token: programResumeToken,
+				command: () => {
+					const argv = buildResumeCommand({
+						sessionId: activeSessionId ?? undefined,
+						argv: process.argv.slice(2),
+					});
+					if (!argv) return undefined;
+					return { argv, cwd: process.cwd() };
+				},
+				write: (text: string) => process.stdout.write(text),
+			}),
+		[],
+	);
+	React.useEffect(() => {
+		programResumeReporter.report();
+	}, [activeSessionId, programResumeReporter]);
+
 	// State value is read in render or feeds a derived value used in render — useRef would break visible output.
 	// react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers
 	const [historyConversations, setHistoryConversations] = useState<ConversationEntry[]>([]);
@@ -3014,6 +3041,8 @@ export function App({
 			// Stop the turn first, then unmount, then a hard exit backstop: a turn
 			// waiting on a slow model must not hold the process open (break 13).
 			quitNow({
+				onQuit: () => programResumeReporter.clear(),
+
 				abortAll: () => {
 					agent?.abort();
 					perTabAgents.abortAll();
