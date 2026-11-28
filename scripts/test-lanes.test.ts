@@ -8,7 +8,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
@@ -27,12 +28,9 @@ function manifest(): Manifest {
 function everyTestFile(): string[] {
 	const files: string[] = [];
 	const walk = (dir: string) => {
-		let entries: string[] = [];
+		let entries: Dirent[];
 		try {
-			entries = require("node:fs").readdirSync(dir, { withFileTypes: true }) as unknown as {
-				name: string;
-				isDirectory(): boolean;
-			}[];
+			entries = readdirSync(dir, { withFileTypes: true });
 		} catch {
 			return;
 		}
