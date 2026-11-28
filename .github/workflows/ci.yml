@@ -145,6 +145,9 @@ jobs:
         env:
           # The fast lane is fast because it is small; the budget keeps it that way.
           FAST_LANE_BUDGET_SECONDS: "300"
+          # Linux can carry the whole lane on one command line: one bun start, one
+          # module graph, instead of nine.
+          FAST_LANE_MAX_ARGS: "500000"
         run: bash bin/fast-tests.sh --fast
       - name: Test (slow lane)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -21,6 +21,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="$ROOT/test-lanes.json"
 BUDGET="${FAST_LANE_BUDGET_SECONDS:-300}"
 BATCH=100
+# The command line limit is 32,767 characters on Windows and 2 MB on Linux.
+# One invocation is worth a lot: every bun start re-loads the module graph.
+MAX_ARGS="${FAST_LANE_MAX_ARGS:-30000}"
 
 command -v bun >/dev/null || { echo "bun is not on PATH" >&2; exit 2; }
 [ -f "$MANIFEST" ] || { echo "no manifest at $MANIFEST" >&2; exit 2; }
@@ -70,7 +73,7 @@ run_lane() { # kind budget
 	for file in "${files[@]}"; do
 		joined="$joined $file"
 	done
-	if [ ${#joined} -lt 30000 ]; then
+	if [ ${#joined} -lt "$MAX_ARGS" ]; then
 		bun test "${files[@]}" || code=$?
 	else
 		for file in "${files[@]}"; do
