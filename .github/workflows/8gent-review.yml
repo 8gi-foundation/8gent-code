@@ -66,7 +66,15 @@ jobs:
         run: |
           # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
           # warning the harness printed, which then broke the parse below.
-          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err || true
+          #
+          # The exit code is KEPT, not swallowed. This step used to end in "|| true",
+          # so a reviewer that could not review still left the review check green: the
+          # gate looked enforced and enforced nothing. A review that did not happen has
+          # to fail the job.
+          set +e
+          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err
+          echo "review exit: $?"
+
           echo "--- review stderr ---"
           cat /tmp/review.err || true
 
@@ -79,10 +87,9 @@ jobs:
           # and the GROQ route fails on the second call because 8gent replays
           # reasoning_content (8gent-code#370). Until one of those is fixed the reviewer
           # cannot review. This is the NORMAL case, so report it plainly.
-          # There is no OPENROUTER_API_KEY secret on
-          # this repo and no local model on the runner, so a non-JSON body is the
-          # NORMAL case, not an anomaly. Report that plainly instead of dying on
-          # JSON.parse and painting the PR red for a reason unrelated to the code.
+          # A non-JSON body is reported plainly instead of dying on JSON.parse,
+          # and then the check fails below: the reason is posted, and the gate
+          # still holds.
           BODY=$(bun -e "
             const raw = (await Bun.stdin.text()).trim();
             let out;
@@ -98,3 +105,9 @@ jobs:
           " < /tmp/review.json)
           gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments \
             -f body="$BODY"
+            # The comment explains a failed review; the check still has to fail. An
+            # unenforced review is worse than no review, because it reads as green.
+            if ! bun -e "const raw=(await Bun.stdin.text()).trim(); if(!raw) process.exit(1); try { const j=JSON.parse(raw); process.exit(j && j.review ? 0 : 1); } catch { process.exit(1); }" < /tmp/review.json; then
+              echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
+              exit 1
+            fi
