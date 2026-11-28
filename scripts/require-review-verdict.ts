@@ -10,38 +10,42 @@
  * A review that did not happen must not read as green. An unenforced review is worse than
  * no review, because a reader of the checks trusts it.
  *
- * NOTE: stdin is read SYNCHRONOUSLY (readFileSync on fd 0) and the script ends with an
- * explicit process.exit(). A script with a top-level await can lose its exit status -
- * Bun swallows process.exit() there, and a swallowed exit code turns this gate GREEN when
- * it should be RED, which is the one thing this gate exists to prevent.
+ * NOTE: the verdict is announced with a MARKER on stdout, and this script never calls
+ * process.exit(). Two things on this box make an exit code untrustworthy:
+ * bun -e "process.exit(3)" exits 0, and process.exit() straight after a console.log can
+ * discard the buffered line before it reaches the terminal. A gate that trusts either can
+ * read GREEN when it should read RED - the one thing this gate exists to prevent. A
+ * marker cannot be swallowed by a runtime quirk.
  *
  * Usage:  bun scripts/require-review-verdict.ts < review.json
- * Exit:   0 when there is a verdict, 1 when there is not.
+ * Output: VERDICT OK on stdout when there is a verdict; the reason on stderr when not.
  */
 
-import { readFileSync } from "node:fs";
+const raw = (await Bun.stdin.text()).trim();
 
-const raw = readFileSync(0, "utf8").trim();
+let verdict = false;
 
-function fail(message: string): never {
-	console.error(`require-review-verdict: ${message}`);
-	process.exit(1);
+if (!raw) {
+	console.error("require-review-verdict: no review output");
+} else {
+	let parsed: { review?: unknown; success?: unknown; error?: unknown } | undefined;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		console.error("require-review-verdict: the reviewer did not return JSON");
+	}
+	if (parsed) {
+		if (parsed.success !== true) {
+			const error = parsed.error;
+			console.error(
+				`require-review-verdict: the reviewer produced no verdict${error ? `: ${String(error)}` : ""}`,
+			);
+		} else if (typeof parsed.review !== "string" || parsed.review.length === 0) {
+			console.error("require-review-verdict: the review is empty");
+		} else {
+			verdict = true;
+		}
+	}
 }
 
-if (!raw) fail("no review output");
-
-let parsed: { review?: unknown; success?: unknown; error?: unknown };
-try {
-	parsed = JSON.parse(raw);
-} catch {
-	fail("the reviewer did not return JSON");
-}
-
-if (parsed.success !== true) {
-	const error = parsed.error;
-	fail(`the reviewer produced no verdict${error ? `: ${String(error)}` : ""}`);
-}
-
-if (typeof parsed.review !== "string" || parsed.review.length === 0) fail("the review is empty");
-
-process.exit(0);
+if (verdict) console.log("VERDICT OK");

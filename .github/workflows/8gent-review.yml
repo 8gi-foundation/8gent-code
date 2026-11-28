@@ -88,7 +88,11 @@ jobs:
             -f body="$BODY"
             # The comment explains a failed review; the check still has to fail. An
             # unenforced review is worse than no review, because it reads as green.
-            if ! bun scripts/require-review-verdict.ts < /tmp/review.json; then
+            # The gate announces the verdict with a MARKER on stdout. The shell
+            # reads the marker, not an exit code: an exit code can be swallowed by
+            # the runtime, and a swallowed exit code reads GREEN when it should
+            # read RED.
+            if ! bun scripts/require-review-verdict.ts < /tmp/review.json | grep -qx "VERDICT OK"; then
               echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
               exit 1
             fi
