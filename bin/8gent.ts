@@ -2988,10 +2988,11 @@ async function reviewCommand(args: string[]) {
 	if (!review) {
 		// No provider answered. Say so as an ERROR result: a sentence that reads
 		// like a review is not a review, and the CI check has to be able to tell.
+		// The exit code says it too: a failed review exits non-zero.
 		const msg = `No review: no reviewer provider answered (${reviewProviderNames()}).`;
 		if (isJson) jsonOut({ success: false, error: msg });
 		else console.error(msg);
-		return;
+		process.exit(1);
 	}
 	if (isJson) {
 		jsonOut({ success: true, review, pr: prNumber || null });
