@@ -73,6 +73,9 @@ jobs:
           set +e
           bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err
           echo "review exit: $?"
+          # The reviewer may fail; its reason is printed and the verdict is
+          # checked below. Everything after this is strict again.
+          set -e
 
           echo "--- review stderr ---"
           cat /tmp/review.err || true
