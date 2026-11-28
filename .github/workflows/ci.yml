@@ -129,8 +129,18 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
 
-      - name: Test
-        run: bun run test
+      # The suite is split by COST, not by importance. test-lanes.json says which
+      # files are in the slow lane, measured: 101 files held 1239.6 s of the 1306 s
+      # the suite measured on 2026-11-28. The fast lane is the check a person
+      # waits for; the slow lane keeps full coverage on main.
+      - name: Test (fast lane)
+        env:
+          # The fast lane is fast because it is small; the budget keeps it that way.
+          FAST_LANE_BUDGET_SECONDS: "300"
+        run: bash bin/fast-tests.sh --fast
+      - name: Test (slow lane)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash bin/fast-tests.sh --slow
 
       # #4132 (8SO): the HMAC key probes must run under a real run_command boundary on Linux.
       # bwrap is installed only for this step, after the main suite, so other tests keep
