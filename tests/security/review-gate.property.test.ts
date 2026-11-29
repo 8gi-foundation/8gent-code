@@ -23,7 +23,7 @@ import { join } from "node:path";
 const REPO = join(import.meta.dir, "..", "..");
 const WORKFLOW = join(REPO, ".github", "workflows", "8gent-review.yml");
 
-export interface GateViolation {
+interface GateViolation {
 	readonly property: string;
 	readonly detail: string;
 }
@@ -34,7 +34,7 @@ export interface GateViolation {
  * Returned as a list of violations, so the same function serves the real workflow and the
  * weakened copies.
  */
-export function gateViolations(text: string): GateViolation[] {
+function gateViolations(text: string): GateViolation[] {
 	const violations: GateViolation[] = [];
 	const lines = text.split("\n");
 
