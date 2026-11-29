@@ -92,7 +92,10 @@ export function checkSpec(spec: Spec): CheckResult {
 					statesVisited: visited,
 					violation: {
 						invariant: invariant.name,
-						detail: typeof verdict === "string" ? verdict : `promise broken in state ${describe(spec, state)}`,
+						detail:
+							typeof verdict === "string"
+								? verdict
+								: `promise broken in state ${describe(spec, state)}`,
 						state,
 						path,
 					},

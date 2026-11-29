@@ -50,7 +50,8 @@ function gateViolations(text: string): GateViolation[] {
 	} else if (/\|\|\s*true\s*$/.test(reviewLine)) {
 		violations.push({
 			property: "the reviewer's exit code is not swallowed",
-			detail: "the review command ends in || true, so a reviewer that cannot review still passes the check",
+			detail:
+				"the review command ends in || true, so a reviewer that cannot review still passes the check",
 		});
 	}
 
@@ -99,7 +100,11 @@ const real = readFileSync(WORKFLOW, "utf8");
 
 /** A copy of the workflow with a secret moved to the job level, where every step reads it. */
 function withJobLevelSecret(text: string): string {
-	const jobEnv = ["    env:", "      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}", "    steps:"].join("\n");
+	const jobEnv = [
+		"    env:",
+		"      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}",
+		"    steps:",
+	].join("\n");
 	return text.replace(/^ {4}steps:$/m, jobEnv);
 }
 
@@ -117,9 +122,7 @@ describe("the review gate", () => {
 		});
 
 		test("removing the verdict check is caught", () => {
-			const weakened = real
-				.replace(/^\s*echo "::error::.*$/m, "")
-				.replace(/^\s*exit 1$/m, "");
+			const weakened = real.replace(/^\s*echo "::error::.*$/m, "").replace(/^\s*exit 1$/m, "");
 			const names = gateViolations(weakened).map((v) => v.property);
 			expect(names).toContain("a missing verdict fails the job");
 		});

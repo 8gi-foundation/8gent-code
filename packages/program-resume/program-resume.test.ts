@@ -98,7 +98,11 @@ describe("the reported command", () => {
 
 describe("the token", () => {
 	test("is taken out of the environment and returned", () => {
-		const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: "/usr/bin", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
+		const env: NodeJS.ProcessEnv = {
+			NODE_ENV: "test",
+			PATH: "/usr/bin",
+			[PROGRAM_RESUME_TOKEN_ENV]: "secret",
+		};
 		expect(takeProgramResumeToken(env)).toBe("secret");
 		expect(env[PROGRAM_RESUME_TOKEN_ENV]).toBeUndefined();
 		expect(env.PATH).toBe("/usr/bin");
@@ -110,7 +114,11 @@ describe("the token", () => {
 	});
 
 	test("never reaches a child environment", () => {
-		const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: "/usr/bin", [PROGRAM_RESUME_TOKEN_ENV]: "secret" };
+		const env: NodeJS.ProcessEnv = {
+			NODE_ENV: "test",
+			PATH: "/usr/bin",
+			[PROGRAM_RESUME_TOKEN_ENV]: "secret",
+		};
 		const child = withoutProgramResumeToken(env);
 		expect(child[PROGRAM_RESUME_TOKEN_ENV]).toBeUndefined();
 		expect(child.PATH).toBe("/usr/bin");

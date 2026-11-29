@@ -22,9 +22,9 @@
  */
 
 import {
+	type ProgramResumeCommand,
 	formatProgramResume,
 	formatProgramResumeClear,
-	type ProgramResumeCommand,
 } from "../../../../packages/program-resume/index.js";
 
 export interface ProgramResumeReporterOptions {
@@ -66,7 +66,9 @@ export function programResumeEnabled(
 	return true;
 }
 
-export function createProgramResumeReporter(options: ProgramResumeReporterOptions): ProgramResumeReporter {
+export function createProgramResumeReporter(
+	options: ProgramResumeReporterOptions,
+): ProgramResumeReporter {
 	const token = options.token;
 	const env = options.env ?? process.env;
 	const enabled = Boolean(token) && programResumeEnabled(options.stream ?? process.stdout, env);

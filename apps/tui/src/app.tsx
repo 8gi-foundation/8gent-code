@@ -324,6 +324,8 @@ import {
 	replyPlan,
 	settlePlan,
 } from "./lib/plan-state.js";
+import { buildResumeCommand } from "./lib/program-resume-command.js";
+import { createProgramResumeReporter } from "./lib/program-resume.js";
 import {
 	createProgramStatusEmitter,
 	deriveProgramState,
@@ -379,6 +381,7 @@ import {
 	isAndroidEnv,
 } from "./lib/slash-commands.js";
 import { getSkillSummary, getSlashRegistry } from "./lib/slash-registry.js";
+import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { effectiveWindow, loadOverrides, saveOverride } from "./lib/tab-context-window.js";
 import { approvalTab, nextUnread } from "./lib/tab-lamps.js";
 import { resolveTabWindow } from "./lib/tab-window-resolve.js";
@@ -398,9 +401,6 @@ import { outCommand, toggleLatestOutput } from "./lib/tool-output-state.js";
 import { type ToolTrailEntry, toTrailEntry } from "./lib/tool-trail.js";
 import { turnEndedInError } from "./lib/turn-outcome.js";
 import { refreshSlashNames, voiceTranscriptText } from "./lib/voice-transcript.js";
-import { createProgramResumeReporter } from "./lib/program-resume.js";
-import { buildResumeCommand } from "./lib/program-resume-command.js";
-import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { BTWView } from "./screens/BTWView.js";
 import { ControlView } from "./screens/ControlView.js";
 import { type ConversationEntry, HistoryScreen } from "./screens/HistoryScreen.js";

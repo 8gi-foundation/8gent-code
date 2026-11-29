@@ -294,12 +294,12 @@ export async function guardedFetch(
 	init: { headers?: Record<string, string> } = {},
 	deps: NetDeps = {},
 ): Promise<GuardedResponse> {
-		const mode = deps.egressMode ?? egressMode();
-		if (mode === "deny") {
-			throw new BlockedDestinationError(
-				"outbound network is disabled for this run (" + EGRESS_MODE_ENV + "=deny)",
-			);
-		}
+	const mode = deps.egressMode ?? egressMode();
+	if (mode === "deny") {
+		throw new BlockedDestinationError(
+			"outbound network is disabled for this run (" + EGRESS_MODE_ENV + "=deny)",
+		);
+	}
 	const doFetch: FetchImpl = deps.fetchImpl ?? ((input, reqInit) => fetch(input, reqInit));
 	let current = rawUrl;
 

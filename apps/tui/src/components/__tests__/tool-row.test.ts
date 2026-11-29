@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { formatToolRow, type ToolRow } from "../tool-row";
+import { type ToolRow, formatToolRow } from "../tool-row";
 
 const WIDTH = 40;
 
@@ -47,8 +47,12 @@ describe("the compact tool row", () => {
 	});
 
 	test("it says how long the call took, in the unit a person reads", () => {
-		expect(formatToolRow({ tool: "read", target: "a.ts", dir: "/r", ok: true, ms: 12 })).toContain("12ms");
-		expect(formatToolRow({ tool: "read", target: "a.ts", dir: "/r", ok: true, ms: 1500 })).toContain("1.5s");
+		expect(formatToolRow({ tool: "read", target: "a.ts", dir: "/r", ok: true, ms: 12 })).toContain(
+			"12ms",
+		);
+		expect(
+			formatToolRow({ tool: "read", target: "a.ts", dir: "/r", ok: true, ms: 1500 }),
+		).toContain("1.5s");
 	});
 
 	test("a long target is shortened, and the end of it is kept", () => {
@@ -95,7 +99,14 @@ describe("the compact tool row", () => {
 	});
 
 	test("the row never grows with the size of the error", () => {
-		const short = formatToolRow({ tool: "x", target: "t", dir: "/d", ok: false, ms: 1, error: "e" });
+		const short = formatToolRow({
+			tool: "x",
+			target: "t",
+			dir: "/d",
+			ok: false,
+			ms: 1,
+			error: "e",
+		});
 		const long = formatToolRow({
 			tool: "x",
 			target: "t",

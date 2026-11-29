@@ -111,7 +111,8 @@ function isReportableCommand(command: ProgramResumeCommand): boolean {
 	if (program === undefined || command.argv.length > MAX_ARGV_ELEMENTS) return false;
 	const isBareName = program.length > 0 && !program.startsWith("-") && !/[\\/]/.test(program);
 	if (!isBareName && !isAbsolute(program)) return false;
-	if (command.cwd !== undefined && !(isAbsolute(command.cwd) && isReportableText(command.cwd))) return false;
+	if (command.cwd !== undefined && !(isAbsolute(command.cwd) && isReportableText(command.cwd)))
+		return false;
 	return command.argv.every(isReportableText);
 }
 

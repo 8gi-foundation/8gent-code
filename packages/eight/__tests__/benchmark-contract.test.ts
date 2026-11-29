@@ -21,8 +21,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseRunArgs } from "../run";
 import { EGRESS_MODE_ENV, egressMode } from "../../tools/net-guard";
+import { parseRunArgs } from "../run";
 
 describe("the benchmark-run contract", () => {
 	test("a harness can give a provider, a model and a machine-readable format", () => {
@@ -61,10 +61,7 @@ describe("the benchmark-run contract", () => {
 		// against the workflow: the contract is a promise about the file, so the
 		// test reads the file. (An earlier version of this assertion was
 		// "x || true" - a tautology, which asserts nothing at all.)
-		const src = readFileSync(
-			join(import.meta.dir, "..", "..", "providers", "index.ts"),
-			"utf8",
-		);
+		const src = readFileSync(join(import.meta.dir, "..", "..", "providers", "index.ts"), "utf8");
 		expect(src).toContain('trustedEnvValue("LMSTUDIO_BASE_URL")');
 	});
 

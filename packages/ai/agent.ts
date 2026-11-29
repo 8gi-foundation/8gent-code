@@ -15,6 +15,7 @@ import { resolveRetrySettings } from "../settings/retry";
 import { loadSettings } from "../settings/store";
 import { type ProviderConfig, createModel } from "./providers";
 import { silentCallsNoteForSteps, silentCallsRunForSteps } from "./silent-calls";
+import { stripReasoningParts } from "./strip-reasoning.js";
 import { capToolResults } from "./tool-result-cap";
 import {
 	type AgentTools,
@@ -25,7 +26,6 @@ import {
 } from "./tools";
 import { createBudgetDrain, resolveTurnBudgetMs } from "./turn-budget";
 import { type TurnLimits, turnGrowthForSteps, turnStopForSteps } from "./turn-guards";
-import { stripReasoningParts } from "./strip-reasoning.js";
 
 export interface EightAgentConfig {
 	/**
@@ -387,13 +387,14 @@ export function createEightAgent(config: EightAgentConfig): ToolLoopAgent<never,
 				}
 			}
 			const capped = capToolResults(messages);
-				// A provider that does not know the reasoning_content field rejects the
-				// whole assistant message when it is replayed on the next call, so the
-				// second call fails where the first succeeded (8gent-code#370). The
-				// reasoning is the model own thinking: dropping it buys the call.
-				const withoutReasoning = stripReasoningParts(capped);
+			// A provider that does not know the reasoning_content field rejects the
+			// whole assistant message when it is replayed on the next call, so the
+			// second call fails where the first succeeded (8gent-code#370). The
+			// reasoning is the model own thinking: dropping it buys the call.
+			const withoutReasoning = stripReasoningParts(capped);
 			const steered =
-				steerMessages(steerLog, stepNumber, withoutReasoning, steer) ?? (withoutReasoning !== messages ? withoutReasoning : null);
+				steerMessages(steerLog, stepNumber, withoutReasoning, steer) ??
+				(withoutReasoning !== messages ? withoutReasoning : null);
 			// A message that asked for no work gets its reply before any tool (#4982).
 			if (silentStop || (config.chatOnlyFirstRound && stepNumber === 0))
 				return { ...(steered ? { messages: steered } : {}), toolChoice: "none" as const };

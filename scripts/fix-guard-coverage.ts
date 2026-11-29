@@ -112,5 +112,7 @@ for (const f of fixes) {
 console.log();
 console.log("### still unguarded — the work list");
 for (const f of unguarded) {
-	console.log(`- \`${f.short}\` ${f.subject} — ${f.subjects.length} subject files, no test names them`);
+	console.log(
+		`- \`${f.short}\` ${f.subject} — ${f.subjects.length} subject files, no test names them`,
+	);
 }

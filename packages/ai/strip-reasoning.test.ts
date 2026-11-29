@@ -44,12 +44,18 @@ describe("stripReasoningParts", () => {
 	test("the message count and order do not change", () => {
 		const messages = [
 			{ role: "user", content: "one" },
-			{ role: "assistant", content: [{ type: "reasoning", text: "t" }, { type: "text", text: "two" }] },
+			{
+				role: "assistant",
+				content: [
+					{ type: "reasoning", text: "t" },
+					{ type: "text", text: "two" },
+				],
+			},
 			{ role: "user", content: "three" },
 		] as never;
 		const out = stripReasoningParts(messages);
 		expect(out).toHaveLength(3);
-		expect((out[0].content as string)).toBe("one");
-		expect((out[2].content as string)).toBe("three");
+		expect(out[0].content as string).toBe("one");
+		expect(out[2].content as string).toBe("three");
 	});
 });

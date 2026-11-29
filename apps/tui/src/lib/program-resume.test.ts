@@ -42,8 +42,18 @@ describe("programResumeEnabled", () => {
 	});
 
 	test("an operator can turn it off", () => {
-		expect(programResumeEnabled({ isTTY: true }, { TERM: "xterm-256color", EIGHT_NO_PROGRAM_RESUME: "1" })).toBe(false);
-		expect(programResumeEnabled({ isTTY: true }, { TERM: "xterm-256color", EIGHT_NO_PROGRAM_RESUME: "0" })).toBe(true);
+		expect(
+			programResumeEnabled(
+				{ isTTY: true },
+				{ TERM: "xterm-256color", EIGHT_NO_PROGRAM_RESUME: "1" },
+			),
+		).toBe(false);
+		expect(
+			programResumeEnabled(
+				{ isTTY: true },
+				{ TERM: "xterm-256color", EIGHT_NO_PROGRAM_RESUME: "0" },
+			),
+		).toBe(true);
 	});
 
 	test("a dumb terminal does not", () => {

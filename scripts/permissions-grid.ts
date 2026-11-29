@@ -86,7 +86,15 @@ export function treeRoot(spec: string, scratch: string): string {
 	const dir = mkdtempSync(join(scratch, "tree-"));
 	const a = spawnSync(
 		"git",
-		["archive", "--format=tar", spec, "--", "packages/permissions", "packages/core", "packages/eight/harness"],
+		[
+			"archive",
+			"--format=tar",
+			spec,
+			"--",
+			"packages/permissions",
+			"packages/core",
+			"packages/eight/harness",
+		],
 		{
 			maxBuffer: 1 << 28,
 		},

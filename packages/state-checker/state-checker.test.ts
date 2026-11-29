@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { checkSpec, type Move, type Spec, type State} from "./index";
+import { type Move, type Spec, type State, checkSpec } from "./index";
 import { capRouterTaintSpec, capRouterTokenSpec } from "./specs";
 
 /** The token machine with the promise broken: a used token may be used again. */

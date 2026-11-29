@@ -86,74 +86,77 @@ describe.skipIf(process.platform === "win32")("the run store is private", () => 
 	});
 });
 
-describe.skipIf(process.platform === "win32")("two processes on one run cannot both run an effect", () => {
-	const api = { conversationId: 7, callId: "c1" } as never;
-	const ctx = {} as never;
-	function toolOver(file: string, spec: object, runs: { n: number }) {
-		const ledger = new EffectLedger(file);
-		const deps: DurableDeps = { ledger, gate: async () => ({ run: true }) };
-		const tool = durableTool(
-			{
-				name: "t",
-				description: "t",
-				parameters: Type.Object({}),
-				...spec,
-				run: async () => {
-					runs.n++;
-					return "ran";
-				},
-			} as never,
-			deps,
-		);
-		return { tool, ledger };
-	}
+describe.skipIf(process.platform === "win32")(
+	"two processes on one run cannot both run an effect",
+	() => {
+		const api = { conversationId: 7, callId: "c1" } as never;
+		const ctx = {} as never;
+		function toolOver(file: string, spec: object, runs: { n: number }) {
+			const ledger = new EffectLedger(file);
+			const deps: DurableDeps = { ledger, gate: async () => ({ run: true }) };
+			const tool = durableTool(
+				{
+					name: "t",
+					description: "t",
+					parameters: Type.Object({}),
+					...spec,
+					run: async () => {
+						runs.n++;
+						return "ran";
+					},
+				} as never,
+				deps,
+			);
+			return { tool, ledger };
+		}
 
-	test("start() is a claim: one caller wins, the other is told it lost", () => {
-		const file = path.join(fresh(), "l.sqlite");
-		const a = new EffectLedger(file);
-		const b = new EffectLedger(file); // a second process, same file
-		expect(a.start("7:c1", "t")).toBe(true);
-		expect(b.start("7:c1", "t")).toBe(false);
-		a.close();
-		b.close();
-	});
+		test("start() is a claim: one caller wins, the other is told it lost", () => {
+			const file = path.join(fresh(), "l.sqlite");
+			const a = new EffectLedger(file);
+			const b = new EffectLedger(file); // a second process, same file
+			expect(a.start("7:c1", "t")).toBe(true);
+			expect(b.start("7:c1", "t")).toBe(false);
+			a.close();
+			b.close();
+		});
 
-	test("a tool the target does not dedupe is not run when another process holds the claim", async () => {
-		const file = path.join(fresh(), "l.sqlite");
-		const other = new EffectLedger(file);
-		other.start("7:c1", "t"); // the other process claimed the call and is mid-effect
-		const runs = { n: 0 };
-		const { tool, ledger } = toolOver(file, { replay: "once", idempotentByKey: false }, runs);
-		const r = (await tool.execute({}, api, ctx)) as { isError?: boolean };
-		expect(runs.n).toBe(0);
-		expect(r.isError).toBe(true);
-		ledger.close();
-		other.close();
-	});
+		test("a tool the target does not dedupe is not run when another process holds the claim", async () => {
+			const file = path.join(fresh(), "l.sqlite");
+			const other = new EffectLedger(file);
+			other.start("7:c1", "t"); // the other process claimed the call and is mid-effect
+			const runs = { n: 0 };
+			const { tool, ledger } = toolOver(file, { replay: "once", idempotentByKey: false }, runs);
+			const r = (await tool.execute({}, api, ctx)) as { isError?: boolean };
+			expect(runs.n).toBe(0);
+			expect(r.isError).toBe(true);
+			ledger.close();
+			other.close();
+		});
 
-	test("two concurrent attempts through the real tool: the effect runs once", async () => {
-		const file = path.join(fresh(), "l.sqlite");
-		const runs = { n: 0 };
-		const a = toolOver(file, { replay: "once", idempotentByKey: false }, runs);
-		const b = toolOver(file, { replay: "once", idempotentByKey: false }, runs);
-		await Promise.all([a.tool.execute({}, api, ctx), b.tool.execute({}, api, ctx)]);
-		expect(runs.n).toBe(1);
-		a.ledger.close();
-		b.ledger.close();
-	});
+		test("two concurrent attempts through the real tool: the effect runs once", async () => {
+			const file = path.join(fresh(), "l.sqlite");
+			const runs = { n: 0 };
+			const a = toolOver(file, { replay: "once", idempotentByKey: false }, runs);
+			const b = toolOver(file, { replay: "once", idempotentByKey: false }, runs);
+			await Promise.all([a.tool.execute({}, api, ctx), b.tool.execute({}, api, ctx)]);
+			expect(runs.n).toBe(1);
+			a.ledger.close();
+			b.ledger.close();
+		});
 
-	test("a tool the target dedupes by key may run alongside the claim", async () => {
-		const file = path.join(fresh(), "l.sqlite");
-		const other = new EffectLedger(file);
-		other.start("7:c1", "t");
-		const runs = { n: 0 };
-		const { tool, ledger } = toolOver(file, { replay: "once", idempotentByKey: true }, runs);
-		await tool.execute({}, api, ctx);
-		expect(runs.n).toBe(1);
-		ledger.close();
-		other.close();
-	});
-});
+		test("a tool the target dedupes by key may run alongside the claim", async () => {
+			const file = path.join(fresh(), "l.sqlite");
+			const other = new EffectLedger(file);
+			other.start("7:c1", "t");
+			const runs = { n: 0 };
+			const { tool, ledger } = toolOver(file, { replay: "once", idempotentByKey: true }, runs);
+			await tool.execute({}, api, ctx);
+			expect(runs.n).toBe(1);
+			ledger.close();
+			other.close();
+		});
+	},
+);
 
 describe.skipIf(process.platform === "win32")("flag off loads nothing", () => {
 	test("the flag module has no imports", () => {
@@ -189,38 +192,41 @@ describe.skipIf(process.platform === "win32")("flag off loads nothing", () => {
 	});
 });
 
-describe.skipIf(process.platform === "win32")("write_file stays inside the run's out folder", () => {
-	test("resolveInside refuses a path above the folder, an absolute one, and one through a link", () => {
-		const base = fresh();
-		const out = path.join(base, "out");
-		fs.mkdirSync(path.join(out, "sub"), { recursive: true });
-		const elsewhere = path.join(base, "elsewhere");
-		fs.mkdirSync(elsewhere);
-		fs.symlinkSync(elsewhere, path.join(out, "linkdir"));
-		for (const bad of [
-			"../x",
-			"../../etc/passwd",
-			"sub/../../x",
-			"/etc/passwd",
-			path.join(base, "elsewhere", "x"),
-			"linkdir/x",
-			"linkdir/new/deeper/x",
-			"..",
-			"",
-		])
-			expect(() => resolveInside(out, bad), JSON.stringify(bad)).toThrow();
-		const real = fs.realpathSync(out);
-		expect(resolveInside(out, "notes.txt")).toBe(path.join(real, "notes.txt"));
-		expect(resolveInside(out, "sub/deeper/notes.txt")).toBe(
-			path.join(real, "sub", "deeper", "notes.txt"),
-		);
-	});
+describe.skipIf(process.platform === "win32")(
+	"write_file stays inside the run's out folder",
+	() => {
+		test("resolveInside refuses a path above the folder, an absolute one, and one through a link", () => {
+			const base = fresh();
+			const out = path.join(base, "out");
+			fs.mkdirSync(path.join(out, "sub"), { recursive: true });
+			const elsewhere = path.join(base, "elsewhere");
+			fs.mkdirSync(elsewhere);
+			fs.symlinkSync(elsewhere, path.join(out, "linkdir"));
+			for (const bad of [
+				"../x",
+				"../../etc/passwd",
+				"sub/../../x",
+				"/etc/passwd",
+				path.join(base, "elsewhere", "x"),
+				"linkdir/x",
+				"linkdir/new/deeper/x",
+				"..",
+				"",
+			])
+				expect(() => resolveInside(out, bad), JSON.stringify(bad)).toThrow();
+			const real = fs.realpathSync(out);
+			expect(resolveInside(out, "notes.txt")).toBe(path.join(real, "notes.txt"));
+			expect(resolveInside(out, "sub/deeper/notes.txt")).toBe(
+				path.join(real, "sub", "deeper", "notes.txt"),
+			);
+		});
 
-	test("the demo's write_file resolves its path through it", () => {
-		const src = fs.readFileSync(path.join(import.meta.dir, "demo.ts"), "utf8");
-		const at = src.indexOf('name: "write_file"');
-		const block = src.slice(at, src.indexOf('name: "telegram_send"', at));
-		expect(block).toContain("resolveInside(outDir, a.path)");
-		expect(block).not.toMatch(/path\.join\(dir, "out", a\.path\)/);
-	});
-});
+		test("the demo's write_file resolves its path through it", () => {
+			const src = fs.readFileSync(path.join(import.meta.dir, "demo.ts"), "utf8");
+			const at = src.indexOf('name: "write_file"');
+			const block = src.slice(at, src.indexOf('name: "telegram_send"', at));
+			expect(block).toContain("resolveInside(outDir, a.path)");
+			expect(block).not.toMatch(/path\.join\(dir, "out", a\.path\)/);
+		});
+	},
+);

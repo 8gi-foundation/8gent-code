@@ -34,11 +34,21 @@ const LIMIT = limitArg === -1 ? Infinity : Number(args[limitArg + 1] ?? "20");
 const REPO = process.cwd();
 
 function git(...gitArgs: string[]): string {
-	return execFileSync("git", gitArgs, { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }).trim();
+	return execFileSync("git", gitArgs, {
+		cwd: REPO,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+		stdio: ["ignore", "pipe", "pipe"],
+	}).trim();
 }
 
 function gitOut(...gitArgs: string[]): string {
-	return execFileSync("git", gitArgs, { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+	return execFileSync("git", gitArgs, {
+		cwd: REPO,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
 }
 
 function existsAt(rev: string, path: string): boolean {
@@ -61,7 +71,9 @@ function isSelfContained(path: string): boolean {
 		return false;
 	}
 	const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
-	return imports.every((spec) => spec.startsWith(".") || spec.startsWith("node:") || spec.startsWith("bun:"));
+	return imports.every(
+		(spec) => spec.startsWith(".") || spec.startsWith("node:") || spec.startsWith("bun:"),
+	);
 }
 
 type Verdict = "guarded" | "guarded-test-edited" | "unguarded" | "no-test-touched";
@@ -95,7 +107,13 @@ for (const sha of shas) {
 	const tests = files.filter((f) => TEST_RE.test(f));
 	const newTests = parent ? tests.filter((t) => !existsAt(parent, t)) : [];
 	const verdict: Verdict =
-		newTests.length > 0 ? "guarded" : tests.length > 0 ? "guarded-test-edited" : files.length > 0 ? "no-test-touched" : "unguarded";
+		newTests.length > 0
+			? "guarded"
+			: tests.length > 0
+				? "guarded-test-edited"
+				: files.length > 0
+					? "no-test-touched"
+					: "unguarded";
 	entries.push({ sha, short, subject, date, files: files.length, tests, newTests, verdict });
 }
 
@@ -114,16 +132,23 @@ function proveEntry(entry: Entry): Entry["proved"] {
 		// the parent tree, with the fix's test dropped in
 		const parentTree = join(REPO, ".fix-ledger-tree");
 		rmSync(parentTree, { recursive: true, force: true });
-		execFileSync("git", ["worktree", "add", "--detach", parentTree, parent], { cwd: REPO, stdio: "ignore" });
+		execFileSync("git", ["worktree", "add", "--detach", parentTree, parent], {
+			cwd: REPO,
+			stdio: "ignore",
+		});
 		const target = join(parentTree, test.replace(/^.*\//, "ledger-test.test.ts"));
 		mkdirSync(join(parentTree, test.split("/").slice(0, -1).join("/")), { recursive: true });
 		writeFileSync(target, testSrc);
 		let beforeFailed = false;
 		try {
-			execFileSync("bun", ["test", join(parentTree, test.replace(/^.*\//, "ledger-test.test.ts"))], {
-				cwd: parentTree,
-				stdio: "ignore",
-			});
+			execFileSync(
+				"bun",
+				["test", join(parentTree, test.replace(/^.*\//, "ledger-test.test.ts"))],
+				{
+					cwd: parentTree,
+					stdio: "ignore",
+				},
+			);
 		} catch {
 			beforeFailed = true;
 		}
@@ -153,7 +178,9 @@ if (prove) {
 // ── the ledger ────────────────────────────────────────────────────────────────
 const guarded = entries.filter((e) => e.verdict === "guarded");
 const edited = entries.filter((e) => e.verdict === "guarded-test-edited");
-const untested = entries.filter((e) => e.verdict === "unguarded" || e.verdict === "no-test-touched");
+const untested = entries.filter(
+	(e) => e.verdict === "unguarded" || e.verdict === "no-test-touched",
+);
 
 console.log("## the fix-regression ledger\n");
 console.log(`- fix commits examined: **${entries.length}**`);
@@ -164,7 +191,9 @@ if (prove) {
 	const notProvable = entries.filter((e) => e.proved === "not-provable").length;
 	const passesBefore = entries.filter((e) => e.proved === "passes-before").length;
 	const failed = entries.filter((e) => e.proved === "failed-to-run").length;
-	console.log(`\n- proved to fail on the parent commit: **${entries.filter((e) => e.proved === "fails-before-passes-after").length}**`);
+	console.log(
+		`\n- proved to fail on the parent commit: **${entries.filter((e) => e.proved === "fails-before-passes-after").length}**`,
+	);
 	console.log(`- **passes on the parent too** (the guard cannot fail): **${passesBefore}**`);
 	console.log(`- not provable here (the test needs the repo's dependencies): **${notProvable}**`);
 	console.log(`- could not run: **${failed}**`);
@@ -173,7 +202,12 @@ console.log();
 console.log("| fix | date | verdict | test |");
 console.log("|---|---|---|---|");
 for (const e of entries) {
-	const mark = e.verdict === "guarded" ? "**guarded**" : e.verdict === "unguarded" || e.verdict === "no-test-touched" ? "**UNGUARDED**" : "edited";
+	const mark =
+		e.verdict === "guarded"
+			? "**guarded**"
+			: e.verdict === "unguarded" || e.verdict === "no-test-touched"
+				? "**UNGUARDED**"
+				: "edited";
 	const test = e.newTests[0] ?? e.tests[0] ?? "—";
 	const proved = e.proved ? ` (${e.proved})` : "";
 	console.log(`| \`${e.short}\` ${e.subject} | ${e.date} | ${mark}${proved} | ${test} |`);

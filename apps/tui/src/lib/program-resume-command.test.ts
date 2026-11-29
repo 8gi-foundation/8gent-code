@@ -8,27 +8,27 @@ import { buildResumeCommand } from "./program-resume-command.js";
 
 describe("buildResumeCommand", () => {
 	test("names the program and the session", () => {
-		expect(buildResumeCommand({ sessionId: "s1", argv: ["tui"] })).toEqual(["8gent", "tui", "--resume", "s1"]);
-	});
-
-	test("repeats the flags as typed", () => {
-		expect(buildResumeCommand({ sessionId: "s1", argv: ["tui", "--provider=deepseek/deepseek-flash"] })).toEqual([
+		expect(buildResumeCommand({ sessionId: "s1", argv: ["tui"] })).toEqual([
 			"8gent",
 			"tui",
 			"--resume",
 			"s1",
-			"--provider=deepseek/deepseek-flash",
 		]);
 	});
 
+	test("repeats the flags as typed", () => {
+		expect(
+			buildResumeCommand({ sessionId: "s1", argv: ["tui", "--provider=deepseek/deepseek-flash"] }),
+		).toEqual(["8gent", "tui", "--resume", "s1", "--provider=deepseek/deepseek-flash"]);
+	});
+
 	test("replaces the session flags rather than repeating them", () => {
-		expect(buildResumeCommand({ sessionId: "s2", argv: ["tui", "--name", "old", "--resume", "old", "--durable"] })).toEqual([
-			"8gent",
-			"tui",
-			"--resume",
-			"s2",
-			"--durable",
-		]);
+		expect(
+			buildResumeCommand({
+				sessionId: "s2",
+				argv: ["tui", "--name", "old", "--resume", "old", "--durable"],
+			}),
+		).toEqual(["8gent", "tui", "--resume", "s2", "--durable"]);
 	});
 
 	test("no stored session, nothing to resume", () => {
@@ -36,11 +36,21 @@ describe("buildResumeCommand", () => {
 	});
 
 	test("keeps the subcommand the user typed", () => {
-		expect(buildResumeCommand({ sessionId: "s1", argv: ["chat"] })).toEqual(["8gent", "chat", "--resume", "s1"]);
+		expect(buildResumeCommand({ sessionId: "s1", argv: ["chat"] })).toEqual([
+			"8gent",
+			"chat",
+			"--resume",
+			"s1",
+		]);
 	});
 
 	test("defaults to the repl subcommand", () => {
-		expect(buildResumeCommand({ sessionId: "s1", argv: [] })).toEqual(["8gent", "repl", "--resume", "s1"]);
+		expect(buildResumeCommand({ sessionId: "s1", argv: [] })).toEqual([
+			"8gent",
+			"repl",
+			"--resume",
+			"s1",
+		]);
 	});
 
 	test("reports the program name, not its path", () => {

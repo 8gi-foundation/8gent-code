@@ -51,7 +51,8 @@ const tokenInvariants: Invariant[] = [
 		name: "a used token is not left reusable",
 		check: (s) => {
 			const state = s as TokenState;
-			if (state.phase === "used" && state.uses === 0) return "the token is marked used but was never used";
+			if (state.phase === "used" && state.uses === 0)
+				return "the token is marked used but was never used";
 			return true;
 		},
 	},

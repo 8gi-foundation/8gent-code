@@ -699,15 +699,18 @@ test("update-resume.json (the /update relaunch record) is a protected data file"
 
 // POSIX only: the PROFILE is a Linux sandbox artifact and holds POSIX
 // paths by design, so its spelling is not the platform spelling.
-test.skipIf(process.platform === "win32")("skills-trust.json (#4125 project skill pins) is protected and denied by the profile", () => {
-	expect(PROTECTED_DATA_FILES).toContain("skills-trust.json");
-	withEnv(
-		{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
-		() => {
-			const p = protectedRunCommandPaths();
-			const file = path.join(H, "skills-trust.json");
-			expect(p.files).toContain(file);
-			expect(buildRunCommandProfile(p)).toContain(file);
-		},
-	);
-});
+test.skipIf(process.platform === "win32")(
+	"skills-trust.json (#4125 project skill pins) is protected and denied by the profile",
+	() => {
+		expect(PROTECTED_DATA_FILES).toContain("skills-trust.json");
+		withEnv(
+			{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
+			() => {
+				const p = protectedRunCommandPaths();
+				const file = path.join(H, "skills-trust.json");
+				expect(p.files).toContain(file);
+				expect(buildRunCommandProfile(p)).toContain(file);
+			},
+		);
+	},
+);
