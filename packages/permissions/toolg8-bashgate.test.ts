@@ -273,7 +273,7 @@ describe("ToolExecutor.execute - bash gate at the production chokepoint", () => 
 		const marker = join(dir, "leaked.txt");
 
 		const result = await exec.execute("run_command", {
-			command: `echo hi > ${marker} && zzz-denied-bin --fire`,
+			command: `echo hi > "${marker}" && zzz-denied-bin --fire`,
 		});
 
 		expect(result).toContain("[TOOLG8 BLOCKED]");
