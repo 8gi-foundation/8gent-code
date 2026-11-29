@@ -605,7 +605,7 @@
 	],
 	"unmeasuredFields": [
 		"runtime viability on a current toolchain (no swift/python build was executed; 'live' means 'referenced and declared', not 'verified working')",
-		"the check was verified on three runtimes - bun 1.4.3 (the version CI pins), bun 1.4.2, and node - and produced the same result on all three, so the check is runtime-independent. An earlier record of this field claimed a runtime dependency (30/30 on 1.4.3, 14/30 on 1.4.2); that measurement was confounded twice over and was withdrawn. It was taken while the check still had a defect (the perimeter tooling was counted as call sites, so landing the check broke it), and the residue was a platform artefact rather than a runtime one: the Windows bun reaches the WSL checkout as a UNC path, and the Windows git refused the fixture repositories that the suite had been creating inside the working tree. The suite now builds its fixtures in the OS temp directory, as the sibling suites in this repo already do."
+		"the CHECKER was verified on three runtimes - bun 1.4.3 (the version CI pins), node v22.23.3, and bun 1.4.5 - and produced the same result on all three (PASS - 57 file(s) checked, exit 0), so the checker is runtime-independent. The earlier record of this field named bun 1.4.2 as the third runtime; the local bun shim has since drifted to 1.4.5, so the runtime measured today is 1.4.5 and not the one named before. The SUITE is a narrower claim and is not runtime-independent: it imports bun:test, so node cannot run it at all, and under the Windows bun 1.4.5 it aborts while the file loads, at scripts/check-foreign-runtimes.test.mjs:257, where it resolves the checkout's HEAD with git over the UNC path and that git invocation fails - no test in the file runs (0 pass / 1 fail / 1 error). An earlier record of this field claimed a runtime dependency (30/30 on 1.4.3, 14/30 on 1.4.2); that measurement was confounded twice over and was withdrawn. It was taken while the check still had a defect (the perimeter tooling was counted as call sites, so landing the check broke it), and the residue was a platform artefact rather than a runtime one: the Windows bun reaches the WSL checkout as a UNC path, and the Windows git refused the fixture repositories that the suite had been creating inside the working tree. The suite now builds its fixtures in the OS temp directory, as the sibling suites in this repo already do - that removed the fixture half of the platform dependence, but not the one at line 257."
 	],
 	"falsePositiveCallSites": [
 		{
@@ -648,6 +648,5 @@
 		"scripts/check-foreign-runtimes.mjs",
 		"scripts/check-foreign-runtimes.test.mjs",
 		".github/workflows/ci.yml"
-	],
-	"verifiedAgainst": "b0fa00c64ed6c541d016c5c23e83ec17719e3484"
+	]
 }
