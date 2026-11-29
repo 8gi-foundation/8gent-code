@@ -174,6 +174,21 @@ describe("ActivityRail", () => {
 		expect(rendered).toBeDefined();
 	});
 
+	test("the BODY rows read as plain words, not the internal name handeyes", () => {
+		const top = expand(
+			render({
+				...baseProps,
+				bodyParts: { hands: "idle", eyes: "idle", handeyes: "idle" },
+			}),
+		) as AnyElement;
+		const texts = flatten(top)
+			.filter((el) => el.type === Text)
+			.flatMap((el) => React.Children.toArray(el.props.children as React.ReactNode))
+			.filter((child): child is string => typeof child === "string");
+		expect(texts.some((text) => text.endsWith("hands + eyes"))).toBe(true);
+		expect(texts.some((text) => text.includes("handeyes"))).toBe(false);
+	});
+
 	test("every block in the rail column refuses to shrink (#2921 idleS)", () => {
 		for (const props of [baseProps, { ...baseProps, tasks: [] }]) {
 			const blocks = railColumn({

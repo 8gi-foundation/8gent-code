@@ -302,7 +302,7 @@ const BODY_COLOR: Record<BodyPartState, string> = {
 const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }> = [
 	{ key: "hands", label: "hands" },
 	{ key: "eyes", label: "eyes" },
-	{ key: "handeyes", label: "handeyes" },
+	{ key: "handeyes", label: "hands + eyes" },
 ];
 
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
