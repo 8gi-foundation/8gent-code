@@ -25,6 +25,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type Band, type LayoutMeasure, measureLayout } from "../eight/layout-measure";
 import { cachedHeadlessShells } from "../render/chrome";
+import { resolveHome } from "../../packages/core/home.js";
 
 const RENDER_TIMEOUT_MS = 30_000;
 const MAX_VIEWPORT = 8000;
@@ -70,7 +71,7 @@ export function findChrome(
 	// launched from a background or sandboxed process it aborts and macOS shows the user a crash
 	// report. Only EIGHT_CHROME_BIN (explicit), a bundled headless shell, or a Linux package
 	// binary on PATH qualifies.
-	candidates.push(...cachedHeadlessShells(env.HOME?.trim() || os.homedir()));
+	candidates.push(...cachedHeadlessShells(env.HOME?.trim() || resolveHome()));
 	if (process.platform === "linux") {
 		for (const dir of (env.PATH ?? "").split(path.delimiter)) {
 			for (const name of [

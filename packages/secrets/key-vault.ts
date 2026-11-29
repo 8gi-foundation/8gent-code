@@ -16,6 +16,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import { SecretVault } from "./index";
+import { resolveHome } from "../../packages/core/home.js";
 
 const SERVICE = "8gent-provider-keys";
 const INDEX = "__index__";
@@ -186,7 +187,7 @@ export class FileKeyBackend implements KeyBackend {
 }
 
 function defaultVaultPath(): string {
-	const dir = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const dir = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(dir, "vault.enc");
 }
 

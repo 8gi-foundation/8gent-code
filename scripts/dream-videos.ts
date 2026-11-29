@@ -10,21 +10,21 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
 // Load env vars: OPENROUTER_API_KEY from .env, FAL_KEY from [REDACTED-PATH]/.env.local
 import { config as dotenvConfig } from "dotenv";
-dotenvConfig({ path: path.join(os.homedir(), "8gent-code", ".env") });
+import { resolveHome } from "../packages/core/home.js";
+dotenvConfig({ path: path.join(resolveHome(), "8gent-code", ".env") });
 dotenvConfig({
-	path: path.join(os.homedir(), "personal-os", ".env.local"),
+	path: path.join(resolveHome(), "personal-os", ".env.local"),
 	override: false,
 });
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID || "";
 const FAL_KEY = process.env.FAL_KEY || "";
-const TEMP_DIR = path.join(os.homedir(), ".8gent", "dreams");
+const TEMP_DIR = path.join(resolveHome(), ".8gent", "dreams");
 
 if (!FAL_KEY) {
 	console.error("FAL_KEY not found in env. Set it in [REDACTED-PATH]/.env.local");
@@ -50,7 +50,7 @@ function getTodaysLearnings(): string[] {
 		const since = new Date();
 		since.setHours(0, 0, 0, 0);
 		const gitLog = execSync(
-			`git -C ${os.homedir()}/8gent-code log --since="${since.toISOString()}" --oneline --no-merges 2>/dev/null`,
+			`git -C ${resolveHome()}/8gent-code log --since="${since.toISOString()}" --oneline --no-merges 2>/dev/null`,
 			{ encoding: "utf-8", timeout: 5000 },
 		).trim();
 		if (gitLog) {
@@ -68,7 +68,7 @@ function getTodaysLearnings(): string[] {
 
 	// 2. Pull last benchmark run summary from nightly log
 	try {
-		const nightlyLog = path.join(os.homedir(), ".8gent", "nightly.log");
+		const nightlyLog = path.join(resolveHome(), ".8gent", "nightly.log");
 		if (fs.existsSync(nightlyLog)) {
 			const lines = fs.readFileSync(nightlyLog, "utf-8").split("\n").filter(Boolean);
 			const summaries = lines.filter((l) => l.includes("Benchmark summary:")).slice(-3);
@@ -88,7 +88,7 @@ function getTodaysLearnings(): string[] {
 
 	// 3. Pull last few benchmark learnings
 	try {
-		const learningsLog = path.join(os.homedir(), ".8gent", "benchmark-learnings.log");
+		const learningsLog = path.join(resolveHome(), ".8gent", "benchmark-learnings.log");
 		if (fs.existsSync(learningsLog)) {
 			const content = fs.readFileSync(learningsLog, "utf-8");
 			const blocks = content.split("---").filter(Boolean);

@@ -12,8 +12,9 @@ import { unattended } from "../core/one-yes";
 import { inferenceChat } from "../orchestration/sequential-pipeline";
 import { collectExtensionTools } from "./loader";
 import type { ExtensionManifest, ExtensionToolDef } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
-const EXTENSIONS_DIR = path.join(os.homedir(), ".8gent", "extensions");
+const EXTENSIONS_DIR = path.join(resolveHome(), ".8gent", "extensions");
 const DEFAULT_MODEL = process.env.CRAFTER_MODEL || "qwen3:14b";
 
 export interface CraftOptions {
@@ -73,7 +74,7 @@ export async function craftExtension(opts: CraftOptions): Promise<CraftResult> {
 }
 
 async function resolveSource(source: string, warnings: string[]): Promise<string> {
-	const expanded = source.replace(/^~/, os.homedir());
+	const expanded = source.replace(/^~/, resolveHome());
 	if (fs.existsSync(expanded)) return expanded;
 
 	if (source.startsWith("https://github.com/")) {

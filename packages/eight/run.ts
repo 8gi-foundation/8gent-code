@@ -33,6 +33,7 @@ import type { RunEvent, RunStopInfo } from "./run-events";
 import { type RunSessionStore, defaultRunSessionStore } from "./run-session";
 import { scrub } from "./secret-scanner";
 import type { AgentEventCallbacks } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type { RunEvent } from "./run-events";
 
@@ -710,7 +711,7 @@ export interface SavedProviderChoice {
  */
 export function readSavedProviderChoice(
 	env: Record<string, string | undefined> = process.env,
-	home: string = homedir(),
+	home: string = resolveHome(),
 ): SavedProviderChoice | undefined {
 	const file =
 		env.EIGHT_PROVIDERS_SETTINGS_PATH ||

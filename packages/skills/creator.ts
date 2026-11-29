@@ -14,8 +14,8 @@
  */
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface SkillExample {
 	input: string;
@@ -319,7 +319,7 @@ export function validateSkillDraft(
 
 export function createSkillDraft(input: CreateSkillInput): SkillDraft {
 	const slug = slugify(input.name ?? input.taskDescription);
-	const root = input.skillsRoot ?? join(homedir(), ".8gent", "skills");
+	const root = input.skillsRoot ?? join(resolveHome(), ".8gent", "skills");
 	const fileName = `${slug}.md`;
 	const filePath = join(root, fileName);
 	const markdown = renderSkillMarkdown(input, slug);
@@ -351,7 +351,7 @@ export async function createSkill(input: CreateSkillInput): Promise<CreateSkillR
 		};
 	}
 
-	mkdirSync(input.skillsRoot ?? join(homedir(), ".8gent", "skills"), { recursive: true });
+	mkdirSync(input.skillsRoot ?? join(resolveHome(), ".8gent", "skills"), { recursive: true });
 	writeFileSync(draft.filePath, draft.markdown);
 	return { ...draft, path: draft.filePath, requiresReload: true };
 }

@@ -8,7 +8,6 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { askOneYes, forcedUnattended, ownedPaneAncestry } from "../core/one-yes";
 import { activeShellKind } from "../core/shell";
@@ -36,6 +35,7 @@ import { readOnlyInlinePython } from "./s1-inline-python";
 import { type ActiveShellKind, posixRulesApply } from "./shell-tools";
 import { unresolvedDeleteReason } from "./structural-spellings";
 import { requestTuiApproval } from "./tui-approval-channel.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * A headless channel's way to ask its human (#3621). The daemon binds one per
@@ -633,7 +633,7 @@ export class PermissionManager {
 	constructor(configPath?: string) {
 		// Read the process's parents once, at start, before any turn can change what they are.
 		ownedPaneAncestry();
-		const dataDir = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+		const dataDir = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 		this.configPath = configPath || path.join(dataDir, "permissions.json");
 		this.config = this.loadConfig();
 		this.log = {

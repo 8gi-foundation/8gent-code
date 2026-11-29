@@ -14,10 +14,10 @@
  */
 
 import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import { findOnPath, isAndroidHost } from "../voice/termux";
+import { resolveHome } from "../../packages/core/home.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -51,7 +51,7 @@ export interface WelcomeFacts {
  * Paths are compared after resolving symlinks (realPath), so a symlinked
  * project folder or /tmp vs /private/tmp cannot slip an in-folder entry past.
  */
-export function pathOutsideFolder(path: string, cwd: string, home: string = homedir()): string {
+export function pathOutsideFolder(path: string, cwd: string, home: string = resolveHome()): string {
 	const root = realPath(cwd);
 	const toHome = relative(root, realPath(home));
 	const coversHome = toHome === "" || (!toHome.startsWith("..") && !isAbsolute(toHome));
@@ -143,7 +143,7 @@ export async function gatherWelcomeFacts(opts: {
 	const home = env.HOME ? resolve(env.HOME) : null;
 	const lookupEnv = {
 		...env,
-		PATH: pathOutsideFolder(String(env.PATH ?? ""), cwd, home ?? homedir()),
+		PATH: pathOutsideFolder(String(env.PATH ?? ""), cwd, home ?? resolveHome()),
 	};
 	const presets = (opts.presets ?? (await knownPresets())).filter((p) => p.id !== "8gent");
 	return {

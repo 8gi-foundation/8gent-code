@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
 import type {
@@ -17,10 +16,11 @@ import type {
 	SessionStartEntry,
 	StepEndEntry,
 } from "./index.js";
+import { resolveHome } from "../../../packages/core/home.js";
 
-// Resolved at call time: Bun's os.homedir() ignores a runtime HOME change (#3678).
+// Resolved at call time: Bun's resolveHome() ignores a runtime HOME change (#3678).
 function defaultSessionsDir(): string {
-	return path.join(process.env.HOME || os.homedir(), ".8gent", "sessions");
+	return path.join(process.env.HOME || resolveHome(), ".8gent", "sessions");
 }
 
 // ============================================

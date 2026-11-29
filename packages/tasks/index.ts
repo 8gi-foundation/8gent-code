@@ -17,8 +17,8 @@
 
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -91,7 +91,7 @@ export class TaskManager extends EventEmitter {
 
 	constructor(storePath?: string) {
 		super();
-		this.storePath = storePath || path.join(os.homedir(), ".8gent", "tasks.json");
+		this.storePath = storePath || path.join(resolveHome(), ".8gent", "tasks.json");
 		this.store = this.loadStore();
 	}
 

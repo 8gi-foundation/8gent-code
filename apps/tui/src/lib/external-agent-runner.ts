@@ -14,11 +14,11 @@
  */
 
 import { execSync, spawn } from "node:child_process";
-import { homedir } from "node:os";
 import { delimiter, resolve as resolvePath } from "node:path";
 import { spawnShell } from "../../../../packages/core/shell.js";
 import { pathOutsideFolder } from "../../../../packages/eight/welcome.js";
 import { findOnPath } from "../../../../packages/voice/termux.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 // ============================================================================
 // Public types
@@ -243,7 +243,7 @@ export type PresetBinary =
 	| { ok: false; reason: "inside" | "missing"; message: string };
 
 /** The PATH a preset may be found on or run with: the shared rule in pathOutsideFolder (#4769, #4783). */
-export function presetPath(path: string, cwd: string, home: string = homedir()): string {
+export function presetPath(path: string, cwd: string, home: string = resolveHome()): string {
 	return pathOutsideFolder(path, cwd, home);
 }
 
@@ -254,7 +254,7 @@ export function presetPath(path: string, cwd: string, home: string = homedir()):
 export function presetEnv(
 	cwd: string,
 	env: Record<string, string | undefined> = process.env,
-	home: string = homedir(),
+	home: string = resolveHome(),
 ): Record<string, string> {
 	const out: Record<string, string> = {};
 	for (const [k, v] of Object.entries(env)) if (v !== undefined) out[k] = v;
@@ -272,7 +272,7 @@ export function resolvePresetBinary(
 	command: string,
 	cwd: string = process.cwd(),
 	env: Record<string, string | undefined> = process.env,
-	home: string = homedir(),
+	home: string = resolveHome(),
 ): PresetBinary {
 	const path = String(env.PATH ?? "");
 	const outside = findOnPath(command, { PATH: presetPath(path, cwd, home) });

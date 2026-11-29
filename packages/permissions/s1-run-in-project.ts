@@ -68,12 +68,12 @@
  */
 
 import { lstatSync, realpathSync as nodeRealpath, readFileSync, readdirSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import { promptControlText } from "../decide/guard";
 import { decideRules } from "../decide/rules";
 import { hasDotSegment, protectedRel, relSegments } from "./s1-mv-in-project";
 import { inside } from "./s1-rm-nothing";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * realpath that also expands Windows 8.3 short names (RUNNER~1 -> runneradmin): the JS realpath
@@ -963,7 +963,7 @@ export function runInProject(command: string, cwd: string | undefined): RunInPro
 			if (d === root) break;
 		}
 		// bun also reads a global ~/.bunfig.toml (a preload there runs code).
-		for (const home of new Set([process.env.HOME, homedir()])) {
+		for (const home of new Set([process.env.HOME, resolveHome()])) {
 			if (!home || readdirSync(home).some((n) => n === "bunfig.toml" || n === ".bunfig.toml"))
 				return NO;
 		}

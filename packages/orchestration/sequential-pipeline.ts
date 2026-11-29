@@ -4,10 +4,10 @@
 // Three passes: Analyst -> Critic -> Implementer
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { getProviderManager } from "../providers";
 import { providerSupportsJsonMode } from "./local-model-detect";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -38,7 +38,7 @@ export interface RunCheckpoint {
 
 export const MAX_ANALYST_RETRIES = 2;
 
-const DEFAULT_CHECKPOINT_PATH = path.join(os.homedir(), ".8gent", "run-checkpoint.json");
+const DEFAULT_CHECKPOINT_PATH = path.join(resolveHome(), ".8gent", "run-checkpoint.json");
 
 // ── Default params ─────────────────────────────────────────────────────────
 

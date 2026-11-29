@@ -1,4 +1,5 @@
 /**
+import { resolveHome } from "../../packages/core/home.js";
  * System One: the files this session created (#3177).
  *
  * The pilot makes scratch files (`bun test > bunout.txt`) and then removes
@@ -115,7 +116,6 @@ import {
 	readdirSync,
 	realpathSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import * as path from "node:path";
 import { decideRules, maskQuotes } from "../decide/rules";
 import { inside } from "./s1-rm-nothing";
@@ -495,7 +495,7 @@ function stillDir(dir: string): boolean {
 export function watchBorn(command: string, root: string, record: CreatedFiles): () => void {
 	if (root === path.parse(root).root) return () => {};
 	try {
-		if (root === realpathSync(homedir())) return () => {};
+		if (root === realpathSync(resolveHome())) return () => {};
 	} catch {
 		return () => {};
 	}

@@ -20,7 +20,6 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Ledger, canonical } from "../goal/ledger.js";
 import { trackStatements } from "../memory/tracked-db.js";
@@ -43,6 +42,7 @@ import {
 	type ThreadView,
 	type Visibility,
 } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 const MAX_LIST_LIMIT = 200;
 const DEFAULT_LIST_LIMIT = 50;
@@ -65,7 +65,7 @@ export interface TableStoreOptions {
 
 /** Default DB path honoring EIGHT_DATA_DIR. */
 export function defaultTableDbPath(): string {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(base, "table", "table.db");
 }
 
@@ -74,7 +74,7 @@ export function defaultTableDbPath(): string {
  * state-hmac key path as the /goal ledger so verification is uniform.
  */
 export function openDefaultTableLedger(): Ledger {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return Ledger.open({
 		runId: "ledger",
 		baseDir: path.join(base, "table"),

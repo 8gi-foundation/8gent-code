@@ -1,13 +1,13 @@
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { NextResponse } from "next/server";
+import { resolveHome } from "../../../../../packages/core/home.js";
 
 export const dynamic = "force-dynamic";
 
-const SESSIONS_DIR = join(homedir(), ".8gent", "sessions");
+const SESSIONS_DIR = join(resolveHome(), ".8gent", "sessions");
 const JSONL_SUFFIX = ".jsonl";
 
 export interface SessionInfo {

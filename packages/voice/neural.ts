@@ -52,6 +52,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type NeuralEngine = "supertonic" | "kitten";
 
@@ -259,7 +260,7 @@ export function spawnAsync(
 export function defaultDeps(): NeuralDeps {
 	return {
 		env: process.env,
-		home: homedir(),
+		home: resolveHome(),
 		exists: existsSync,
 		fileSize: (p) => {
 			try {

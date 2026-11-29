@@ -6,13 +6,13 @@
  */
 
 import { existsSync } from "node:fs";
-import { arch, homedir, platform } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
 import type { TranscriptEvent, WhisperModelName } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Where we store the whisper.cpp binary */
-const WHISPER_BIN_DIR = join(homedir(), ".8gent", "bin");
+const WHISPER_BIN_DIR = join(resolveHome(), ".8gent", "bin");
 const WHISPER_BIN_NAME = "whisper-cpp";
 
 /**

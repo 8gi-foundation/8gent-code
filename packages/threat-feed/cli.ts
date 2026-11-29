@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-import * as os from "node:os";
 import * as path from "node:path";
 import { defaultOutRoot, ghToken, run } from "./index";
 import type { Severity } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 const USAGE = `usage: bun packages/threat-feed/cli.ts [--file-issues] [--min-severity LOW|MEDIUM|HIGH|CRITICAL]
   [--repo OWNER/NAME ...] [--manifest PATH] [--out DIR]
@@ -23,7 +23,7 @@ if (!["UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"].includes(sev)) {
 }
 const { report, paths, issueLog } = await run({
 	manifestPath:
-		vals("--manifest")[0] ?? path.join(os.homedir(), "8gi-governance/context/ecosystem.json"),
+		vals("--manifest")[0] ?? path.join(resolveHome(), "8gi-governance/context/ecosystem.json"),
 	outRoot: vals("--out")[0] ?? defaultOutRoot(),
 	fileIssues: flag("--file-issues"),
 	minSeverity: sev,

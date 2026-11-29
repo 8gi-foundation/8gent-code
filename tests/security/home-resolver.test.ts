@@ -30,7 +30,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, sep, relative, resolve } from "node:path";
 import { resolveHome } from "../../packages/core/home";
 import { HOMEDIR_BASELINE } from "./fixtures/homedir-baseline";
 
@@ -58,7 +58,7 @@ function walk(dir: string, out: string[]): void {
 		if (e.name === "node_modules" || e.name === ".git" || e.name === "dist" || e.name === ".next") continue;
 		const p = join(dir, e.name);
 		if (e.isDirectory()) walk(p, out);
-		else out.push(relative(REPO_ROOT, p));
+		else out.push(relative(REPO_ROOT, p).split(sep).join("/"));
 	}
 }
 

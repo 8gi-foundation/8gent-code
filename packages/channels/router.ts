@@ -1,9 +1,9 @@
 /** @8gent/channels - Channel Router */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ChannelAdapter, ChannelConfig, ChannelMessage } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 function parseSimpleYaml(raw: string): Record<string, ChannelConfig> {
 	const configs: Record<string, ChannelConfig> = {};
@@ -51,7 +51,7 @@ export class ChannelRouter {
 	readonly configs: Record<string, ChannelConfig>;
 
 	constructor(configPath?: string) {
-		const path = configPath ?? join(homedir(), ".8gent", "channels.yaml");
+		const path = configPath ?? join(resolveHome(), ".8gent", "channels.yaml");
 		this.configs = existsSync(path) ? parseSimpleYaml(readFileSync(path, "utf-8")) : {};
 	}
 

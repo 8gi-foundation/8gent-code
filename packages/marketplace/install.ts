@@ -21,10 +21,10 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { buildIntegrity } from "./integrity";
 import { readNpmTarball, writeEntries } from "./npm-tar";
+import { resolveHome } from "../../packages/core/home.js";
 
 export const LOCK_FILENAME = "8gent-packages.json";
 export const DEFAULT_REGISTRY = "https://registry.npmjs.org";
@@ -108,7 +108,7 @@ export const WELL_KNOWN = [
 
 /** ~/.8gent/packages. Throws when there is no absolute home directory, rather than guess. */
 export function defaultPackagesRoot(): string {
-	const home = os.homedir();
+	const home = resolveHome();
 	if (!home || !path.isAbsolute(home)) {
 		throw new Error(
 			`no absolute home directory (got "${home}"); refusing to pick a packages folder`,

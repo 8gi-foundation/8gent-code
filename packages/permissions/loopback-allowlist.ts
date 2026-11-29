@@ -23,8 +23,8 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -79,7 +79,7 @@ const frozen = new Map<string, ReadonlySet<number>>();
 /** Allowed loopback ports: the env list plus ~/.8gent/allow-loopback.json, read once, then frozen. */
 export function allowedLoopbackPorts(
 	env: Env = process.env,
-	home: string = homedir(),
+	home: string = resolveHome(),
 ): ReadonlySet<number> {
 	const key = `${home}\u0000${env.EIGHT_BROWSER_ALLOW_LOOPBACK ?? ""}`;
 	let ports = frozen.get(key);
@@ -94,7 +94,7 @@ export function allowedLoopbackPorts(
 export function isAllowedLoopbackUrl(
 	url: string,
 	env: Env = process.env,
-	home: string = homedir(),
+	home: string = resolveHome(),
 ): boolean {
 	let u: URL;
 	try {

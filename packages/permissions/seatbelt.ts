@@ -15,10 +15,10 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { resolveManifestFsScopes } from "./capability-manifest.js";
 import { policyScratchDir, scratchDirPath } from "./session-scratch.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -63,7 +63,7 @@ export function seatbeltBinary(): string {
 
 function homeDir(): string {
 	// Same test hook as path-guard / capability-manifest.
-	return process.env.EIGHT_FAKE_HOME || os.homedir();
+	return process.env.EIGHT_FAKE_HOME || resolveHome();
 }
 
 /**

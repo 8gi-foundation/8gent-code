@@ -40,6 +40,7 @@ import {
 	type SidecarSpawnSpec,
 } from "./jsonrpc-client.js";
 import { resolveVideoPath, sniffIsVideo } from "./video-path.js";
+import { resolveHome } from "../../../packages/core/home.js";
 
 // ---------------------------------------------------------------------------
 // Public tool API
@@ -72,7 +73,7 @@ export interface ExtractVideoDeps {
 	cwd?: string;
 	/** Bypass the capability gate (tests provide their own fake sidecar). */
 	skipCapabilityCheck?: boolean;
-	/** Base dir for the capability check's venv/config lookup. Default: homedir().
+	/** Base dir for the capability check's venv/config lookup. Default: resolveHome().
 	 * Tests point this at empty state to exercise the not-installed path. */
 	home?: string;
 	/** Progress sink for per-window chunk progress (spec §8). */
@@ -316,14 +317,13 @@ async function runIngest(
 	}
 
 	const { Database } = await import("bun:sqlite");
-	const os = await import("node:os");
 	const path = await import("node:path");
 	const fs = await import("node:fs");
 	const { KnowledgeGraph } = await import("@8gent/memory");
 	const { ingestVideoToGraph } = await import("@8gent/memory/video-extractor");
 
 	const dbPath = path.join(
-		process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
+		process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"),
 		"memory",
 		"memory.db",
 	);

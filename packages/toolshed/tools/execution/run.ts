@@ -18,11 +18,11 @@
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { policyScratchDir, saveScratchOverflow } from "../../../permissions/session-scratch";
 import type { ExecutionContext } from "../../../types";
 import { registerTool } from "../../registry/register";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 // ============================================
 // Built-in Commands Registry
@@ -485,7 +485,7 @@ registerBuiltin({
 				};
 			case "skills":
 				try {
-					const indexPath = path.join(os.homedir(), ".8gent", "skills", ".index.json");
+					const indexPath = path.join(resolveHome(), ".8gent", "skills", ".index.json");
 					if (fs.existsSync(indexPath)) {
 						const index = JSON.parse(fs.readFileSync(indexPath, "utf-8"));
 						const lines = [

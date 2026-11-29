@@ -31,10 +31,10 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Availability, RenderBackend, RenderSession, RenderSize } from "./backend";
+import { resolveHome } from "../../packages/core/home.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -53,7 +53,7 @@ const SYSTEM_CANDIDATES = [
 ];
 
 /** True for a path inside a macOS applications folder, the user's own apps. */
-export function isUserGuiApp(p: string, home: string = homedir()): boolean {
+export function isUserGuiApp(p: string, home: string = resolveHome()): boolean {
 	return p.startsWith("/Applications/") || p.startsWith(`${join(home, "Applications")}/`);
 }
 
@@ -62,7 +62,7 @@ export function isUserGuiApp(p: string, home: string = homedir()): boolean {
  * Puppeteer's chrome-headless-shell. They are built with no window-server dependency. Full
  * Chromium.app bundles in those caches are not listed: they register with LaunchServices.
  */
-export function cachedHeadlessShells(home: string = homedir()): string[] {
+export function cachedHeadlessShells(home: string = resolveHome()): string[] {
 	const shell = (d: string, dirs: string[], bin: string) => dirs.map((x) => join(d, x, bin));
 	const roots: Array<[string, RegExp, (dir: string) => string[]]> = [
 		[
@@ -136,7 +136,7 @@ export interface ChromeOptions {
 	allowNetwork?: boolean;
 }
 
-export function findChrome(env: Env = process.env, home: string = homedir()): string | null {
+export function findChrome(env: Env = process.env, home: string = resolveHome()): string | null {
 	const override = (env.EIGHT_CHROME_PATH ?? env.EIGHT_CHROME_BIN)?.trim();
 	if (override) return existsSync(override) ? override : null;
 	return (

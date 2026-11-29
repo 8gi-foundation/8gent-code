@@ -17,6 +17,7 @@ import Gradient from "ink-gradient";
 import SelectInput from "ink-select-input";
 import Spinner from "ink-spinner";
 import React, { useState, useEffect } from "react";
+import { resolveHome } from "../packages/core/home.js";
 
 const execAsync = promisify(exec);
 
@@ -452,7 +453,7 @@ const InstallerApp = () => {
 	};
 
 	const saveConfig = async () => {
-		const configDir = path.join(os.homedir(), ".8gent");
+		const configDir = path.join(resolveHome(), ".8gent");
 		const configPath = path.join(configDir, "config.json");
 
 		if (!fs.existsSync(configDir)) {

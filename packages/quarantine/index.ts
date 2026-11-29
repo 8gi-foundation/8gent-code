@@ -16,10 +16,10 @@
 
 import { execSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type AbstractedSkill, abstractSkill } from "./abstractor.js";
 import { type ScanResult, type Verdict, scanSkill } from "./scanner/security-scanner.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================================================
 // Types
@@ -56,7 +56,7 @@ export class QuarantineManager {
 
 	constructor(config?: Partial<QuarantineConfig>) {
 		this.config = {
-			quarantineDir: config?.quarantineDir || path.join(os.homedir(), ".8gent", "quarantine"),
+			quarantineDir: config?.quarantineDir || path.join(resolveHome(), ".8gent", "quarantine"),
 			autoReject: config?.autoReject ?? true,
 			autoApprove: config?.autoApprove ?? false, // Default: require human review
 			maxPendingDays: config?.maxPendingDays ?? 30,
@@ -239,7 +239,7 @@ export class QuarantineManager {
 		}
 
 		const approvedDir = path.join(this.config.quarantineDir, "approved", id);
-		const skillsDir = path.join(os.homedir(), ".8gent", "skills");
+		const skillsDir = path.join(resolveHome(), ".8gent", "skills");
 
 		// Ensure skills directory exists
 		if (!fs.existsSync(skillsDir)) {
@@ -408,7 +408,7 @@ export class QuarantineManager {
 
 			case "local": {
 				// Copy local directory. fs, not a shell: no quoting to escape and it runs on Windows too.
-				const realSource = source.startsWith("~") ? os.homedir() + source.slice(1) : source;
+				const realSource = source.startsWith("~") ? resolveHome() + source.slice(1) : source;
 				fs.cpSync(realSource, path.join(targetDir, "source"), {
 					recursive: true,
 					verbatimSymlinks: true,

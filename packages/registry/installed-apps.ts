@@ -12,8 +12,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface InstalledAppRow {
 	name: string;
@@ -29,7 +29,7 @@ interface Store {
 }
 
 export function installedAppsStorePath(): string {
-	const dir = process.env.EIGHTGENT_APPS_DIR || path.join(os.homedir(), ".8gent", "apps");
+	const dir = process.env.EIGHTGENT_APPS_DIR || path.join(resolveHome(), ".8gent", "apps");
 	return path.join(dir, "installed.json");
 }
 

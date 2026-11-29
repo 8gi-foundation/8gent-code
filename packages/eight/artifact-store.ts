@@ -12,12 +12,12 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 // Import validatePath directly from the path-guard module rather than the
 // permissions barrel. The barrel pulls in policy-engine which transitively
 // depends on `yaml`; for a tool-result hot path we want zero extra deps.
 import { validatePath } from "../permissions/path-guard";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ---- Public types --------------------------------------------------------
 
@@ -35,7 +35,7 @@ const PREVIEW_BYTES = 1024;
 // ---- Helpers -------------------------------------------------------------
 
 function defaultDataDir(): string {
-	return path.join(os.homedir(), ".8gent", "artifacts");
+	return path.join(resolveHome(), ".8gent", "artifacts");
 }
 
 function thresholdFromEnv(fallback: number): number {

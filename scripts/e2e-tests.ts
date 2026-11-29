@@ -13,8 +13,8 @@
 import { safeBunFlags } from "../packages/core/bun-flags";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../packages/core/home.js";
 
 // ============================================
 // Config
@@ -485,7 +485,7 @@ async function runTests(): Promise<void> {
 	console.log("=".repeat(60));
 
 	// Write results to file for CI consumption
-	const outPath = path.join(os.homedir(), ".8gent", "e2e-results.json");
+	const outPath = path.join(resolveHome(), ".8gent", "e2e-results.json");
 	fs.mkdirSync(path.dirname(outPath), { recursive: true });
 	fs.writeFileSync(
 		outPath,

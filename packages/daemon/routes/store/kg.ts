@@ -18,7 +18,6 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { scrub } from "../../../eight/secret-scanner";
 import { getEmbeddingProvider } from "../../../memory/embeddings";
@@ -27,6 +26,7 @@ import type { Memory, MemoryScope, WorkingMemory } from "../../../memory/types";
 import { logKgOp } from "./audit";
 import { JSONRPC_BLOCKED, JsonRpcError, type JsonRpcContext, type JsonRpcHandler } from "./jsonrpc";
 import { classifySensitivePath } from "./sensitive";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 // ── Store ─────────────────────────────────────────────────────────────
 
@@ -35,7 +35,7 @@ let _storePath: string | null = null;
 
 function defaultDbPath(): string {
 	const dir = path.join(
-		process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
+		process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"),
 		"memory",
 	);
 	if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });

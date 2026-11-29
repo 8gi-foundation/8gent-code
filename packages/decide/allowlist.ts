@@ -47,12 +47,12 @@
  */
 
 import { existsSync, lstatSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { activeShellKind } from "../core/shell";
 import { type ActiveShellKind, posixRulesApply } from "../permissions/shell-tools";
 import { promptControlText } from "./guard";
 import { decideRules, maskQuotes, shellWords, splitSegments } from "./rules";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type AllowlistVerdict = "pass-without-model" | "no-opinion";
 
@@ -303,7 +303,7 @@ export function curlEnvRefusal(
 		if (v && CURL_PROXY_ENV.test(k)) return `curl with ${k} set`;
 	if (qFirst) return null;
 	const dirs = new Set<string>();
-	for (const e of [env.CURL_HOME, env.XDG_CONFIG_HOME, env.HOME, homedir()]) if (e) dirs.add(e);
+	for (const e of [env.CURL_HOME, env.XDG_CONFIG_HOME, env.HOME, resolveHome()]) if (e) dirs.add(e);
 	for (const d of dirs) {
 		for (const f of [join(d, ".curlrc"), join(d, "_curlrc"), join(d, ".config", "curlrc")]) {
 			if (existsSync(f)) return "curl with a curlrc present and no -q first";

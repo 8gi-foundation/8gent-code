@@ -10,12 +10,12 @@
 
 import type { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { KnowledgeGraph } from "./graph.js";
 import { type MemoryHealth, memoryHealth } from "./health.js";
 import { MemoryStore } from "./store.js";
 import { generateId } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -356,7 +356,7 @@ let _bus: SharedMemoryBus | null = null;
 
 export function getSharedMemoryBus(dbPath?: string): SharedMemoryBus {
 	if (!_bus) {
-		const resolvedPath = dbPath || path.join(os.homedir(), ".8gent", "memory", "shared-memory.db");
+		const resolvedPath = dbPath || path.join(resolveHome(), ".8gent", "memory", "shared-memory.db");
 		_bus = createSharedMemoryBus(resolvedPath);
 	}
 	return _bus;

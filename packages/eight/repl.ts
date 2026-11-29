@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
 import { getHookManager } from "../hooks";
@@ -24,10 +23,11 @@ import { formatTaskOutput, formatTaskStatus, getBackgroundTaskManager } from "..
 import { Agent } from "./agent";
 import { REPL_RUNTIME_DOWN_LINES } from "./local-runtime-hint";
 import type { AgentConfig } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 export async function startREPL(config?: Partial<AgentConfig>) {
 	// Load config from file
-	const configPath = path.join(os.homedir(), ".8gent", "config.json");
+	const configPath = path.join(resolveHome(), ".8gent", "config.json");
 	let savedConfig: Partial<AgentConfig> = {};
 
 	if (fs.existsSync(configPath)) {
@@ -689,8 +689,8 @@ async function handlePlanCommands(trimmed: string, agent: Agent): Promise<boolea
 	}
 
 	if (trimmed === "/nightly") {
-		const nightlyLog = path.join(os.homedir(), ".8gent", "nightly.log");
-		const dreamsLog = path.join(os.homedir(), ".8gent", "dreams.log");
+		const nightlyLog = path.join(resolveHome(), ".8gent", "nightly.log");
+		const dreamsLog = path.join(resolveHome(), ".8gent", "dreams.log");
 
 		console.log("\n\x1b[36m8gent Nightly Training Status:\x1b[0m\n");
 
@@ -974,7 +974,7 @@ async function handleVoiceCommands(trimmed: string): Promise<boolean> {
 
 function handlePersonalCommands(trimmed: string): boolean {
 	if (trimmed === "/personal" || trimmed === "/personal status") {
-		const loraDir = path.join(os.homedir(), ".8gent", "personal-lora");
+		const loraDir = path.join(resolveHome(), ".8gent", "personal-lora");
 		const metaPath = path.join(loraDir, "meta.json");
 
 		if (!fs.existsSync(loraDir) || !fs.existsSync(metaPath)) {
@@ -1005,7 +1005,7 @@ function handlePersonalCommands(trimmed: string): boolean {
 	}
 
 	if (trimmed === "/personal reset") {
-		const loraDir = path.join(os.homedir(), ".8gent", "personal-lora");
+		const loraDir = path.join(resolveHome(), ".8gent", "personal-lora");
 		if (fs.existsSync(loraDir)) {
 			fs.rmSync(loraDir, { recursive: true, force: true });
 			console.log("\x1b[32mPersonal LoRA reset. Reverted to base Eight.\x1b[0m");

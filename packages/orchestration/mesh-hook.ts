@@ -19,11 +19,11 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { AgentMesh, joinMesh } from "./agent-mesh";
+import { resolveHome } from "../../packages/core/home.js";
 
-const STATE_DIR = join(homedir(), ".8gent", "mesh");
+const STATE_DIR = join(resolveHome(), ".8gent", "mesh");
 const MY_STATE = join(STATE_DIR, `hook-${process.ppid}.json`);
 
 const command = process.argv[2] || "register";

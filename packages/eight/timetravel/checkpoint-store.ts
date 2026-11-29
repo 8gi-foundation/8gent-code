@@ -22,8 +22,8 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../../packages/core/home.js";
 
 // ---- Public types --------------------------------------------------------
 
@@ -72,7 +72,7 @@ function defaultDataDir(): string {
 	// EIGHT_TIMETRAVEL_DIR relocates the store (tests, ops, shared volumes).
 	const override = process.env.EIGHT_TIMETRAVEL_DIR;
 	if (override && override.trim() !== "") return override;
-	return path.join(os.homedir(), ".8gent", "timetravel");
+	return path.join(resolveHome(), ".8gent", "timetravel");
 }
 
 function sha256Hex(input: string): string {

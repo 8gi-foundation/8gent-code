@@ -7,11 +7,11 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { BotMemoryData, ConversationEntry, Learning, RepoEntry } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
-const DEFAULT_MEMORY_PATH = join(homedir(), ".8gent", "bot-memory.json");
+const DEFAULT_MEMORY_PATH = join(resolveHome(), ".8gent", "bot-memory.json");
 const MAX_CONVERSATIONS_PER_CHAT = 200;
 const MAX_LEARNINGS = 500;
 

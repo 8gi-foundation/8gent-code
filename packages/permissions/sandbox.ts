@@ -32,6 +32,7 @@ export type {
 	SandboxOptions,
 	SandboxResult,
 } from "./sandbox-types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Detection
@@ -41,7 +42,7 @@ export type {
 function safeEnv(extra: Record<string, string> = {}): Record<string, string> {
 	return {
 		PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-		HOME: process.env.HOME ?? os.homedir(),
+		HOME: process.env.HOME ?? resolveHome(),
 		TMPDIR: os.tmpdir(),
 		...extra,
 	};

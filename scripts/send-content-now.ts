@@ -2,6 +2,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveHome } from "../packages/core/home.js";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
@@ -46,10 +47,9 @@ async function sendAudio(text: string, label: string) {
 	}
 }
 
-const os = await import("node:os");
 const content = readFileSync(
 	join(
-		os.default.homedir(),
+		resolveHome(),
 		"personal-os/content/daily-posts/2026-03-20/2026-03-20-day1-launch.md",
 	),
 	"utf-8",

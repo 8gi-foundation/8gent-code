@@ -28,12 +28,12 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { redact } from "../memory/redact";
 import { containsSecret } from "../permissions/goal-secret-scrub";
 import { anonymize, containsPii } from "../permissions/pii-anonymizer";
 import type { GrpoPair } from "./pair-adapter";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** One line of the LiveDemo ledger, as written by livedemo.py. */
 export interface LiveDemoEntry {
@@ -324,9 +324,9 @@ export class LessonCollector {
 		this.lessonsPath = join(this.trainingDir, "lessons.jsonl");
 		this.optedIn = enabled;
 		this.liveDemoLedgerPath =
-			sources.liveDemoLedgerPath ?? join(homedir(), ".8gent", "livedemo-ledger.jsonl");
+			sources.liveDemoLedgerPath ?? join(resolveHome(), ".8gent", "livedemo-ledger.jsonl");
 		this.selfHealReportsDir =
-			sources.selfHealReportsDir ?? join(homedir(), ".8gent", "self-heal", "reports");
+			sources.selfHealReportsDir ?? join(resolveHome(), ".8gent", "self-heal", "reports");
 	}
 
 	/** Whether lesson feeds are opted in. */

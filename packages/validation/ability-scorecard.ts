@@ -8,8 +8,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -75,7 +75,7 @@ export const ABILITY_METRIC_DESCRIPTIONS: Record<AbilityName, string> = {
 // Tracker
 // ---------------------------------------------------------------------------
 
-const SCORECARDS_DIR = join(homedir(), ".8gent", "scorecards");
+const SCORECARDS_DIR = join(resolveHome(), ".8gent", "scorecards");
 
 export class AbilityScorecardTracker {
 	private metrics: AbilityMetric[] = [];

@@ -19,12 +19,12 @@
 
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { homedir, release } from "node:os";
 import { join, resolve } from "node:path";
+import { resolveHome } from "../packages/core/home.js";
 
 const BRIDGE_SOURCE_DIR = resolve(import.meta.dir, "..", "bin", "apple-foundation-bridge");
 const BUILD_BINARY = join(BRIDGE_SOURCE_DIR, ".build", "release", "AppleFoundationBridge");
-const INSTALL_DIR = join(homedir(), ".8gent", "bin");
+const INSTALL_DIR = join(resolveHome(), ".8gent", "bin");
 const INSTALL_PATH = join(INSTALL_DIR, "apple-foundation-bridge");
 
 function log(msg: string) {

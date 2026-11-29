@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { CommandResult } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -80,7 +81,7 @@ const MAX_PROCESS_LIST = 50;
 // ============================================
 
 function getSafeListPath(): string {
-	const dataDir = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const dataDir = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(dataDir, "safe-apps.json");
 }
 

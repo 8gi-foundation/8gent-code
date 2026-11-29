@@ -12,6 +12,7 @@ import { CLOUD_METADATA_REFUSAL, findPayloads, networkUse, stripPrefix } from ".
 import { findMetadataHost } from "./metadata-hosts";
 import { tokenize } from "./src/workspace-boundary";
 import { resetStructuralBudget, structuralForms } from "./structural-spellings";
+import { resolveHome } from "../../packages/core/home.js";
 
 const MAX_DEPTH = 6;
 
@@ -106,7 +107,7 @@ function homePaths(): string[] {
 	const out = new Set<string>();
 	let home = "";
 	try {
-		home = os.homedir();
+		home = resolveHome();
 	} catch {
 		return [];
 	}
