@@ -301,7 +301,10 @@ def sc(*a):
 class RA(C.Structure):
     _fields_ = [("fs", C.c_uint64)]
 class PB(C.Structure):
-    _pack_ = 1
+    # No _pack_: Python 3.14 deprecates it without an explicit _layout_, and the
+    # warning went to stderr where the read-boundary tests assert their output.
+    # The kernel copies exactly the 12 bytes this struct carries (u64 access,
+    # s32 fd at offset 8), which natural alignment already gives.
     _fields_ = [("access", C.c_uint64), ("fd", C.c_int32)]
 RF, RD, RMD, RMF, REF = 4, 8, 16, 32, 1 << 13
 OP = getattr(os, "O_PATH", 0o10000000)

@@ -98,7 +98,7 @@ describe("run_command: a command that reads stdin returns at once (#309)", () =>
 describe("run_command: a command past its limit is stopped (#309)", () => {
 	test("text path: the model is told, and no process in the group survives", async () => {
 		const pidFile = path.join(project, "sleeper.pid");
-		const out = await text(`sh -c 'sleep 30 & echo $! > ${pidFile}; wait'`, 1);
+		const out = await text(`sh -c 'sleep 30 & echo $! > "${pidFile}"; wait'`, 1);
 		expect(out).toStartWith("TIMEOUT after 1s");
 		expect(out).toContain("the command was stopped");
 		const sleeper = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
