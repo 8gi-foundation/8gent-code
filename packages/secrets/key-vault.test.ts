@@ -59,7 +59,8 @@ function fakeRun() {
 	return { run, calls };
 }
 
-describe("OS keychain backends", () => {
+// POSIX only: an unreadable file is made by chmod 000, which Windows does not have.
+describe.skipIf(process.platform === "win32")("OS keychain backends", () => {
 	test("macOS: key travels on stdin, never in argv", () => {
 		const { run, calls } = fakeRun();
 		const b = new MacKeychainBackend(run);
@@ -79,7 +80,7 @@ describe("OS keychain backends", () => {
 	});
 });
 
-describe("vault facade", () => {
+describe.skipIf(process.platform === "win32")("vault facade", () => {
 	test("keychain failure falls back to the file vault and the key still resolves", () => {
 		const failing = new MacKeychainBackend(() => ({ ok: false, stdout: "" }));
 		const file = new FileKeyBackend(path.join(dir, "vault.enc"));
@@ -109,7 +110,7 @@ describe("vault facade", () => {
 	});
 });
 
-describe("masking", () => {
+describe.skipIf(process.platform === "win32")("masking", () => {
 	test("maskKey renders only bullets", () => {
 		expect(maskKey(KEY)).toBe("•".repeat(KEY.length));
 		expect(maskKey(KEY)).not.toContain("h");
@@ -118,7 +119,7 @@ describe("masking", () => {
 	});
 });
 
-describe("file modes", () => {
+describe.skipIf(process.platform === "win32")("file modes", () => {
 	test("file vault is created 0600 and a loose existing file is re-chmodded to 0600", () => {
 		const p = path.join(dir, "vault.enc");
 		const file = new FileKeyBackend(p);
@@ -130,7 +131,7 @@ describe("file modes", () => {
 	});
 });
 
-describe("per-user isolation", () => {
+describe.skipIf(process.platform === "win32")("per-user isolation", () => {
 	function useFile() {
 		const file = new FileKeyBackend(path.join(dir, "vault.enc"));
 		resetKeyVault({ primary: file, file });
@@ -184,7 +185,7 @@ describe("per-user isolation", () => {
 	});
 });
 
-describe("unreadable file vault fails loudly", () => {
+describe.skipIf(process.platform === "win32")("unreadable file vault fails loudly", () => {
 	const corrupt = "{ not json, but maybe holds real entries";
 
 	test("an unreadable vault throws, is left byte-identical, and a private copy is kept", () => {
@@ -259,7 +260,7 @@ describe("unreadable file vault fails loudly", () => {
 	});
 });
 
-describe("keychain index and account hygiene", () => {
+describe.skipIf(process.platform === "win32")("keychain index and account hygiene", () => {
 	test("each owner has its own index: one owner's list never names another's keys", () => {
 		const { run, calls } = fakeRun();
 		const b = new MacKeychainBackend(run);

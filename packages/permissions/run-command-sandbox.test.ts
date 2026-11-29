@@ -66,7 +66,8 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
 	}
 }
 
-describe("protected set", () => {
+// POSIX only: the read denial is bwrap's tmpfs, which is Linux only.
+describe.skipIf(process.platform === "win32")("protected set", () => {
 	test("covers startup code, secrets, audit and session records under ~/.8gent", () => {
 		withEnv(
 			{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
@@ -153,7 +154,7 @@ describe("protected set", () => {
 	});
 });
 
-describe("security env snapshot", () => {
+describe.skipIf(process.platform === "win32")("security env snapshot", () => {
 	test("a key any .env file declares is ignored, whatever its value; others kept", () => {
 		const snap = snapshotSecurityEnv(
 			{ EIGHT_SEATBELT: "0", EIGHT_DATA_DIR: "/d", EIGHT_HOME: "/e" },
@@ -269,7 +270,7 @@ describe("security env snapshot", () => {
 	});
 });
 
-describe("seatbelt profile", () => {
+describe.skipIf(process.platform === "win32")("seatbelt profile", () => {
 	const p = {
 		roots: ["/h/.8gent"],
 		files: ["/h/.8gent/hooks.yaml"],
@@ -314,7 +315,7 @@ describe("seatbelt profile", () => {
 	});
 });
 
-describe("wrapping", () => {
+describe.skipIf(process.platform === "win32")("wrapping", () => {
 	test("EIGHT_SEATBELT=0 leaves the command unwrapped", () => {
 		withEnv({ EIGHT_SEATBELT: "0" }, () => {
 			expect(wrapRunCommand("echo hi")).toBe("echo hi");
@@ -696,7 +697,9 @@ test("update-resume.json (the /update relaunch record) is a protected data file"
 	expect(PROTECTED_DATA_FILES).toContain("update-resume.json");
 });
 
-test("skills-trust.json (#4125 project skill pins) is protected and denied by the profile", () => {
+// POSIX only: the PROFILE is a Linux sandbox artifact and holds POSIX
+// paths by design, so its spelling is not the platform spelling.
+test.skipIf(process.platform === "win32")("skills-trust.json (#4125 project skill pins) is protected and denied by the profile", () => {
 	expect(PROTECTED_DATA_FILES).toContain("skills-trust.json");
 	withEnv(
 		{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },

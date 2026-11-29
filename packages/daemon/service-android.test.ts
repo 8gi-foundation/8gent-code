@@ -40,7 +40,8 @@ const termux: ServiceContext = {
 };
 const SV_DIR = `${PREFIX}/var/service/com.8gent.daemon`;
 
-describe("platform gate", () => {
+// POSIX only: Termux is Android, and a fake sv on PATH is a POSIX supervisor, not a Windows one.
+describe.skipIf(process.platform === "win32")("platform gate", () => {
 	test("android is a supported service platform, by platform name or by Termux markers", () => {
 		expect(servicePlatform("android", {})).toBe("android");
 		expect(servicePlatform("linux", { TERMUX_VERSION: "0.118.3" })).toBe("android");
@@ -58,7 +59,7 @@ describe("platform gate", () => {
 	});
 });
 
-describe("hostContext on Termux", () => {
+describe.skipIf(process.platform === "win32")("hostContext on Termux", () => {
 	const keys = ["TERMUX_VERSION", "PREFIX", "HOME"] as const;
 	const saved: Record<string, string | undefined> = {};
 	beforeEach(() => {
@@ -81,7 +82,7 @@ describe("hostContext on Termux", () => {
 	});
 });
 
-describe("termux-services plan", () => {
+describe.skipIf(process.platform === "win32")("termux-services plan", () => {
 	test("run script: cd home, exec the program, console to a log, every word single-quoted", () => {
 		const s = termuxRunScript({
 			...termux,
@@ -142,7 +143,7 @@ exec '/p/node' '/a b/cli.js' 'it'\\''s' 'daemon' 'run' >>'/data/data/com.termux/
 	});
 });
 
-describe("without termux-services", () => {
+describe.skipIf(process.platform === "win32")("without termux-services", () => {
 	let savedPath: string | undefined;
 	let empty: string;
 	beforeEach(() => {
@@ -194,7 +195,7 @@ describe("without termux-services", () => {
 	);
 });
 
-describe("with a termux-services supervisor (a fake `sv` on PATH)", () => {
+describe.skipIf(process.platform === "win32")("with a termux-services supervisor (a fake `sv` on PATH)", () => {
 	let savedPath: string | undefined;
 	let root: string;
 	let ctx: ServiceContext;
@@ -261,7 +262,7 @@ exit 0
 	});
 });
 
-describe("the environment cannot steer the run script or the uninstall (8SO review)", () => {
+describe.skipIf(process.platform === "win32")("the environment cannot steer the run script or the uninstall (8SO review)", () => {
 	const envKeys = ["TERMUX_VERSION", "PREFIX", "HOME"] as const;
 	const saved: Record<string, string | undefined> = {};
 	beforeEach(() => {
@@ -307,7 +308,7 @@ describe("the environment cannot steer the run script or the uninstall (8SO revi
 		expect(() => hostContext(["node", "cli.js", "daemon", "run"])).toThrow(/HOME/);
 	});
 
-	describe("uninstall removes the service directory and nothing else", () => {
+	describe.skipIf(process.platform === "win32")("uninstall removes the service directory and nothing else", () => {
 		let root: string;
 		beforeEach(() => {
 			root = mkdtempSync(path.join(tmpdir(), "termux-rm-"));
