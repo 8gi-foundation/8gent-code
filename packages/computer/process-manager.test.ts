@@ -8,14 +8,26 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { quitByName } from "./process-manager";
 
 const dir = mkdtempSync(join(tmpdir(), "quit-by-name-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/**
+ * True when the OS lists a process under exactly this name: the same listing the
+ * product matches against, so the test waits for what the product will see.
+ */
+const isListed = (name: string): boolean =>
+	execFileSync("ps", ["-axo", "pid=,comm="], { encoding: "utf-8" })
+		.split("\n")
+		.some((line) => {
+			const m = line.match(/^\s*\d+\s+(.+?)\s*$/);
+			return m !== null && basename(m[1]) === name;
+		});
 
 describe("quitByName never reaches a shell", () => {
 	const cases: [string, (marker: string) => string][] = [
@@ -71,8 +83,10 @@ describe("quitByName quits the exact running process", () => {
 			const exited = new Promise<NodeJS.Signals | null>((resolve) =>
 				child?.on("exit", (_code, signal) => resolve(signal)),
 			);
-			// Wait until ps can see it.
-			await new Promise((r) => setTimeout(r, 200));
+			// Wait until ps can see it: the fork and the exec take a moment, and a
+			// loaded runner is slower still. A real wait, the condition is the OS.
+			for (let i = 0; i < 100 && !isListed(name); i++) await Bun.sleep(100);
+			expect(isListed(name)).toBe(true);
 
 			// A prefix of the name is not a match: exact names only.
 			expect(quitByName(name.slice(0, -1)).ok).toBe(false);

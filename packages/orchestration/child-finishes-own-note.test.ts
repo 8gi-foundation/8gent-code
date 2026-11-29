@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "b
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realEightBarrel } from "../../tests/eight-barrel";
 
 type Events = {
 	onToolEnd?: (e: { toolName: string; success: boolean; args: { path: string } }) => void;
@@ -54,13 +55,14 @@ class FakeAgent {
 	}
 }
 
-// bun's mock.module is process-wide and outlives this file. Keep a plain copy of
-// the real exports and put them back in afterAll, so files that run later in the
-// same process get the real Agent (#294).
-const eightBefore = { ...((await import("../eight")) as Record<string, unknown>) };
+// bun's mock.module is process-wide and outlives this file. Put the real barrel
+// back in afterAll, so files that run later in the same process get the real Agent
+// (#294). The copy comes from the shared snapshot, which was taken before any file
+// mocked the barrel: a copy taken here would be this fake whenever another file
+// mocked it first.
 mock.module("../eight", () => ({ Agent: FakeAgent }));
 afterAll(() => {
-	mock.module("../eight", () => eightBefore);
+	mock.module("../eight", () => realEightBarrel);
 });
 
 const { AgentPool } = await import("./index");

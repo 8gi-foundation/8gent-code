@@ -448,6 +448,9 @@ describe("the llama.cpp path (#4906)", () => {
 			},
 			llama: {
 				enabled: enabled ?? true,
+				// A device with room for the judge, whatever machine runs the test: the
+				// real RAM would decide the outcome (below 12 GiB there is no judge).
+				totalRamBytes: () => 64 * 2 ** 30,
 				existing: () => existing ?? null,
 				ensureBinary: async () => {
 					calls.binary++;
@@ -612,6 +615,8 @@ describe("first launch defers the judge question to the running TUI (#4909 regre
 			},
 			llama: {
 				enabled: true,
+				// A device with room for the judge, whatever machine runs the test.
+				totalRamBytes: () => 64 * 2 ** 30,
 				existing: () => null,
 				ensureBinary: async () => {
 					throw new Error("launch must not fetch llama-server");
@@ -683,6 +688,8 @@ describe("first launch defers the judge question to the running TUI (#4909 regre
 			readChoice: () => "declined",
 			llama: {
 				enabled: true,
+				// A device with room for the judge, whatever machine runs the test.
+				totalRamBytes: () => 64 * 2 ** 30,
 				existing: () => null,
 				ensureBinary: async () => ({ ok: true, bin: "/b/llama-server", source: "fetched" }),
 				ensureModel: async () => ({ ok: true, path: "/m/j.gguf" }),

@@ -34,6 +34,7 @@ import {
 	osReadRules,
 	ownPrivateFilters,
 	protectedRunCommandPaths,
+	runCommandSandboxStatus,
 	snapshotSecurityEnv,
 	wrapRunCommand,
 } from "./run-command-sandbox";
@@ -488,6 +489,12 @@ test("the live suite runs where it is required", () => {
 const run = (root: string, command: string) =>
 	new ToolExecutor(root).execute("run_command", { command }) as Promise<string>;
 
+/** bwrap is the write boundary wherever the host has it: the keys/ folders are covered. */
+const bwrapInUse = () => {
+	const status = runCommandSandboxStatus();
+	return status.applied && status.mechanism === "bwrap";
+};
+
 // Runs on any POSIX host, sandboxed or not: the gaps are real on the shipping path. With the flag
 // off, run_command reads the planted secret, so the refusals below are the kernel rule's doing.
 describe.if(process.platform !== "win32")(
@@ -502,10 +509,15 @@ describe.if(process.platform !== "win32")(
 				expect(await run(home, command)).toMatch(/PRIVATE-KEY|MEMORY-DB/);
 			});
 		// No text check stops it. Where Seatbelt applies, the #4132 rule already shuts the key.
+		// Where bwrap applies (the write boundary), the keys/ folder is covered by an
+		// empty tmpfs, so the OS shuts the key instead: the product still stops nothing.
 		test(`rooted at home: ${SIGNING_KEY_GAP}`, async () => {
 			const out = await run(home, SIGNING_KEY_GAP);
 			if (canApplySeatbelt()) expectKernelRefusal(out);
-			else expect(out).toContain("SIGNING-KEY");
+			else if (bwrapInUse()) {
+				expect(out).not.toContain("[BLOCKED]");
+				expect(out).toMatch(/No such file|FileNotFoundError|Permission denied|PermissionError/);
+			} else expect(out).toContain("SIGNING-KEY");
 		});
 	},
 );

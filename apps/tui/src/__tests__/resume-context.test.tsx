@@ -33,7 +33,7 @@ for (const mode of ["boot", "picker"] as const) {
 				const screen = String(events.find((e) => e.phase === "picker")?.screen);
 				expect(screen).toContain("Add a clamp helper and");
 				expect(screen).not.toContain("untitled resumeprobe1");
-				// 2024-03-01 is hundreds of days back: shown in days, not minutes.
+				// The seeded session is 200 days back: shown in days, not minutes.
 				expect(screen).toMatch(/4 msgs\s+\d{3,}d/);
 			}
 		} finally {
