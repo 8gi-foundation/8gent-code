@@ -43,12 +43,21 @@ jobs:
 
       # The gate runs the BASE ref's script and rows, so a PR cannot weaken its own check. The head's
       # copy is used only when the base has no script yet (the PR that introduces it); the step says which.
+      #
+      # The trees are materialised here, not by the script: the script archives the two directories it
+      # knew about, but packages/permissions/src/workspace-boundary.ts imports
+      # ../../eight/harness/child-env, so the archived tree could not even be imported (#380). Giving
+      # the script a tree that holds every file under packages/ means the tree it compares is the one
+      # the code can actually reach.
       - name: Grid against the PR base
         shell: bash
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: |
+          mkdir -p "$RUNNER_TEMP/head-tree" "$RUNNER_TEMP/base-tree"
+          git archive "$HEAD_SHA" -- packages | tar -x -C "$RUNNER_TEMP/head-tree"
+          git archive "origin/$BASE_REF" -- packages | tar -x -C "$RUNNER_TEMP/base-tree"
           if git cat-file -e "origin/$BASE_REF:scripts/permissions-grid.ts" 2>/dev/null; then
             mkdir -p "$RUNNER_TEMP/base"
             git archive "origin/$BASE_REF" scripts/permissions-grid.ts scripts/permissions-grid-isolate.ts scripts/permissions-grid.rows.json | tar -x -C "$RUNNER_TEMP/base"
@@ -56,10 +65,11 @@ jobs:
             # cwd is the base copy, so a bunfig.toml in the PR is never read; git finds the repo by GIT_DIR
             cd "$RUNNER_TEMP/base"
             export GIT_DIR="$GITHUB_WORKSPACE/.git"
+            bun scripts/permissions-grid.ts --pr-head "$RUNNER_TEMP/head-tree" --base "$RUNNER_TEMP/base-tree" | tee -a "$RUNNER_TEMP/grid.out"
           else
             echo "grid script: from the PR head (the base has none yet)" | tee -a "$RUNNER_TEMP/grid.out"
+            bun scripts/permissions-grid.ts --pr-head "$HEAD_SHA" --base "origin/$BASE_REF" | tee -a "$RUNNER_TEMP/grid.out"
           fi
-          bun scripts/permissions-grid.ts --pr-head "$HEAD_SHA" --base "origin/$BASE_REF" | tee -a "$RUNNER_TEMP/grid.out"
 
       # Readable from the job summary without the log host.
       - name: Probe isolation and counts to the summary
