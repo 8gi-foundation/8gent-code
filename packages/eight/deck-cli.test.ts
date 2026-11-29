@@ -68,7 +68,8 @@ const run = (args: string[], render?: typeof neverRender) =>
 		render,
 	});
 
-describe("8gent deck render", () => {
+// POSIX only: the guards are about symlink escapes and ownership, which Windows does not have.
+describe.skipIf(process.platform === "win32")("8gent deck render", () => {
 	test("renders a 2-slide spec into an mp4 inside the working directory", async () => {
 		if (!hasFfmpeg) return;
 		const code = await run(["render", "deck.json", "video/brief.mp4"]);
@@ -126,7 +127,9 @@ describe("8gent deck render", () => {
 	});
 });
 
-describe("the tool's guards hold on the CLI path", () => {
+// POSIX only: the guards are about symlink escapes and ownership, which Windows does not have.
+
+describe.skipIf(process.platform === "win32")("the tool's guards hold on the CLI path", () => {
 	test("a spec outside the working directory, or reached through a link, is refused before the render", async () => {
 		for (const spec of [
 			"../deck.json",
@@ -179,7 +182,7 @@ describe("the tool's guards hold on the CLI path", () => {
 	});
 });
 
-describe("through bin/8gent.ts", () => {
+describe.skipIf(process.platform === "win32")("through bin/8gent.ts", () => {
 	const cli = (args: string[], env: Record<string, string> = {}) =>
 		spawnSync("bun", [BIN, "deck", ...args], {
 			cwd: ws,

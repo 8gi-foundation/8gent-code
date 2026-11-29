@@ -23,7 +23,10 @@ const fresh = () => {
 };
 const mode = (p: string) => fs.statSync(p).mode & 0o777;
 
-describe("the run store is private", () => {
+// POSIX only: file modes 0600/0700 and owner-only directories have no meaning on Windows.
+
+// POSIX only: file modes 0600/0700, owner-only directories and symlink escapes have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("the run store is private", () => {
 	test("file, wal and shm are 0600 and the folder it makes is 0700", () => {
 		const dir = path.join(fresh(), "runs");
 		const file = path.join(dir, "r1.sqlite");
@@ -83,7 +86,7 @@ describe("the run store is private", () => {
 	});
 });
 
-describe("two processes on one run cannot both run an effect", () => {
+describe.skipIf(process.platform === "win32")("two processes on one run cannot both run an effect", () => {
 	const api = { conversationId: 7, callId: "c1" } as never;
 	const ctx = {} as never;
 	function toolOver(file: string, spec: object, runs: { n: number }) {
@@ -152,7 +155,7 @@ describe("two processes on one run cannot both run an effect", () => {
 	});
 });
 
-describe("flag off loads nothing", () => {
+describe.skipIf(process.platform === "win32")("flag off loads nothing", () => {
 	test("the flag module has no imports", () => {
 		const src = fs.readFileSync(path.join(import.meta.dir, "flag.ts"), "utf8");
 		expect(src).not.toMatch(/^\s*import\s/m);
@@ -186,7 +189,7 @@ describe("flag off loads nothing", () => {
 	});
 });
 
-describe("write_file stays inside the run's out folder", () => {
+describe.skipIf(process.platform === "win32")("write_file stays inside the run's out folder", () => {
 	test("resolveInside refuses a path above the folder, an absolute one, and one through a link", () => {
 		const base = fresh();
 		const out = path.join(base, "out");

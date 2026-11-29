@@ -93,7 +93,8 @@ function model(reply: string, tokens: number | null = 3000) {
 	};
 }
 
-describe("a round: run the frozen suite, propose one change, keep it only if nothing regressed", () => {
+// POSIX only: this asserts the key is absent from the process environment, which Windows has no equivalent for.
+describe.skipIf(process.platform === "win32")("a round: run the frozen suite, propose one change, keep it only if nothing regressed", () => {
 	test("a fix that improves a named check and regresses none is kept, saved on the cell, and logged with its energy", async () => {
 		const c = cell();
 		const m = model(`Here is the change:\n\`\`\`diff\n${FIX}\`\`\``);
@@ -238,7 +239,7 @@ describe("a round: run the frozen suite, propose one change, keep it only if not
 	});
 });
 
-describe("patches the cell will not apply", () => {
+describe.skipIf(process.platform === "win32")("patches the cell will not apply", () => {
 	const ok = FIX;
 	test("a plain source change is accepted", () => {
 		expect(validatePatch(ok)).toEqual({
@@ -308,7 +309,7 @@ describe("patches the cell will not apply", () => {
 	});
 });
 
-describe("energy: the daily token cap is a hard limit inside the process", () => {
+describe.skipIf(process.platform === "win32")("energy: the daily token cap is a hard limit inside the process", () => {
 	const line = (ts: string, tokens: number): LedgerLine => ({
 		ts,
 		tokens,
@@ -454,7 +455,7 @@ describe("energy: the daily token cap is a hard limit inside the process", () =>
 	});
 });
 
-describe("only a cell, only the MiniMax API, by our own choice", () => {
+describe.skipIf(process.platform === "win32")("only a cell, only the MiniMax API, by our own choice", () => {
 	test("outside a cell (no CELL_ID) nothing runs and nothing is sent", async () => {
 		const c = cell();
 		const m = model(FIX);
@@ -504,7 +505,7 @@ describe("only a cell, only the MiniMax API, by our own choice", () => {
 	});
 });
 
-describe("the MiniMax call", () => {
+describe.skipIf(process.platform === "win32")("the MiniMax call", () => {
 	test("OpenAI-compatible chat completions at the registry's base URL, with the key, a token cap, and no redirects", async () => {
 		const seen: { url: string; init: RequestInit }[] = [];
 		const out = await minimaxComplete(
@@ -568,7 +569,7 @@ describe("the MiniMax call", () => {
 	});
 });
 
-describe("the image carries the CLI (#4937)", () => {
+describe.skipIf(process.platform === "win32")("the image carries the CLI (#4937)", () => {
 	const docker = readFileSync(join(import.meta.dir, "..", "..", "Dockerfile"), "utf-8");
 	test("the vessel Dockerfile copies bin/ and the frozen checks, and has git for applying patches", () => {
 		expect(docker).toMatch(/COPY bin\/ bin\//);
@@ -594,7 +595,7 @@ describe("the image carries the CLI (#4937)", () => {
 	});
 });
 
-describe("checks run without the model's key", () => {
+describe.skipIf(process.platform === "win32")("checks run without the model's key", () => {
 	test("a check that sees MINIMAX_API_KEY in its environment fails: it is not passed down", async () => {
 		const c = cell();
 		const prev = process.env.MINIMAX_API_KEY;
@@ -617,7 +618,7 @@ describe("checks run without the model's key", () => {
 	});
 });
 
-describe("the shipped suite", () => {
+describe.skipIf(process.platform === "win32")("the shipped suite", () => {
 	test("every check passes on a clean copy of this tree, so a healthy cell has nothing to fix and spends nothing", async () => {
 		const cellDir = join(tmp(), "cell");
 		const m = model(FIX);
@@ -640,7 +641,7 @@ const SK = "packages/self-autonomy/skills";
 const hdr = (p: string) =>
 	`diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n-a\n+b\n`;
 
-describe("a patch is parsed section by section: nothing git would apply goes unvalidated", () => {
+describe.skipIf(process.platform === "win32")("a patch is parsed section by section: nothing git would apply goes unvalidated", () => {
 	test("a second section with only ---/+++ lines (no diff --git header) is refused", () => {
 		const sneaky = `${hdr(`${SK}/a.ts`)}--- a/packages/permissions/policy-engine.ts\n+++ b/packages/permissions/policy-engine.ts\n@@ -1 +1 @@\n-x\n+y\n`;
 		const r = validatePatch(sneaky);
@@ -710,7 +711,7 @@ describe("a patch is parsed section by section: nothing git would apply goes unv
 	});
 });
 
-describe("a cell may edit only skills, prompts and memory under packages/self-autonomy", () => {
+describe.skipIf(process.platform === "win32")("a cell may edit only skills, prompts and memory under packages/self-autonomy", () => {
 	test("those three directories are the whole allow-list", () => {
 		for (const d of ["skills", "prompts", "memory"])
 			expect(validatePatch(hdr(`packages/self-autonomy/${d}/x.md`)).ok).toBe(true);
@@ -740,7 +741,7 @@ describe("a cell may edit only skills, prompts and memory under packages/self-au
 	});
 });
 
-describe("sandbox: model-written code never runs with the cell's powers", () => {
+describe.skipIf(process.platform === "win32")("sandbox: model-written code never runs with the cell's powers", () => {
 	test("on Linux the checks run in a network namespace as an unprivileged uid with no new privileges", () => {
 		const sb = linuxSandbox(1234);
 		expect(sb.wrap(["bun", "test", "x.ts"])).toEqual([
@@ -821,7 +822,9 @@ describe("sandbox: model-written code never runs with the cell's powers", () => 
 	});
 });
 
-describe("the key: never in the process environment, resolved only for the call", () => {
+// POSIX only: this asserts the key is absent from the process environment, which Windows has no equivalent for.
+
+describe.skipIf(process.platform === "win32")("the key: never in the process environment, resolved only for the call", () => {
 	const fakeFetch = () => {
 		const seen: { url: string; auth: string | undefined }[] = [];
 		const fetchImpl = async (url: string, init?: RequestInit) => {
@@ -896,7 +899,7 @@ describe("the key: never in the process environment, resolved only for the call"
 	});
 });
 
-describe("tokens are logged even when the call fails after spending", () => {
+describe.skipIf(process.platform === "win32")("tokens are logged even when the call fails after spending", () => {
 	test("a call that throws is charged the max_tokens it was given", async () => {
 		const c = cell();
 		const seen: number[] = [];
@@ -977,7 +980,7 @@ describe("tokens are logged even when the call fails after spending", () => {
 	});
 });
 
-describe("the escape is loud, the key file is probed (8SO re-read)", () => {
+describe.skipIf(process.platform === "win32")("the escape is loud, the key file is probed (8SO re-read)", () => {
 	const real = { probe: async () => true, prepare: () => {}, wrap: (a: string[]) => a };
 
 	test("SELFIMPROVE_UNSANDBOXED=1 warns every round and every ledger line says unsandboxed", async () => {

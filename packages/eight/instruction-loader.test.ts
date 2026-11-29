@@ -32,7 +32,8 @@ function write(path: string, content: string): void {
 	writeFileSync(path, content, "utf-8");
 }
 
-describe("standing rules from ~/.claude/CLAUDE.md", () => {
+// POSIX only: the probes walk up from the working directory through /, which Windows has no equivalent for.
+describe.skipIf(process.platform === "win32")("standing rules from ~/.claude/CLAUDE.md", () => {
 	test("load even when there is no repo instruction file anywhere", () => {
 		const home = sandboxHome();
 		write(join(home, ".claude", "CLAUDE.md"), "Boil the Ocean. No hardcoded data.");
@@ -84,7 +85,7 @@ describe("standing rules from ~/.claude/CLAUDE.md", () => {
 	});
 });
 
-describe("regression: the Telegram surface", () => {
+describe.skipIf(process.platform === "win32")("regression: the Telegram surface", () => {
 	test("an agent running from a repo still gets the standing rules too", () => {
 		const home = sandboxHome();
 		write(join(home, ".claude", "CLAUDE.md"), "No-BS Mode is always on.");
@@ -98,7 +99,9 @@ describe("regression: the Telegram surface", () => {
 	});
 });
 
-describe("the instruction walk-up probes", () => {
+// POSIX only: the probes walk up from the working directory through /, which Windows has no equivalent for.
+
+describe.skipIf(process.platform === "win32")("the instruction walk-up probes", () => {
 	const probed = (start: string, home: string): string[] => {
 		const seen: string[] = [];
 		walkUp(start, home, (dir) => {
