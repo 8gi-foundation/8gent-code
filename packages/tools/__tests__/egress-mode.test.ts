@@ -67,7 +67,10 @@ describe("egress mode", () => {
 			return new Response("{}");
 		};
 		await expect(
-			searchEndpointFetch("https://example.com/search", { egressMode: "deny", fetchImpl }),
+			searchEndpointFetch("https://example.com/search", "https://example.com", {
+				egressMode: "deny",
+				fetchImpl,
+			}),
 		).rejects.toBeInstanceOf(BlockedDestinationError);
 		expect(called).toBe(0);
 	});
