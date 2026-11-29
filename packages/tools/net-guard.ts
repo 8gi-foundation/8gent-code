@@ -27,6 +27,20 @@ import net from "node:net";
 
 export const MAX_REDIRECTS = 5;
 
+/**
+ * Egress mode. "deny" refuses EVERY outbound request, for benchmark runs: a runner that
+ * scrubs attempts to fetch answers online disqualifies them, and a tool that cannot
+ * reach the network cannot fetch an answer at all. "allow" is the default, and the SSRF
+ * guard below still applies.
+ */
+export const EGRESS_MODE_ENV = "EIGHT_EGRESS";
+
+export type EgressMode = "allow" | "deny";
+
+export function egressMode(env: NodeJS.ProcessEnv = process.env): EgressMode {
+	return (env[EGRESS_MODE_ENV] ?? "").trim().toLowerCase() === "deny" ? "deny" : "allow";
+}
+
 export class BlockedDestinationError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -47,6 +61,8 @@ export type FetchImpl = (input: string, init: RequestInit) => Promise<Response>;
 export interface NetDeps {
 	resolve?: Resolver;
 	fetchImpl?: FetchImpl;
+	/** Overrides the egress mode. Injected by tests; the default reads EIGHT_EGRESS. */
+	egressMode?: EgressMode;
 }
 
 const defaultResolve: Resolver = async (hostname) => {
@@ -278,6 +294,12 @@ export async function guardedFetch(
 	init: { headers?: Record<string, string> } = {},
 	deps: NetDeps = {},
 ): Promise<GuardedResponse> {
+		const mode = deps.egressMode ?? egressMode();
+		if (mode === "deny") {
+			throw new BlockedDestinationError(
+				"outbound network is disabled for this run (" + EGRESS_MODE_ENV + "=deny)",
+			);
+		}
 	const doFetch: FetchImpl = deps.fetchImpl ?? ((input, reqInit) => fetch(input, reqInit));
 	let current = rawUrl;
 
@@ -353,8 +375,14 @@ export function normalizeOrigin(raw: string): string | null {
 export async function searchEndpointFetch(
 	rawUrl: string,
 	allowedOrigin: string,
-	deps: { fetchImpl?: FetchImpl } = {},
+	deps: NetDeps = {},
 ): Promise<string> {
+	const mode = deps.egressMode ?? egressMode();
+	if (mode === "deny") {
+		throw new BlockedDestinationError(
+			"outbound network is disabled for this run (" + EGRESS_MODE_ENV + "=deny)",
+		);
+	}
 	const want = normalizeOrigin(allowedOrigin);
 	const got = normalizeOrigin(rawUrl);
 	if (!want || !got || want !== got) {
