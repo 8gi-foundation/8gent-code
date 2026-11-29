@@ -25,6 +25,7 @@ import {
 } from "./tools";
 import { createBudgetDrain, resolveTurnBudgetMs } from "./turn-budget";
 import { type TurnLimits, turnGrowthForSteps, turnStopForSteps } from "./turn-guards";
+import { stripReasoningParts } from "./strip-reasoning.js";
 
 export interface EightAgentConfig {
 	/**
@@ -386,8 +387,13 @@ export function createEightAgent(config: EightAgentConfig): ToolLoopAgent<never,
 				}
 			}
 			const capped = capToolResults(messages);
+				// A provider that does not know the reasoning_content field rejects the
+				// whole assistant message when it is replayed on the next call, so the
+				// second call fails where the first succeeded (8gent-code#370). The
+				// reasoning is the model own thinking: dropping it buys the call.
+				const withoutReasoning = stripReasoningParts(capped);
 			const steered =
-				steerMessages(steerLog, stepNumber, capped, steer) ?? (capped !== messages ? capped : null);
+				steerMessages(steerLog, stepNumber, withoutReasoning, steer) ?? (withoutReasoning !== messages ? withoutReasoning : null);
 			// A message that asked for no work gets its reply before any tool (#4982).
 			if (silentStop || (config.chatOnlyFirstRound && stepNumber === 0))
 				return { ...(steered ? { messages: steered } : {}), toolChoice: "none" as const };
