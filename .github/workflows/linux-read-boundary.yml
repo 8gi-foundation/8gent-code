@@ -69,6 +69,11 @@ jobs:
           uname -r
           cat /sys/kernel/security/lsm
           grep -q landlock /sys/kernel/security/lsm
+          # This job tests the Landlock path ALONE, so bwrap must be absent - and the
+          # runner image now ships bubblewrap, so the preflight below has been failing
+          # the job before a single test ran. Remove it here, then assert it is gone.
+          # The bwrap job installs it itself, so nothing else is affected.
+          sudo rm -f "$(command -v bwrap)" || true
           command -v bwrap && exit 1 || echo "no bwrap: the first run is Landlock alone"
 
       # The grep makes a skip fail: every test in the file must run here.
