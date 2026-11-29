@@ -52,7 +52,8 @@ interface HostedProvider {
 	name: string;
 	baseUrl: string;
 	keyEnv: string;
-	model: string;
+	/** The environment variable that names the model, if one is configured. */
+	modelEnv: string;
 }
 
 /**
@@ -67,19 +68,50 @@ const HOSTED_PROVIDERS: HostedProvider[] = [
 		name: "groq",
 		baseUrl: "https://api.groq.com/openai/v1",
 		keyEnv: "GROQ_API_KEY",
-		model: process.env.EIGHT_REVIEW_MODEL || "openai/gpt-oss-120b",
+		modelEnv: "EIGHT_REVIEW_MODEL",
 	},
 	{
 		name: "openrouter",
 		baseUrl: "https://openrouter.ai/api/v1",
 		keyEnv: "OPENROUTER_API_KEY",
-		model: "meta-llama/llama-4-scout:free",
+		modelEnv: "EIGHT_REVIEW_MODEL_OPENROUTER",
 	},
 ];
+
+/**
+ * The model a hosted provider should use.
+ *
+ * The configured model comes first: configuration is where a model belongs. With none
+ * configured, the model is DISCOVERED from the provider's live list, because a literal in
+ * this file goes stale the moment the provider changes its catalogue. The categories that
+ * cannot review are skipped. With no usable model the provider is skipped, and if no
+ * provider answers the gate fails closed.
+ */
+async function discoverModel(provider: HostedProvider, key: string): Promise<string | null> {
+	const configured = process.env[provider.modelEnv];
+	if (configured) return configured;
+	try {
+		const res = await fetch(`${provider.baseUrl}/models`, {
+			headers: { Authorization: `Bearer ${key}` },
+			signal: AbortSignal.timeout(5000),
+		});
+		if (!res.ok) return null;
+		const data = (await res.json()) as any;
+		const ids: string[] = (data.data || []).map((m: any) => m.id as string).filter(Boolean);
+		const usable = ids.filter(
+			(id) => !/embed|whisper|tts|audio|guard|moderation|rerank/i.test(id),
+		);
+		return usable[0] ?? null;
+	} catch {
+		return null;
+	}
+}
 
 async function tryHosted(provider: HostedProvider, diff: string): Promise<string | null> {
 	const key = process.env[provider.keyEnv];
 	if (!key) return null;
+	const model = await discoverModel(provider, key);
+	if (!model) return null;
 	try {
 		const res = await fetch(`${provider.baseUrl}/chat/completions`, {
 			method: "POST",
@@ -91,7 +123,7 @@ async function tryHosted(provider: HostedProvider, diff: string): Promise<string
 					: {}),
 			},
 			body: JSON.stringify({
-				model: provider.model,
+				model,
 				messages: [
 					{ role: "system", content: REVIEW_PROMPT },
 					{ role: "user", content: diff.slice(0, 24000) },
