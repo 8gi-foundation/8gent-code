@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { checkSpec, type Move, type Spec } from "./index";
+import { checkSpec, type Move, type Spec, type State} from "./index";
 import { capRouterTaintSpec, capRouterTokenSpec } from "./specs";
 
 /** The token machine with the promise broken: a used token may be used again. */
@@ -102,7 +102,7 @@ describe("8states", () => {
 		test("it visits each state once", () => {
 			const result = checkSpec(capRouterTokenSpec);
 			// Four distinct states: unused/0, used/1, expired/0 and expired/1. The two
-			// expired states differ in , so they ARE different states - the checker
+			// expired states differ in `uses`, so they ARE different states - the checker
 			// keys on the whole state, not on the phase. A checker that collapsed them
 			// would be checking a smaller space than it claims.
 			expect(result.statesVisited).toBe(4);
@@ -123,7 +123,12 @@ describe("8states", () => {
 			const result = checkSpec({
 				name: "runaway",
 				initial: { n: 0 },
-				moves: [{ name: "tick", apply: (s: { n: number }) => ({ n: s.n + 1 }) }],
+				moves: [
+					{
+						name: "tick",
+						apply: (s: State) => ({ n: (s.n as number) + 1 }),
+					},
+				],
 				invariants: [{ name: "never", check: () => true }],
 				maxStates: 50,
 			});

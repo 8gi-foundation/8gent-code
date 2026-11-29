@@ -20,14 +20,14 @@ import {
 
 describe("egress mode", () => {
 	test("the default is allow", () => {
-		expect(egressMode({})).toBe("allow");
-		expect(egressMode({ [EGRESS_MODE_ENV]: "allow" })).toBe("allow");
-		expect(egressMode({ [EGRESS_MODE_ENV]: "nonsense" })).toBe("allow");
+		expect(egressMode({ NODE_ENV: "test" })).toBe("allow");
+		expect(egressMode({ NODE_ENV: "test", [EGRESS_MODE_ENV]: "allow" })).toBe("allow");
+		expect(egressMode({ NODE_ENV: "test", [EGRESS_MODE_ENV]: "nonsense" })).toBe("allow");
 	});
 
 	test("deny is recognised, whatever the case or spacing", () => {
-		expect(egressMode({ [EGRESS_MODE_ENV]: "deny" })).toBe("deny");
-		expect(egressMode({ [EGRESS_MODE_ENV]: " DENY " })).toBe("deny");
+		expect(egressMode({ NODE_ENV: "test", [EGRESS_MODE_ENV]: "deny" })).toBe("deny");
+		expect(egressMode({ NODE_ENV: "test", [EGRESS_MODE_ENV]: " DENY " })).toBe("deny");
 	});
 
 	test("with egress denied, the fetch is never attempted", async () => {
