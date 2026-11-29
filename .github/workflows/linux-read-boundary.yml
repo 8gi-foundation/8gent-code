@@ -69,7 +69,15 @@ jobs:
           uname -r
           cat /sys/kernel/security/lsm
           grep -q landlock /sys/kernel/security/lsm
-          command -v bwrap && exit 1 || echo "no bwrap: the first run is Landlock alone"
+          # The runner image ships bwrap now. The first run has to be Landlock alone, so take
+          # bwrap away here; the bwrap phase below installs it again.
+          if command -v bwrap >/dev/null 2>&1; then
+            sudo rm -f "$(command -v bwrap)"
+            echo "removed the image's bwrap: the first run is Landlock alone"
+          else
+            echo "no bwrap: the first run is Landlock alone"
+          fi
+          command -v bwrap && exit 1 || echo "bwrap is gone"
 
       # The grep makes a skip fail: every test in the file must run here.
       - name: Live read boundary through run_command (Landlock alone)
@@ -90,11 +98,10 @@ jobs:
           grep -q " 0 fail" slice1.log
 
       - name: Live read boundary through run_command (Landlock under bwrap)
-        env:
-          EIGHT_OS_READ_E2E_BWRAP: '1'
         run: |
           set -o pipefail
-          sudo apt-get install -y -qq bubblewrap
+          # The image's copy was removed above, so put it back for this phase.
+          sudo apt-get install -y -qq --reinstall bubblewrap
           # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --dev-bind / / /bin/true
