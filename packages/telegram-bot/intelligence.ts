@@ -6,8 +6,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Types ───────────────────────────────────────────────
 
@@ -52,7 +52,7 @@ interface IntelligenceDigest {
 
 // ── Constants ───────────────────────────────────────────
 
-const HOME = homedir();
+const HOME = resolveHome();
 const INTEL_DIR = join(HOME, ".8gent/intelligence");
 const REPOS_FILE = join(INTEL_DIR, "repos.json");
 const DIGEST_FILE = join(INTEL_DIR, "latest-digest.json");

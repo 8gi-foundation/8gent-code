@@ -60,6 +60,7 @@ import {
 	checkDestination,
 	classifyAddress,
 } from "./net-guard";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type BrowserCall = (cmd: string, args?: Record<string, unknown>) => Promise<any>;
 export type BrowserAction =
@@ -438,7 +439,7 @@ export function resolveSecretText(
 			// docs/security/windows-secrets-file.md.
 			if (
 				process.platform === "win32" &&
-				!secretsPathInHome(realpathSync.native(file), realpathSync.native(homedir()), "win32")
+				!secretsPathInHome(realpathSync.native(file), realpathSync.native(resolveHome()), "win32")
 			)
 				return { ok: false, error: "on Windows the secrets file must be inside your home folder" };
 			if (process.platform !== "win32" && statSync(file).mode & 0o077)
@@ -584,7 +585,7 @@ export function setDefaultLocalProfile(name: string | null): void {
 	defaultLocalProfile = name;
 	// Freeze the trusted loopback port list now, at session start (8SO): a file a tool writes before
 	// the first browser call must change nothing.
-	allowedLoopbackPorts(process.env, profileHomeOverride ?? homedir());
+	allowedLoopbackPorts(process.env, profileHomeOverride ?? resolveHome());
 }
 
 /** The declared default, or null when none applies: EIGHT_BROWSER_LOCAL=0 opts out and the opt-in
@@ -609,7 +610,7 @@ export function usingDefaultLocalProfile(env: Env = process.env): boolean {
  */
 export function browserProfile(
 	env: Env = process.env,
-	home: string = profileHomeOverride ?? homedir(),
+	home: string = profileHomeOverride ?? resolveHome(),
 ): BrowserProfile | null {
 	let name = env.EIGHT_BROWSER_PROFILE;
 	if (name === undefined || name === "") name = localDefault(env) ?? undefined;
@@ -804,7 +805,7 @@ export function _setAppDirsForTest(dirs: string[] | null): void {
  * an old desktop-v0.3.0 in /Applications no longer hides a newer build in ~/.8gent/apps. With no capable
  * build the first one found is returned, and launchOnce refuses it with the same "update it" error.
  */
-export function browserBinary(env: Env = process.env, home: string = homedir()): string | null {
+export function browserBinary(env: Env = process.env, home: string = resolveHome()): string | null {
 	if (env.EIGHT_BROWSER_APP) return env.EIGHT_BROWSER_APP;
 	if (process.platform !== "darwin") return null;
 	const rel = join("8gent Browser.app", "Contents", "MacOS", "8gent Browser");
@@ -1062,7 +1063,7 @@ async function endpoint(opts: TransportOpts): Promise<{
 	profile?: string;
 }> {
 	const env = opts.env ?? process.env;
-	const home = profileHomeOverride ?? homedir();
+	const home = profileHomeOverride ?? resolveHome();
 	const profile = browserProfile(env, home);
 	if (profile) {
 		// Defence in depth (8SO HIGH-2): a process configured for a named profile never reaches the
@@ -1079,7 +1080,7 @@ async function endpoint(opts: TransportOpts): Promise<{
 	if (!profile)
 		return {
 			port: opts.port ?? (Number(env.EIGHT_BROWSER_CONTROL_PORT) || DEFAULT_CONTROL_PORT),
-			tokenFile: opts.tokenFile ?? join(homedir(), ".8gent", "browser-control.token"),
+			tokenFile: opts.tokenFile ?? join(resolveHome(), ".8gent", "browser-control.token"),
 		};
 	await ensureRunning(profile, home, env);
 	let raw: string;
@@ -1530,7 +1531,7 @@ export function createEightBrowser(
 	const settle = opts.settleMs ?? 400;
 	/** Isolated profile: is `url` one of the run's own loopback servers (trusted list only)? */
 	const ownLoopback = (url: string): boolean =>
-		isolated() && isAllowedLoopbackUrl(url, env(), profileHomeOverride ?? homedir());
+		isolated() && isAllowedLoopbackUrl(url, env(), profileHomeOverride ?? resolveHome());
 	const ignoredNote = () => ignoredWorkspaceAllowlist(workspace());
 	const destinationBlocked = async (url: string) => {
 		if (ownLoopback(url)) return null;

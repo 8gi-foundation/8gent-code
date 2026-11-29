@@ -16,7 +16,6 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveOllamaBaseUrl } from "../ai/text-tool-endpoint";
 import {
@@ -26,6 +25,7 @@ import {
 } from "../local-model-server";
 import type { ProviderConfig, ProviderName } from "../providers";
 import type { RoleConfig, RoleModelAssignment } from "./role-config";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type LocalProvider = "ollama" | "lmstudio" | "apple-foundation";
 
@@ -138,7 +138,7 @@ export async function probeToolCapability(
 	}
 }
 
-const TOOL_CAPABILITY_CACHE_PATH = join(homedir(), ".8gent", "tool-capability.json");
+const TOOL_CAPABILITY_CACHE_PATH = join(resolveHome(), ".8gent", "tool-capability.json");
 const TOOL_CAPABILITY_TTL_MS = Number(process.env.EIGHT_TOOL_PROBE_TTL_MS || 12 * 60 * 60 * 1000);
 const toolCapabilityMemo = new Map<string, ToolCapability>();
 
@@ -154,7 +154,7 @@ function readCapabilityCache(): CapabilityCacheFile {
 
 function writeCapabilityCache(cache: CapabilityCacheFile): void {
 	try {
-		mkdirSync(join(homedir(), ".8gent"), { recursive: true });
+		mkdirSync(join(resolveHome(), ".8gent"), { recursive: true });
 		writeFileSync(TOOL_CAPABILITY_CACHE_PATH, JSON.stringify(cache, null, 2));
 	} catch {
 		// Cache is an optimisation; a write failure must never break a turn.
@@ -249,7 +249,7 @@ export async function detectLMStudio(): Promise<DetectedModel[]> {
 
 /** Detect the Apple Foundation bridge. The on-device model is fixed. */
 export function detectAppleFoundation(): DetectedModel[] {
-	const bridge = join(homedir(), ".8gent", "bin", "apple-foundation-bridge");
+	const bridge = join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge");
 	if (!existsSync(bridge)) return [];
 	return [{ provider: "apple-foundation", model: "apple-foundationmodel", score: 3 }];
 }
@@ -722,7 +722,7 @@ export async function resolveCapabilities(
 function capabilityConfigDir(): string {
 	const override = process.env.EIGHT_ROLE_CONFIG_DIR;
 	if (override && override.length > 0) return override;
-	return join(homedir(), ".8gent");
+	return join(resolveHome(), ".8gent");
 }
 
 /** Path of the cached capability report, sibling to `roles.json`. */

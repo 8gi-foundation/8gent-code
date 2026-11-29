@@ -18,6 +18,7 @@ import {
 	readControlState,
 	watchTargets,
 } from "./control-state.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 export interface MachineHeader {
 	load: number;
@@ -36,7 +37,7 @@ export interface ControlSnapshot extends ReadResult {
 export const HEADER_REFRESH_MS = 30_000;
 export const WATCH_DEBOUNCE_MS = 250;
 
-export function freeDiskGB(dir: string = os.homedir()): number | null {
+export function freeDiskGB(dir: string = resolveHome()): number | null {
 	try {
 		const s = fs.statfsSync(dir);
 		return Math.floor((Number(s.bavail) * Number(s.bsize)) / 1024 ** 3);

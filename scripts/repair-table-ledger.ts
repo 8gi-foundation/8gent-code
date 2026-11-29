@@ -4,11 +4,11 @@
 // so every sig stays valid and no key is needed. Backs up first; verifies after.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { canonical } from "../packages/goal/ledger";
+import { resolveHome } from "../packages/core/home.js";
 
-const L = path.join(os.homedir(), ".8gent", "table", "ledger", "ledger.jsonl");
+const L = path.join(resolveHome(), ".8gent", "table", "ledger", "ledger.jsonl");
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 const lines = fs.readFileSync(L, "utf8").trim().split("\n").filter(Boolean);

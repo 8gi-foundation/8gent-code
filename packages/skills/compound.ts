@@ -9,10 +9,10 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
-export const LEARNED_SKILLS_DIR = join(homedir(), ".8gent", "learned-skills");
+export const LEARNED_SKILLS_DIR = join(resolveHome(), ".8gent", "learned-skills");
 
 // SEC-K5: Sanitize strings for safe YAML frontmatter embedding
 function yamlSafe(value: string): string {

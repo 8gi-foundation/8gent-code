@@ -12,9 +12,9 @@
  */
 import { Database } from "bun:sqlite";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { redact } from "./redact.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 const MAX_LIMIT = 20;
 const LOG_NAME = "memory-access.jsonl";
@@ -50,7 +50,7 @@ export function isPrivate(row: Pick<Row, "content_text" | "data" | "tags">): boo
 }
 
 export function defaultDbPath(): string {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(base, "memory", "memory.db");
 }
 

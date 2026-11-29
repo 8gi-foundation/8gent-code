@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { StoredToken, TokenStore } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Platform Detection
@@ -175,7 +176,7 @@ export class EncryptedFileTokenStore implements TokenStore {
 	private key: Buffer;
 
 	constructor(filePath?: string) {
-		this.filePath = filePath ?? path.join(os.homedir(), ".8gent", TOKEN_FILE_NAME);
+		this.filePath = filePath ?? path.join(resolveHome(), ".8gent", TOKEN_FILE_NAME);
 		this.key = this.deriveKey();
 	}
 

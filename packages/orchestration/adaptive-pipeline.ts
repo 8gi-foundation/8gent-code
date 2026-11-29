@@ -20,16 +20,16 @@
 
 import { DesignContextUnavailable, resolveDesignContext } from "../design-systems/index";
 import { spawn } from "node:child_process";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { detectLocalModels } from "./local-model-detect.js";
 import { loadRoleConfig, type RoleModelAssignment, type RoleName } from "./role-config.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 const OLLAMA_URL = process.env.OLLAMA_BASE_URL || "http://localhost:11434";
 const LMSTUDIO_URL = process.env.LMSTUDIO_BASE_URL || "http://localhost:1234/v1";
 const BRIDGE_PATH =
 	process.env.APPLE_FOUNDATION_BRIDGE ||
-	join(homedir(), ".8gent", "bin", "apple-foundation-bridge");
+	join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge");
 const CALL_TIMEOUT_MS = 480_000;
 
 // ======================================================================

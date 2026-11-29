@@ -20,15 +20,15 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { bakeHuddle, ensureHuddleDirs, THEME_VERSION, type BakedTurn, type HuddleManifest } from "./bake";
 import { findSupertonic, probeDurationMs } from "./huddle-voice";
 import { renderSlide } from "./slide-render";
 import { parseWhisperJson, zenSlides } from "./zen";
 import { OFFICERS } from "./officers";
+import { resolveHome } from "../../packages/core/home.js";
 
-const WHISPER_MODEL = join(homedir(), ".8gent", "models", "whisper", "ggml-base.en.bin");
+const WHISPER_MODEL = join(resolveHome(), ".8gent", "models", "whisper", "ggml-base.en.bin");
 const HUDDLE_ID = `huddle_zen_${Date.now().toString(36)}`;
 
 const topicIdx = process.argv.indexOf("--topic");

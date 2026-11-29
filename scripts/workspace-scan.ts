@@ -6,10 +6,10 @@
 // Read-only. Prints JSON to stdout + a short human summary to stderr.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { resolveHome } from "../packages/core/home.js";
 
-const HOME = os.homedir();
+const HOME = resolveHome();
 const DAYS = (ms: number) => Math.floor((Date.now() - ms) / 86_400_000);
 
 function sh(cmd: string, args: string[], cwd: string): string {

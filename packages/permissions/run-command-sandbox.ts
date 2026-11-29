@@ -158,7 +158,7 @@ export function projectDotenvCandidates(cwd: string = process.cwd()): string[] {
 }
 
 /** The user's own shell-style env files under ~/.8gent. */
-export function userDotenvCandidates(home: string = os.homedir()): string[] {
+export function userDotenvCandidates(home: string = resolveHome()): string[] {
 	return [
 		path.join(home, ".8gent", ".env"),
 		// The keys file is shell-style too: an EIGHT_DATA_DIR in it is not trusted env (#4132, 8SO).
@@ -169,7 +169,7 @@ export function userDotenvCandidates(home: string = os.homedir()): string[] {
 /** The .env files Bun (cwd, by NODE_ENV) or the TUI loader could have read. */
 export function dotenvCandidates(
 	cwd: string = process.cwd(),
-	home: string = os.homedir(),
+	home: string = resolveHome(),
 ): string[] {
 	return [...projectDotenvCandidates(cwd), ...userDotenvCandidates(home)];
 }
@@ -363,7 +363,7 @@ function fakeHome(): string | undefined {
 export function protectedDataRoots(): string[] {
 	const v = securityEnv.values;
 	const fake = fakeHome();
-	const home = fake ?? os.homedir();
+	const home = fake ?? resolveHome();
 	const roots = [
 		path.join(home, ".8gent"),
 		path.join(

@@ -16,8 +16,8 @@
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── local inference ──────────────────────────────────────────────────────────
 
@@ -98,9 +98,9 @@ const CLOUD_CANDIDATES: Array<{ provider: string; label: string; envVar: string 
 
 /** Env files we consult for credential PRESENCE only. */
 const DOTENV_PATHS = [
-	path.join(os.homedir(), ".claude", ".env"),
-	path.join(os.homedir(), "8gi-governance", ".env"),
-	path.join(os.homedir(), ".8gent", ".env"),
+	path.join(resolveHome(), ".claude", ".env"),
+	path.join(resolveHome(), "8gi-governance", ".env"),
+	path.join(resolveHome(), ".8gent", ".env"),
 ];
 
 /** Which env var names appear in the dotenv files. Values are never captured. */
@@ -177,7 +177,7 @@ const HARNESS_CANDIDATES: Array<{ kind: string; binary: string; note?: string }>
  * because the active version changes.
  */
 function workerPath(): string {
-	const home = os.homedir();
+	const home = resolveHome();
 	const extra = [
 		path.join(home, ".local", "bin"),
 		path.join(home, ".bun", "bin"),

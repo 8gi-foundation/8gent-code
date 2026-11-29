@@ -8,12 +8,12 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
 import type { SessionEntry } from "../../specifications/session/index.js";
+import { resolveHome } from "../../../packages/core/home.js";
 
-const SESSIONS_DIR = path.join(os.homedir(), ".8gent", "sessions");
+const SESSIONS_DIR = path.join(resolveHome(), ".8gent", "sessions");
 
 interface ValidateOptions {
 	sessionId: string;

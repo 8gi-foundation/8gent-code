@@ -11,9 +11,9 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { modelLedgerDoctorLines } from "../../local-model-server/model-ledger.js";
+import { resolveHome } from "../../../packages/core/home.js";
 
 export type CheckName =
 	| "Sessions directory"
@@ -85,7 +85,7 @@ export async function doctor(_args: string[], deps: DoctorDeps = {}): Promise<vo
 	const env = deps.env ?? process.env;
 	const tiers = env.EIGHT_DOCTOR_TIERS === "1";
 	const fetch = deps.fetch ?? globalThis.fetch;
-	const SESSIONS_DIR = path.join(deps.home ?? os.homedir(), ".8gent", "sessions");
+	const SESSIONS_DIR = path.join(deps.home ?? resolveHome(), ".8gent", "sessions");
 
 	console.log("\n  8gent Harness — Health Check\n");
 
@@ -218,7 +218,7 @@ export async function doctor(_args: string[], deps: DoctorDeps = {}): Promise<vo
 				return {
 					ignored: w.searchUrlIgnored(),
 					recent: w.readSearchOrigins(
-						path.join(deps.home ?? os.homedir(), ".8gent", "search-origins.jsonl"),
+						path.join(deps.home ?? resolveHome(), ".8gent", "search-origins.jsonl"),
 					),
 				};
 			})

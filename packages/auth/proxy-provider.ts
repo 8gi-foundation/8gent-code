@@ -10,9 +10,9 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { ProviderConfig } from "../ai/providers";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -28,7 +28,7 @@ export interface ProxyConfig {
 }
 
 const DEFAULT_PROXY_URL = "https://model-proxy.example.com";
-const AUTH_CONFIG_PATH = path.join(os.homedir(), ".8gent", "auth-proxy.json");
+const AUTH_CONFIG_PATH = path.join(resolveHome(), ".8gent", "auth-proxy.json");
 
 // ============================================
 // ProxyConfig persistence
@@ -40,7 +40,7 @@ interface StoredProxyConfig {
 }
 
 function ensureDataDir(): void {
-	const dir = path.join(os.homedir(), ".8gent");
+	const dir = path.join(resolveHome(), ".8gent");
 	if (!fs.existsSync(dir)) {
 		fs.mkdirSync(dir, { recursive: true });
 	}

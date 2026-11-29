@@ -21,9 +21,9 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { resolveHome } from "../../packages/core/home.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -138,7 +138,7 @@ export function buildDownloadUrl(opts: {
 // ============================================================================
 
 function defaultRoot(): string {
-	return join(homedir(), ".8gent", "runtime");
+	return join(resolveHome(), ".8gent", "runtime");
 }
 
 export function getRuntimeDir(loc: RuntimeLocator): string {

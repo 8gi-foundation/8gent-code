@@ -31,12 +31,12 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { slideToPng } from "./bake";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Where the Creative gallery already looks. */
-export const CREATIVE_DIR = path.join(os.homedir(), ".8gent", "creative");
+export const CREATIVE_DIR = path.join(resolveHome(), ".8gent", "creative");
 export const TASKS_DIR = path.join(CREATIVE_DIR, "tasks");
 
 /** Source formats worth rendering. Everything else is kept as-is. */
@@ -124,7 +124,7 @@ mermaid.render("d", document.getElementById("src").textContent).then(function(r)
 function findMermaidJs(): string | null {
 	const candidates = [
 		path.join(process.cwd(), "node_modules", "mermaid", "dist", "mermaid.min.js"),
-		path.join(os.homedir(), "8gent-code", "node_modules", "mermaid", "dist", "mermaid.min.js"),
+		path.join(resolveHome(), "8gent-code", "node_modules", "mermaid", "dist", "mermaid.min.js"),
 	];
 	for (const c of candidates) {
 		try {

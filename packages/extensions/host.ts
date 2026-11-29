@@ -38,9 +38,9 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** JSON Schema for a tool's arguments (an object schema). */
 export interface ExtensionToolParameters {
@@ -220,7 +220,7 @@ stack judge local context ctx thinking scoped-models think scoped scope bring-it
 
 /** The default extensions folder: ~/.8gent/extensions. Throws without an absolute home directory. */
 export function defaultExtensionsDir(): string {
-	const home = os.homedir();
+	const home = resolveHome();
 	if (!home || !path.isAbsolute(home)) {
 		throw new Error(`no absolute home directory (got "${home}"); not loading extensions`);
 	}

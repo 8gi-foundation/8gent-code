@@ -24,8 +24,8 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // MARK: - Types
 
@@ -109,7 +109,7 @@ export interface MeshMessage {
 
 // MARK: - Mesh Node
 
-const MESH_DIR = join(homedir(), ".8gent", "mesh");
+const MESH_DIR = join(resolveHome(), ".8gent", "mesh");
 const REGISTRY_PATH = join(MESH_DIR, "registry.json");
 const MESSAGES_DIR = join(MESH_DIR, "messages");
 const BROADCAST_DIR = join(MESH_DIR, "broadcast");

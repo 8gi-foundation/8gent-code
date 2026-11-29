@@ -25,10 +25,10 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
-export const PROMOTION_POLICY_PATH = join(homedir(), ".8gent", "promotion-policy.json");
+export const PROMOTION_POLICY_PATH = join(resolveHome(), ".8gent", "promotion-policy.json");
 
 /** SemVer-style bump class for a candidate. */
 export type BumpClass = "patch" | "minor" | "major" | "none";
@@ -62,7 +62,7 @@ export const DEFAULT_PROMOTION_POLICY: PromotionPolicy = {
 	canaryFraction: 0.05,
 	canaryMinTurns: 50,
 	canaryMaxErrorRate: 0.02,
-	holdOutPath: join(homedir(), ".8gent", "kernel", "holdout.json"),
+	holdOutPath: join(resolveHome(), ".8gent", "kernel", "holdout.json"),
 };
 
 /** A sealed hold-out: per-task target scores the candidate must not regress. */

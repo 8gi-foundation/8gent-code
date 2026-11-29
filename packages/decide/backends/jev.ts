@@ -32,7 +32,6 @@
  */
 
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	type Answer,
@@ -49,6 +48,7 @@ import {
 	renormalise,
 	validateRequest,
 } from "../types";
+import { resolveHome } from "../../../packages/core/home.js";
 
 /** The `name` of the hosted backend. The gate and locate refuse a backend with this name. */
 export const JEV_BACKEND_NAME = "jev";
@@ -90,7 +90,7 @@ export function jevForbidden(
 ): string | null {
 	for (const v of ["SIGI_RUN", "PILOT_RUN"])
 		if (env[v]?.trim()) return `${v} is set: hosted judge not allowed in a scored or pilot run`;
-	const lock = join(env.HOME?.trim() || homedir(), PILOT_LOCK_RELATIVE);
+	const lock = join(env.HOME?.trim() || resolveHome(), PILOT_LOCK_RELATIVE);
 	if (exists(lock))
 		return `pilot lock present at ${lock}: hosted judge not allowed while a pilot run owns this machine`;
 	return null;

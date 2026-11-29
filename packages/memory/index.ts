@@ -136,6 +136,7 @@ export {
 	type BrainEdgePayload,
 	type BrainSyncBundle,
 } from "./flow-sync.js";
+import { resolveHome } from "../../packages/core/home.js";
 // Flow brain sync client (#2754 step 3, wave 2): the network loop that walks a
 // project subgraph and POSTs it to the relay's /brain API. Local-first, fail-closed.
 export {
@@ -286,7 +287,7 @@ export class MemoryManager {
 
 	constructor(workingDirectory: string) {
 		this.workingDirectory = workingDirectory;
-		const globalDataDir = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+		const globalDataDir = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 		// No free state dir: the v1 file goes to the temp dir, never into the repo.
 		this.projectJsonlPath = path.join(
 			projectMemoryDir(workingDirectory) ?? path.join(os.tmpdir(), `8gent-no-state-${process.pid}`),
@@ -322,7 +323,7 @@ export class MemoryManager {
 			this.projectStore = new MemoryStore(projectDbPath, this.embeddingProvider);
 
 			// Create global store (EIGHT_DATA_DIR for cloud deployments)
-			const globalBase = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+			const globalBase = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 			const globalDbDir = path.join(globalBase, "memory");
 			ensureDir(globalDbDir);
 			const globalDbPath = path.join(globalDbDir, "memory.db");

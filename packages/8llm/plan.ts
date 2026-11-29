@@ -4,8 +4,8 @@
  *   bun packages/8llm/plan.ts <model.gguf> [--context N] [--budget-gb N] [--measure]
  */
 import { openSync, readSync, closeSync, statSync, mkdirSync, appendFileSync } from "node:fs";
-import { totalmem, freemem, platform, homedir } from "node:os";
 import { join, dirname, basename } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 const GB = 1024 ** 3;
 const SCALAR: Record<number, number> = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
@@ -185,5 +185,5 @@ if (import.meta.main) {
   if (a.includes("--measure") && bps === null) console.error("read speed not measured: cache bypass could not be confirmed");
   const plan = makePlan(header, { context: +(flag("--context") ?? 4096), budgetBytes: budget, readBps: bps });
   console.log(render(plan));
-  appendLedger(join(homedir(), ".8gent", "8llm", "plans.jsonl"), plan, model, bps !== null);
+  appendLedger(join(resolveHome(), ".8gent", "8llm", "plans.jsonl"), plan, model, bps !== null);
 }

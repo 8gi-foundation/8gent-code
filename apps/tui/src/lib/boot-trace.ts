@@ -6,14 +6,14 @@
  * keeping its last half.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 export const BOOT_TRACE_MAX_BYTES = 256 * 1024;
 
 const t0 = performance.now();
 
-export function bootTracePath(home: string = os.homedir()): string {
+export function bootTracePath(home: string = resolveHome()): string {
 	return path.join(home, ".8gent", "logs", "tui-boot.log");
 }
 

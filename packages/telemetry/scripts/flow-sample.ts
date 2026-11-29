@@ -18,7 +18,6 @@
 
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LLMEvent } from "../events";
 import {
@@ -28,8 +27,9 @@ import {
 	flowFromLlmEvent,
 	validateFlowRecord,
 } from "../flow-stream";
+import { resolveHome } from "../../../packages/core/home.js";
 
-const HOME = homedir();
+const HOME = resolveHome();
 const iso = (epochMs: number): string => new Date(epochMs).toISOString();
 
 // ── 1. llm_latency from daemon stdout logs (real emitter output) ──

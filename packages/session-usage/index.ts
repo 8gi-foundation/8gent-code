@@ -8,8 +8,8 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface SessionUsageRecord {
 	version: 1;
@@ -42,7 +42,7 @@ export const MAX_PRINT_CHARS = 120;
 
 /** Same resolution as packages/daemon/data-dir.ts, kept local so this package has no imports. */
 export function usageDir(): string {
-	const root = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const root = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(root, "session-usage");
 }
 

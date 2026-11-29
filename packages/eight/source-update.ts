@@ -20,11 +20,11 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import * as nodePath from "node:path";
 import { safeBunFlags } from "../core/bun-flags";
 import { askOneYes } from "../core/one-yes";
 import { sanitizeForDisplay } from "./changelog-view";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface ExecResult {
 	code: number;
@@ -774,7 +774,7 @@ export async function runSourceUpdate(
 
 	const found = findBrowserCheckout({
 		env,
-		home: deps.home ?? homedir(),
+		home: deps.home ?? resolveHome(),
 		platform,
 		codeRoot: root,
 		hasGit: deps.hasGit,

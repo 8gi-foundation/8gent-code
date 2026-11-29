@@ -11,11 +11,11 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
-const VERSION_FILE = path.join(os.homedir(), ".8gent", "model-version.json");
-const BASELINE_FILE = path.join(os.homedir(), ".8gent", "benchmark-baseline.json");
+const VERSION_FILE = path.join(resolveHome(), ".8gent", "model-version.json");
+const BASELINE_FILE = path.join(resolveHome(), ".8gent", "benchmark-baseline.json");
 
 export interface ModelVersion {
 	major: number;
@@ -198,7 +198,7 @@ Respond with exactly one word: PATCH, MINOR, or NONE. Then a brief reason.`;
 // Personal LoRA Compatibility
 // ============================================
 
-const PERSONAL_LORA_DIR = path.join(os.homedir(), ".8gent", "personal-lora");
+const PERSONAL_LORA_DIR = path.join(resolveHome(), ".8gent", "personal-lora");
 const PERSONAL_LORA_META = path.join(PERSONAL_LORA_DIR, "meta.json");
 
 /**

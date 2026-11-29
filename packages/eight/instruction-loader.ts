@@ -12,8 +12,8 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** File names to search for, in priority order (first match per directory wins) */
 const INSTRUCTION_FILES = ["AGENTS.md", "8GENT.md", "CLAUDE.md"] as const;
@@ -36,11 +36,11 @@ const STANDING_RULES_FILE = ".claude/CLAUDE.md";
 
 /**
  * Home directory, preferring `$HOME` so the resolution is overridable.
- * `homedir()` is a frozen binding under Bun, which makes any code that calls
+ * `resolveHome()` is a frozen binding under Bun, which makes any code that calls
  * it directly untestable without touching the real user's home.
  */
 function home(): string {
-	return process.env.HOME || homedir();
+	return process.env.HOME || resolveHome();
 }
 
 /** Read the operator's standing rules, or null when the file is absent. */

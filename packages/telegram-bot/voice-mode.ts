@@ -19,8 +19,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * What voice notes do and do not do, in the words 8SO ruled (R10). Shown in /help and
@@ -40,11 +40,11 @@ export const R10_GROUP_NOTICE =
 
 /** Where the toggle lives, so it survives a bridge restart. */
 export const VOICE_STATE_PATH =
-	process.env.EIGHT_TG_VOICE_STATE || join(homedir(), ".8gent", "telegram-voice.json");
+	process.env.EIGHT_TG_VOICE_STATE || join(resolveHome(), ".8gent", "telegram-voice.json");
 
 /** The outbound TTS bridge. Local KittenTTS, never a hosted voice API. */
 const KITTENTTS_BIN =
-	process.env.EIGHT_TTS_BIN?.trim() || join(homedir(), ".claude", "bin", "kittentts-telegram");
+	process.env.EIGHT_TTS_BIN?.trim() || join(resolveHome(), ".claude", "bin", "kittentts-telegram");
 
 /**
  * Does this message ask for the reply in voice? "in voice", "voice note", "say it",
@@ -259,7 +259,7 @@ export async function sendVoiceNote(opts: {
  * token is ever loaded into this process or its logs.
  */
 export function readConfiguredChatId(
-	envPath: string = join(homedir(), ".claude", ".env"),
+	envPath: string = join(resolveHome(), ".claude", ".env"),
 ): string | null {
 	if (!existsSync(envPath)) return null;
 	try {

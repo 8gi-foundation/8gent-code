@@ -9,8 +9,8 @@
 
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 /**
  * The `@token` being typed at the end of the input, or null. A `!` shell line
@@ -137,7 +137,7 @@ function gitLsFiles(cwd: string): Promise<string[] | null> {
  * in a repo, else a bounded walk. Never walks the home directory itself.
  * Names with control characters are dropped.
  */
-export async function listProjectFiles(cwd: string, home = os.homedir()): Promise<string[]> {
+export async function listProjectFiles(cwd: string, home = resolveHome()): Promise<string[]> {
 	const fromGit = await gitLsFiles(cwd);
 	if (fromGit) return safeNames(fromGit);
 	if (path.resolve(cwd) === path.resolve(home)) return [];

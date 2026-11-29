@@ -6,10 +6,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { type BedSpec, generateBed } from "./bed";
 import presets from "./presets.json";
+import { resolveHome } from "../../packages/core/home.js";
 
 export { generateBed, type BedSpec } from "./bed";
 type Palette = {
@@ -153,7 +153,7 @@ export const listPresets = () =>
 let fontList: string | undefined;
 export function defaultFontResolver(cands: string[]): string | undefined {
 	for (const c of cands) {
-		const p = c.startsWith("~") ? join(homedir(), c.slice(1)) : c;
+		const p = c.startsWith("~") ? join(resolveHome(), c.slice(1)) : c;
 		if (p.startsWith("/")) {
 			if (existsSync(p)) return p;
 			continue;

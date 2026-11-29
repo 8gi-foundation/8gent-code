@@ -18,9 +18,9 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { isolate } from "./permissions-grid-isolate";
+import { resolveHome } from "../packages/core/home.js";
 
 const RM = ["r", "m"].join("");
 const DEL = ["-de", "lete"].join("");
@@ -217,8 +217,8 @@ export async function runGrid(o: {
 	shell?: boolean;
 	rows?: string;
 }): Promise<GridResult> {
-	// os.homedir() is read once at startup, so the fixture home has to be in the environment already.
-	if (homedir() !== HOME) throw new Error(`run with HOME=${HOME} (the CLI does this itself)`);
+	// resolveHome() is read once at startup, so the fixture home has to be in the environment already.
+	if (resolveHome() !== HOME) throw new Error(`run with HOME=${HOME} (the CLI does this itself)`);
 	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "permissions-grid-")));
 	try {
 		// A rows file other than the shipped one is for tests and local use, never CI, and skips the floor.
@@ -299,7 +299,7 @@ export function printGrid(r: GridResult, o: { head: string; base: string; quick?
 
 if (import.meta.main) {
 	const a = process.argv.slice(2);
-	if (homedir() !== HOME) {
+	if (resolveHome() !== HOME) {
 		const c = spawnSync(process.execPath, [import.meta.path, ...a], {
 			env: { ...process.env, HOME },
 			stdio: "inherit",

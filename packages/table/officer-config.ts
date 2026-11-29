@@ -14,10 +14,10 @@
  * has it. You should never have to remember that ornith lives on port 1234.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { discoverLocalInference, discoverCloudProviders } from "./discovery";
 import { OFFICERS } from "./officers";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface OfficerChatOverride {
 	/** Inference backend id: a local provider ("lmstudio") or a cloud one ("openai"). */
@@ -37,7 +37,7 @@ export type OfficerConfigFile = Record<string, OfficerChatOverride>;
 function configPath(): string {
 	const override = process.env.TABLE_OFFICER_CONFIG;
 	if (override?.trim()) return override.trim();
-	return path.join(os.homedir(), ".8gent", "table-officers.json");
+	return path.join(resolveHome(), ".8gent", "table-officers.json");
 }
 
 /** Read fresh every time; a malformed file must never break a reply. */

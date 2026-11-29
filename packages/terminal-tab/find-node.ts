@@ -19,10 +19,10 @@
  */
 
 import { constants, accessSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathOutsideFolder } from "../eight/welcome.js";
 import { findOnPath } from "../voice/termux.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // Pinned to MANAGED_NODE_VERSION in packages/runtime/index.ts by find-node.test.ts.
 export const MANAGED_NODE_VERSIONS = ["22.14.0"];
@@ -41,7 +41,7 @@ export function findNodeBinary(cwd: string = process.cwd()): string | null {
 	if (fromEnv && isExecutable(fromEnv)) return fromEnv;
 
 	for (const ver of MANAGED_NODE_VERSIONS) {
-		const candidate = join(homedir(), ".8gent", "runtime", `node-${ver}`, "bin", "node");
+		const candidate = join(resolveHome(), ".8gent", "runtime", `node-${ver}`, "bin", "node");
 		if (isExecutable(candidate)) return candidate;
 	}
 

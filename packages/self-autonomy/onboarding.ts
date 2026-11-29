@@ -9,7 +9,6 @@
 
 import { exec } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { resolveOllamaBaseUrl } from "../ai/text-tool-endpoint";
@@ -35,6 +34,7 @@ import {
 	saveProviderChoice,
 } from "./local-servers";
 import { LMSTUDIO_RECOMMENDED, OLLAMA_RECOMMENDED } from "./model-recipes";
+import { resolveHome } from "../../packages/core/home.js";
 
 const execAsync = promisify(exec);
 
@@ -903,7 +903,7 @@ export class OnboardingManager {
 	constructor(workingDirectory: string = process.cwd(), host: OnboardingHost = {}) {
 		this.host = host;
 		// Always use home dir for user config — workingDirectory varies by launch location
-		this.userConfigPath = path.join(process.env.HOME || os.homedir(), ".8gent", "user.json");
+		this.userConfigPath = path.join(process.env.HOME || resolveHome(), ".8gent", "user.json");
 		this.user = this.loadUserConfig();
 	}
 

@@ -11,9 +11,9 @@
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LLMClient, LLMResponse, Message, MessageContent } from "../types";
+import { resolveHome } from "../../../packages/core/home.js";
 
 function flattenContent(content: MessageContent): string {
 	if (typeof content === "string") return content;
@@ -39,7 +39,7 @@ interface BridgeResponse {
 	error?: string | null;
 }
 
-const DEFAULT_BRIDGE_PATH = join(homedir(), ".8gent", "bin", "apple-foundation-bridge");
+const DEFAULT_BRIDGE_PATH = join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge");
 
 // A healthy bridge answers a short turn in a few seconds. When Apple Intelligence
 // is toggled OFF in System Settings the Swift bridge blocks and never returns, which
