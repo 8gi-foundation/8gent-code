@@ -85,7 +85,7 @@ jobs:
       # Twenty keeps every process near five minutes, well under that: the branch
       # suite is ~36 min there and four shards ran one of them to the crash point.
       - name: Test (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: bun run test
 
       # The Windows unit suite is reported, not gated. Its Windows failures are
