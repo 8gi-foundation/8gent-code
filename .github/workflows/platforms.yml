@@ -100,20 +100,22 @@ jobs:
       # failures stay tracked as work, in the test files themselves
       # (describe.skipIf(process.platform === "win32"), one family at a time).
       # Delete this comment and the flag together.
-      #
-      # The counts come from the runner's own copy of the log, not from the log
-      # the browser shows: that one stops at 14 of the 20 shards, so 393 and 74
-      # are what it held. The counts go to the job summary, which is not cut.
       - name: Test (Windows)
         if: runner.os == 'Windows'
         continue-on-error: true
         run: |
           set +e
           bash scripts/test-sharded.sh 20 2>&1 | tee windows-suite.log
-          suite_status=${PIPESTATUS[0]}
-          set -e
-          bash scripts/test-suite-report.sh windows-suite.log
-          exit $suite_status
+          exit ${PIPESTATUS[0]}
+
+      # The count and the failing files, from the runner's copy of the log: the
+      # log the browser shows stops at 14 of the 20 shards, so the numbers come
+      # from the file the step above wrote. This step's own output is small
+      # enough not to be cut, so they land in the log, in the job summary and
+      # as a warning on the run.
+      - name: Windows suite report
+        if: runner.os == 'Windows'
+        run: bash scripts/test-suite-report.sh windows-suite.log
 
       # Installs the real login service (Scheduled Task on Windows, systemd
       # --user on Linux), checks the daemon answers /health, then removes it.

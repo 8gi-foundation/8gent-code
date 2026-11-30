@@ -8,15 +8,16 @@
 # win32 guards one family at a time. That step is non-blocking until the count
 # reaches zero, with the numbers stated rather than hidden.
 #
-# GitHub cuts a step's log at 4 MB, and the Windows suite writes more than that,
-# so the counts come from the runner's own copy of the log, not from the log the
-# browser shows, and they go to the job summary, which is not cut.
+# GitHub cuts a step's log short and the Windows suite writes more than the cut
+# holds, so the counts come from the runner's own copy of the log, not from the
+# log the browser shows, and they go to the job summary and to the run's
+# annotations, which are not cut.
 #
 #   scripts/test-suite-report.sh <logfile>
 #
-# Prints the count and the failing file names, and appends the same to
-# $GITHUB_STEP_SUMMARY when the runner set it. Always exits 0: the caller
-# decides what the failures mean for the job.
+# Prints the count and the failing file names, warns with the count, and
+# appends the same to $GITHUB_STEP_SUMMARY when the runner set it. Always exits
+# 0: the caller decides what the failures mean for the job.
 set -uo pipefail
 
 log="${1:-}"
@@ -60,6 +61,8 @@ fi
 
 headline="unit suite: ${assertions} failing assertions in ${files} files"
 echo "$headline"
+# The annotation is what a reviewer reads on the run itself.
+echo "::warning::$headline"
 if [ "${#failing_files[@]}" -gt 0 ]; then
 	echo "failing files:"
 	printf '  %s\n' "${failing_files[@]}"
