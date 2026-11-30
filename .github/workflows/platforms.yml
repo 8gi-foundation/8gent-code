@@ -90,9 +90,9 @@ jobs:
 
       # The Windows unit suite is reported, not gated. Its Windows failures are
       # main-side POSIX assumptions in the test files (file modes, /dev/shm, macOS
-      # paths, POSIX shell quoting): at least 393 failing assertions across 74
-      # files on 2026-11-29, against 759 across 383 on main, and this branch adds
-      # none of them - it removes the barrel mock leak that broke 191 files.
+      # paths, POSIX shell quoting): 393 failing assertions across 74 files in the
+      # 2026-11-29 log, against 759 across 383 on main, and this branch adds none
+      # of them - it removes the barrel mock leak that broke 191 files.
       #
       # Non-blocking until the count reaches zero, with the number stated rather
       # than hidden, the same shape as the Dependency audit step in ci.yml: a step
@@ -101,10 +101,9 @@ jobs:
       # (describe.skipIf(process.platform === "win32"), one family at a time).
       # Delete this comment and the flag together.
       #
-      # The counts come from the runner's copy of the log, because GitHub cuts a
-      # step's log at 4 MB and this suite writes more than that, and they go to
-      # the job summary, which is not cut. "At least" because the cut log holds
-      # 14 of the 20 shards.
+      # The counts come from the runner's own copy of the log, not from the log
+      # the browser shows: that one stops at 14 of the 20 shards, so 393 and 74
+      # are what it held. The counts go to the job summary, which is not cut.
       - name: Test (Windows)
         if: runner.os == 'Windows'
         continue-on-error: true
