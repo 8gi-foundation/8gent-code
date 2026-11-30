@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeTooOld, tooOldMessage } from "./node-version.js";
 
-describe("node version gate", () => {
+// POSIX only: it asserts the name of the signal that killed a runtime, which Windows does not report the same way.
+describe.skipIf(process.platform === "win32")("node version gate", () => {
 	test("22.5 and newer pass, older fail", () => {
 		for (const v of ["22.5.0", "22.13.1", "23.0.0", "24.1.0"]) expect(nodeTooOld(v)).toBe(false);
 		for (const v of ["22.4.9", "21.5.0", "20.19.0", "18.0.0"]) expect(nodeTooOld(v)).toBe(true);
