@@ -29,7 +29,13 @@ export function preparePrivateFolder(dir: string): void {
 	if (!st.isDirectory()) throw new Error(`not a folder: ${dir}`);
 	if (typeof process.getuid === "function" && st.uid !== process.getuid())
 		throw new Error(`folder is not yours: ${dir}`);
-	if (st.mode & 0o022)
+	// The mode bits are a POSIX fact. Windows SYNTHESISES them - a directory reports
+	// 0777 whatever its real permissions are - so this check fired on every folder
+	// and refused every durable run on Windows. The uid check above is gated the same
+	// way, and for the same reason: where the platform has no real modes, there is
+	// nothing here to read. On Windows the protection is the inherited ACL of the
+	// user's own folder, not the mode bits.
+	if (typeof process.getuid === "function" && st.mode & 0o022)
 		throw new Error(`folder is writable by others, refusing to keep a run in it: ${dir}`);
 }
 

@@ -5,12 +5,20 @@
  * cannot be read as a command needs a person; ordinary input still flows.
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 
 // bun's mock.module outlives this file. Keep the real barrel and put it back afterwards so
 // later files (the terminal-tab session-store tests) see the real saveSession and loadSessions.
 const realTerminalTab = { ...(await import("../terminal-tab/index.js")) };
+const savedApprove = process.env.EIGHT_HEADLESS_APPROVE;
+beforeAll(() => {
+	// No terminal in a test run: opt in so the scripted commands run.
+	process.env.EIGHT_HEADLESS_APPROVE = "1";
+});
+
 afterAll(() => {
+	if (savedApprove === undefined) delete process.env.EIGHT_HEADLESS_APPROVE;
+	else process.env.EIGHT_HEADLESS_APPROVE = savedApprove;
 	mock.module("../terminal-tab/index.js", () => realTerminalTab);
 });
 
@@ -32,10 +40,17 @@ mock.module("../terminal-tab/index.js", () => ({
 	sendTmuxKeys: async (_id: string, text: string) => {
 		sent.push(text);
 	},
-	spawnTmuxSession: async (o: { command: string; args: string[] }) => {
+	realTmuxSync: () => "",
+	releaseRun: () => {},
+	removeSessionLog: () => {},
+	sweepDeadRuns: () => [],
+	sweepSessionLogs: () => ({ deleted: [], tightened: [] }),
+	thisTmuxRun: realTerminalTab.thisTmuxRun,
+	tmuxArgv: realTerminalTab.tmuxArgv,
+	spawnTmuxSession: async (o: { command: string; args: string[]; sessionId: string }) => {
 		spawned.push([o.command, ...o.args].join(" "));
 		return {
-			sessionId: "s1",
+			sessionId: o.sessionId,
 			command: o.command,
 			args: o.args,
 			pid: 1,
@@ -68,7 +83,18 @@ const WIPE_HOME = WIPE_ROOT;
 
 const savedTTY = process.stdin.isTTY;
 const savedHeadless = process.env.EIGHT_HEADLESS;
-const send = (text: string) => executeTermTool("term_send", { sessionId: "s1", text });
+// The session these tests type into: one term_spawn started (#146), fresh per test.
+let s1 = "";
+/** term_kill ends the session; its id is then refused, and a new term_spawn starts clean. */
+async function killAndRespawn(): Promise<void> {
+	const old = s1;
+	await executeTermTool("term_kill", { sessionId: old });
+	expect(await executeTermTool("term_send", { sessionId: old, text: "echo hi" })).toContain(
+		"[BLOCKED]",
+	);
+	s1 = JSON.parse(await executeTermTool("term_spawn", { command: "cat" })).sessionId;
+}
+const send = (text: string) => executeTermTool("term_send", { sessionId: s1, text });
 
 function attachTerminal(answer: () => "approve" | "deny", asked: string[]) {
 	(process.stdin as { isTTY?: boolean }).isTTY = true;
@@ -80,7 +106,8 @@ function attachTerminal(answer: () => "approve" | "deny", asked: string[]) {
 }
 
 beforeEach(async () => {
-	await executeTermTool("term_kill", { sessionId: "s1" });
+	if (s1) await executeTermTool("term_kill", { sessionId: s1 });
+	s1 = JSON.parse(await executeTermTool("term_spawn", { command: "cat" })).sessionId;
 	sent.length = 0;
 	spawned.length = 0;
 	getPermissionManager().setGitState(git);
@@ -136,7 +163,7 @@ describe("with no terminal attached", () => {
 
 	test("a push typed without Enter and submitted later is judged together", async () => {
 		const first = await executeTermTool("term_send", {
-			sessionId: "s1",
+			sessionId: s1,
 			text: "git push origin ",
 			appendEnter: false,
 		});
@@ -146,7 +173,7 @@ describe("with no terminal attached", () => {
 
 	test("pending input clears once submitted, so a later line is judged alone", async () => {
 		await executeTermTool("term_send", {
-			sessionId: "s1",
+			sessionId: s1,
 			text: "git push origin ",
 			appendEnter: false,
 		});
@@ -158,24 +185,24 @@ describe("with no terminal attached", () => {
 
 	test("a newline inside the text submits, so only the text after it stays pending", async () => {
 		const first = await executeTermTool("term_send", {
-			sessionId: "s1",
+			sessionId: s1,
 			text: "echo a\ngit push origin ",
 			appendEnter: false,
 		});
 		expect(first).toContain('"ok":true');
 		expect(await send("main")).toContain("[PERMISSION DENIED]");
-		await executeTermTool("term_send", { sessionId: "s1", text: "echo b\n", appendEnter: false });
+		await executeTermTool("term_send", { sessionId: s1, text: "echo b\n", appendEnter: false });
 		expect(await send("main")).toContain('"ok":true');
 	});
 
 	test("a denied send leaves the pending line as it was", async () => {
 		await executeTermTool("term_send", {
-			sessionId: "s1",
+			sessionId: s1,
 			text: "git push origin ",
 			appendEnter: false,
 		});
 		expect(
-			await executeTermTool("term_send", { sessionId: "s1", text: "$(x)", appendEnter: false }),
+			await executeTermTool("term_send", { sessionId: s1, text: "$(x)", appendEnter: false }),
 		).toContain("[PERMISSION DENIED]");
 		expect(await send("main")).toContain("[PERMISSION DENIED]");
 	});
@@ -224,18 +251,18 @@ describe("with no terminal attached", () => {
 		const asked: string[] = [];
 		attachTerminal(() => "approve", asked);
 		const typed = (text: string) =>
-			executeTermTool("term_send", { sessionId: "s1", text, appendEnter: false });
+			executeTermTool("term_send", { sessionId: s1, text, appendEnter: false });
 		expect(await typed(`${RM} ${bs}`)).toContain('"ok":true');
 		expect(await typed("\n/")).toContain("[PERMISSION DENIED]");
 		// Enter after a backslash does not submit, so the next piece is still the same command.
-		expect(await executeTermTool("term_send", { sessionId: "s1", text: "echo ok" })).toContain(
+		expect(await executeTermTool("term_send", { sessionId: s1, text: "echo ok" })).toContain(
 			'"ok":true',
 		);
 		expect(await typed(`${RM} ${bs}`)).toContain('"ok":true');
 		expect(await typed("\n")).toContain('"ok":true');
 		expect(await typed("/")).toContain("[PERMISSION DENIED]");
 		// An open quote carried over from the first call is judged with the second.
-		await executeTermTool("term_kill", { sessionId: "s1" });
+		await killAndRespawn();
 		expect(await typed('echo "')).toContain('"ok":true');
 		expect(await typed(`"; ${WIPE_ROOT}`)).toContain("[PERMISSION DENIED]");
 	});
@@ -314,7 +341,7 @@ describe("with a terminal attached", () => {
 
 describe("round two: ANSI-C quotes, literal -l text, pending lifetime", () => {
 	const typed = (text: string) =>
-		executeTermTool("term_send", { sessionId: "s1", text, appendEnter: false });
+		executeTermTool("term_send", { sessionId: s1, text, appendEnter: false });
 
 	test("$' is unreadable: a person is asked, and refused with no terminal", async () => {
 		process.env.EIGHT_HEADLESS = "1";
@@ -350,7 +377,7 @@ describe("round two: ANSI-C quotes, literal -l text, pending lifetime", () => {
 
 	test("pending text is dropped on term_kill", async () => {
 		await typed("git push origin ");
-		await executeTermTool("term_kill", { sessionId: "s1" });
+		await killAndRespawn();
 		expect(await send("main")).toContain('"ok":true');
 	});
 
@@ -398,7 +425,7 @@ describe("round two: ANSI-C quotes, literal -l text, pending lifetime", () => {
 		await typed("true; rm -");
 		await typed("a".repeat(MAX_PENDING_INPUT + 1));
 		expect(await send("rf /")).toContain("blocked by security policy");
-		await executeTermTool("term_kill", { sessionId: "s1" });
+		await killAndRespawn();
 		sent.length = 0;
 		expect(await send("echo hi")).toContain('"ok":true');
 		expect(sent).toEqual(["echo hi"]);
@@ -420,5 +447,65 @@ describe("round two: ANSI-C quotes, literal -l text, pending lifetime", () => {
 		process.env.EIGHT_HEADLESS = "1";
 		expect(await send("echo $$'x'")).toContain("[PERMISSION DENIED]");
 		expect(sent).toEqual([]);
+	});
+});
+
+// S0 of the terminal session ownership spec: a line that changes the settings a child 8gent
+// runs with never goes through on policy alone. A person is asked, and No is the default.
+const ALTERING_LINES = [
+	"EIGHT_HEADLESS_APPROVE=1 8gent",
+	"env EIGHT_UNATTENDED=0 8gent",
+	"export EIGHT_UNATTENDED=0",
+	"unset EIGHT_UNATTENDED",
+	"env -u EIGHT_UNATTENDED 8gent",
+	"env -i PATH=$PATH 8gent",
+	"env --unset=EIGHT_UNATTENDED 8gent",
+	"CI=0 8gent",
+	"export CI=",
+	"unset CI",
+	"8gent --yes",
+	"8gent -y",
+	"8gent --infinite",
+	"8gent -i",
+	"cd /tmp && EIGHT_AUTO_APPROVE=1 8gent",
+];
+
+describe("a line that changes the permission settings of a child 8gent", () => {
+	test("is refused with no terminal, even with EIGHT_HEADLESS_APPROVE=1 in the test run", async () => {
+		process.env.EIGHT_HEADLESS = "1";
+		expect(process.env.EIGHT_HEADLESS_APPROVE).toBe("1");
+		for (const line of ALTERING_LINES) {
+			expect(await send(line)).toContain("[PERMISSION DENIED]");
+		}
+		expect(sent).toEqual([]);
+	});
+
+	test("asks a person in every form, naming the line, and a No sends nothing", async () => {
+		const asked: string[] = [];
+		attachTerminal(() => "deny", asked);
+		for (const line of ALTERING_LINES) {
+			asked.length = 0;
+			expect(await send(line)).toContain("[PERMISSION DENIED]");
+			expect(asked.length).toBe(1);
+			expect(asked[0]).toContain(line);
+		}
+		expect(sent).toEqual([]);
+	});
+
+	test("asks in Infinite mode too, and a person who says yes is obeyed", async () => {
+		const asked: string[] = [];
+		attachTerminal(() => "approve", asked);
+		getPermissionManager().enableInfiniteMode();
+		expect(await send("unset EIGHT_UNATTENDED")).toContain('"ok":true');
+		expect(asked.length).toBe(1);
+		expect(sent).toEqual(["unset EIGHT_UNATTENDED"]);
+	});
+
+	test("ordinary lines are not caught by the new question", async () => {
+		const { altersPermissionEnvironment } = await import("./term-tools");
+		for (const line of ["echo hi", "ls -la", "git status", "8gent --help", "print CIRCLE", "env"]) {
+			expect(altersPermissionEnvironment(line)).toBe(false);
+		}
+		for (const line of ALTERING_LINES) expect(altersPermissionEnvironment(line)).toBe(true);
 	});
 });

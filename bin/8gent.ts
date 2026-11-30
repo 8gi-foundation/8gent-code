@@ -17,7 +17,7 @@ import { nodeExecPath, tuiProcessEnv } from "./termux-exec.js";
 // An 8gent tool shell marks its child env; a second 8gent inside it refuses to start (#4715).
 refuseIfNested();
 
-const VERSION = "0.20.43";
+const VERSION = "0.20.48";
 const RELAUNCH_EXIT_CODE = 75; // packages/eight/update-resume.ts
 
 // Two different "here" directories matter, and conflating them is what broke
@@ -2949,7 +2949,7 @@ async function reviewCommand(args: string[]) {
 	const prNumber = flags.pr as string | undefined;
 	const diffFile = flags.diff as string | undefined;
 
-	const { reviewDiff } = await import("../packages/ci/review");
+	const { reviewDiff, reviewProviderNames } = await import("../packages/ci/review");
 	const { execSync } = await import("node:child_process");
 
 	let diff: string;
@@ -2986,6 +2986,14 @@ async function reviewCommand(args: string[]) {
 	}
 
 	const review = await reviewDiff(diff);
+	if (!review) {
+		// No provider answered. Say so as an ERROR result: a sentence that reads
+		// like a review is not a review, and the CI check has to be able to tell.
+		const msg = `No review: no reviewer provider answered (${reviewProviderNames()}).`;
+		if (isJson) jsonOut({ success: false, error: msg });
+		else console.error(msg);
+		return;
+	}
 	if (isJson) {
 		jsonOut({ success: true, review, pr: prNumber || null });
 	} else {
