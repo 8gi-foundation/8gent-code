@@ -208,7 +208,8 @@ describe("sessionEnvWith and tmuxProcessEnv", () => {
 		expect(() => sessionEnvWith({ X: join(HOME, ".8gent", "term", "1.sock") }, base, run)).toThrow();
 	});
 	it("tmux itself runs with the allowlist and TERM only, never a vendor key", () => {
-		const env = tmuxProcessEnv({ PATH: "/usr/bin", HOME, TERM: "xterm", ANTHROPIC_API_KEY: "k", OPENAI_API_KEY: "k" });
-		expect(env).toEqual({ PATH: "/usr/bin", HOME, TERM: "xterm" });
+		const parent = { PATH: "/usr/bin", HOME, TERM: "xterm", ANTHROPIC_API_KEY: "k", OPENAI_API_KEY: "k" };
+		const env = tmuxProcessEnv(parent as unknown as NodeJS.ProcessEnv);
+		expect(env).toEqual({ PATH: "/usr/bin", HOME, TERM: "xterm", SHELL: "/bin/sh" } as unknown as NodeJS.ProcessEnv);
 	});
 });

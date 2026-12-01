@@ -73,7 +73,7 @@ const { executeTermTool } = await import("./term-tools");
 afterAll(() => {
 	mock.module("../terminal-tab/index.js", () => realTerminalTab);
 	mock.module("../permissions/index.js", () => realPermissions);
-	if (savedUnattended === undefined) delete process.env.EIGHT_UNATTENDED;
+	if (savedUnattended === undefined) Reflect.deleteProperty(process.env, "EIGHT_UNATTENDED");
 	else process.env.EIGHT_UNATTENDED = savedUnattended;
 	rmSync(HOME, { recursive: true, force: true });
 });
@@ -83,7 +83,7 @@ beforeEach(() => {
 	asked.length = 0;
 	personSays = true;
 	policy = "allowed";
-	delete process.env.EIGHT_UNATTENDED;
+	Reflect.deleteProperty(process.env, "EIGHT_UNATTENDED");
 });
 
 const spawn = async (args: Record<string, unknown>) => executeTermTool("term_spawn", args);

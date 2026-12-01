@@ -267,7 +267,7 @@ describe("spawnTmuxSession — live", () => {
 				expect(global).not.toContain("parent-key-must-not-pass");
 				await killTmuxSession(handle.sessionId);
 			} finally {
-				if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+				if (saved === undefined) Reflect.deleteProperty(process.env, "ANTHROPIC_API_KEY");
 				else process.env.ANTHROPIC_API_KEY = saved;
 			}
 		},

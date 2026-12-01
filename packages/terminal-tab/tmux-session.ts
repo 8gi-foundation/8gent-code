@@ -121,12 +121,15 @@ export function tmuxArgv(args: string[], run: TmuxRun = currentRun): string[] {
  * The environment tmux itself runs with. The first call starts the server, and a server
  * keeps the environment it started with as its global environment, which anything that
  * reaches the socket can print (`show-environment -g`). So tmux gets the session
- * allowlist plus TERM, never the parent's vendor keys or tokens.
+ * allowlist plus TERM, never the parent's vendor keys or tokens. SHELL is fixed to
+ * /bin/sh: without it tmux falls back to the account's login shell, which on a server
+ * user can be nologin, and every session dies at once (seen on 8gi-ci-1). Each session
+ * command already runs through /bin/sh (sessionShellCommand).
  */
-export function tmuxProcessEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
-	const out = sessionEnv(env);
+export function tmuxProcessEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	const out: Record<string, string> = { ...sessionEnv(env), SHELL: "/bin/sh" };
 	if (env.TERM) out.TERM = env.TERM;
-	return out;
+	return out as NodeJS.ProcessEnv;
 }
 
 function tmux(args: string[]) {
