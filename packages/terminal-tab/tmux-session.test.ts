@@ -249,7 +249,10 @@ describe("spawnTmuxSession — live", () => {
 				const handle = await spawnTmuxSession({
 					command: "/bin/sh",
 					// The pause lets pipe-pane attach before the line is printed.
-					args: ["-c", 'sleep 1; echo "CFG=$CLAUDE_CONFIG_DIR KEY=${ANTHROPIC_API_KEY:-none}"; sleep 2'],
+					args: [
+						"-c",
+						'sleep 1; echo "CFG=$CLAUDE_CONFIG_DIR KEY=${ANTHROPIC_API_KEY:-none}"; sleep 2',
+					],
 					cwd: process.cwd(),
 					logPath: tmpLog("account"),
 					extraEnv: { CLAUDE_CONFIG_DIR: join(TMP, ".claude-test") },
@@ -262,7 +265,9 @@ describe("spawnTmuxSession — live", () => {
 				}
 				expect(out).toContain(`CFG=${join(TMP, ".claude-test")} KEY=none`);
 				// The server's own global environment, which anything on the socket can print.
-				const global = execFileSync("tmux", tmuxArgv(["show-environment", "-g"]), { encoding: "utf-8" });
+				const global = execFileSync("tmux", tmuxArgv(["show-environment", "-g"]), {
+					encoding: "utf-8",
+				});
 				expect(global).not.toContain("ANTHROPIC_API_KEY");
 				expect(global).not.toContain("parent-key-must-not-pass");
 				await killTmuxSession(handle.sessionId);

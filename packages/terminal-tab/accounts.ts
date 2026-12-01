@@ -103,7 +103,8 @@ export function parseAccounts(raw: string, home: string = homedir()): AccountsLo
 		return { accounts: [], errors: ["accounts file is not valid JSON"] };
 	}
 	const list = (data as { accounts?: unknown })?.accounts;
-	if (!Array.isArray(list)) return { accounts: [], errors: ['accounts file has no "accounts" list'] };
+	if (!Array.isArray(list))
+		return { accounts: [], errors: ['accounts file has no "accounts" list'] };
 
 	const accounts: CliAccount[] = [];
 	const errors: string[] = [];
@@ -112,7 +113,8 @@ export function parseAccounts(raw: string, home: string = homedir()): AccountsLo
 	list.forEach((entry, i) => {
 		const e = (entry ?? {}) as Record<string, unknown>;
 		const name = typeof e.name === "string" ? e.name : "";
-		if (!NAME.test(name)) return errors.push(`entry ${i}: name must be lower-case letters, digits and -`);
+		if (!NAME.test(name))
+			return errors.push(`entry ${i}: name must be lower-case letters, digits and -`);
 		if (names.has(name)) return errors.push(`entry ${i}: name "${name}" is used twice`);
 		if (!isCli(e.cli)) {
 			return errors.push(`entry ${i}: cli must be one of ${Object.keys(ACCOUNT_ENV).join(", ")}`);
@@ -148,9 +150,13 @@ export function loadAccounts(path?: string, home: string = homedir()): AccountsL
 	if (st.isSymbolicLink()) return { accounts: [], errors: ["accounts file is a symlink"] };
 	if (!st.isFile()) return { accounts: [], errors: ["accounts file is not a regular file"] };
 	const uid = typeof process.getuid === "function" ? process.getuid() : null;
-	if (uid !== null && st.uid !== uid) return { accounts: [], errors: ["accounts file is not owned by you"] };
+	if (uid !== null && st.uid !== uid)
+		return { accounts: [], errors: ["accounts file is not owned by you"] };
 	if (st.mode & 0o022) {
-		return { accounts: [], errors: ["accounts file can be written by others (run: chmod 600 on it)"] };
+		return {
+			accounts: [],
+			errors: ["accounts file can be written by others (run: chmod 600 on it)"],
+		};
 	}
 	let raw: string;
 	try {
@@ -190,10 +196,14 @@ export function resolveSpawnAccount(
 ): { account: CliAccount | null } | { refusal: string } {
 	if (name === undefined || name === null || name === "") return { account: null };
 	const known = load.accounts.map((a) => a.name).join(", ") || "none";
-	const problems = load.errors.length ? ` Problems in ~/.8gent/accounts.json: ${load.errors.join("; ")}.` : "";
+	const problems = load.errors.length
+		? ` Problems in ~/.8gent/accounts.json: ${load.errors.join("; ")}.`
+		: "";
 	const account = load.accounts.find((a) => a.name === name);
 	if (!account) {
-		return { refusal: `no account named "${String(name)}". Accounts: ${known}.${problems} Nothing was started.` };
+		return {
+			refusal: `no account named "${String(name)}". Accounts: ${known}.${problems} Nothing was started.`,
+		};
 	}
 	if (command !== account.cli) {
 		return {

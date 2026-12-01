@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,11 +24,23 @@ import {
 	parseAccounts,
 	resolveSpawnAccount,
 } from "./accounts.js";
-import { buildTmuxNewSessionArgs, newTmuxRun, sessionEnvWith, tmuxProcessEnv } from "./tmux-session.js";
+import {
+	buildTmuxNewSessionArgs,
+	newTmuxRun,
+	sessionEnvWith,
+	tmuxProcessEnv,
+} from "./tmux-session.js";
 
 /** A real scratch home: folders must exist and are checked with realpath. */
 const HOME = realpathSync(mkdtempSync(join(tmpdir(), "acct-home-")));
-for (const d of [".claude-aoi", ".claude-easyrfp", ".codex", ".8gent", ".8gent/inner", "real-target"]) {
+for (const d of [
+	".claude-aoi",
+	".claude-easyrfp",
+	".codex",
+	".8gent",
+	".8gent/inner",
+	"real-target",
+]) {
 	mkdirSync(join(HOME, d), { recursive: true });
 }
 symlinkSync(join(HOME, "real-target"), join(HOME, ".claude-link"));
@@ -54,7 +74,15 @@ describe("checkConfigDir", () => {
 		expect(checkConfigDir("~/.8gent/inner", HOME)).toBeNull();
 	});
 	it("refuses home itself, outside home, relative paths and dot parts", () => {
-		for (const bad of ["~/", HOME, OUTSIDE, "relative/dir", "~/../x", "~/./.codex", `${HOME}X/.c`]) {
+		for (const bad of [
+			"~/",
+			HOME,
+			OUTSIDE,
+			"relative/dir",
+			"~/../x",
+			"~/./.codex",
+			`${HOME}X/.c`,
+		]) {
 			expect(checkConfigDir(bad, HOME)).toBeNull();
 		}
 	});
@@ -123,7 +151,10 @@ describe("loadAccounts", () => {
 		const f = join(HOME, ".8gent", "accounts.json");
 		rmSync(f, { force: true });
 		symlinkSync(real, f);
-		expect(loadAccounts(undefined, HOME)).toEqual({ accounts: [], errors: ["accounts file is a symlink"] });
+		expect(loadAccounts(undefined, HOME)).toEqual({
+			accounts: [],
+			errors: ["accounts file is a symlink"],
+		});
 		rmSync(f, { force: true });
 	});
 });
@@ -173,7 +204,9 @@ describe("accountEnv and resolveSpawnAccount", () => {
 		for (const cmd of ["codex", "/bin/sh", "claude --dangerously-skip-permissions", "env claude"]) {
 			expect("refusal" in resolveSpawnAccount(cmd, "claude-aoi", [], load)).toBe(true);
 		}
-		expect(resolveSpawnAccount("claude", "claude-aoi", [], load)).toEqual({ account: load.accounts[0] });
+		expect(resolveSpawnAccount("claude", "claude-aoi", [], load)).toEqual({
+			account: load.accounts[0],
+		});
 	});
 	it("refuses every argument under an account, the unsafe flags included", () => {
 		const unsafe: [string, string, string[]][] = [
@@ -196,7 +229,10 @@ describe("sessionEnvWith and tmuxProcessEnv", () => {
 	it("adds the account variable to the allowlisted set and the spawn line carries it", () => {
 		const env = sessionEnvWith({ CLAUDE_CONFIG_DIR: join(HOME, ".claude-aoi") }, base, run);
 		expect(env).toEqual({ ...base, CLAUDE_CONFIG_DIR: join(HOME, ".claude-aoi") });
-		const argv = buildTmuxNewSessionArgs({ sessionId: "8gent-term-x", command: "claude", cwd: "/tmp" }, env);
+		const argv = buildTmuxNewSessionArgs(
+			{ sessionId: "8gent-term-x", command: "claude", cwd: "/tmp" },
+			env,
+		);
 		const line = argv[argv.length - 1];
 		expect(line).toContain(`CLAUDE_CONFIG_DIR='${join(HOME, ".claude-aoi")}'`);
 		expect(line).toContain("env -i");
@@ -205,11 +241,24 @@ describe("sessionEnvWith and tmuxProcessEnv", () => {
 		expect(() => sessionEnvWith({ PATH: "/x" }, base, run)).toThrow();
 		expect(() => sessionEnvWith({ EIGHT_UNATTENDED: "0" }, base, run)).toThrow();
 		expect(() => sessionEnvWith({ "A;B": "x" }, base, run)).toThrow();
-		expect(() => sessionEnvWith({ X: join(HOME, ".8gent", "term", "1.sock") }, base, run)).toThrow();
+		expect(() =>
+			sessionEnvWith({ X: join(HOME, ".8gent", "term", "1.sock") }, base, run),
+		).toThrow();
 	});
 	it("tmux itself runs with the allowlist and TERM only, never a vendor key", () => {
-		const parent = { PATH: "/usr/bin", HOME, TERM: "xterm", ANTHROPIC_API_KEY: "k", OPENAI_API_KEY: "k" };
+		const parent = {
+			PATH: "/usr/bin",
+			HOME,
+			TERM: "xterm",
+			ANTHROPIC_API_KEY: "k",
+			OPENAI_API_KEY: "k",
+		};
 		const env = tmuxProcessEnv(parent as unknown as NodeJS.ProcessEnv);
-		expect(env).toEqual({ PATH: "/usr/bin", HOME, TERM: "xterm", SHELL: "/bin/sh" } as unknown as NodeJS.ProcessEnv);
+		expect(env).toEqual({
+			PATH: "/usr/bin",
+			HOME,
+			TERM: "xterm",
+			SHELL: "/bin/sh",
+		} as unknown as NodeJS.ProcessEnv);
 	});
 });

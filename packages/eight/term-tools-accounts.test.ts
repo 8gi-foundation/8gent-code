@@ -40,7 +40,11 @@ mock.module("../terminal-tab/index.js", () => ({
 	sweepDeadRuns: () => [],
 	sweepSessionLogs: () => ({ deleted: [], tightened: [] }),
 	thisTmuxRun: () => runB,
-	spawnTmuxSession: async (o: { command: string; sessionId: string; extraEnv?: Record<string, string> }) => {
+	spawnTmuxSession: async (o: {
+		command: string;
+		sessionId: string;
+		extraEnv?: Record<string, string>;
+	}) => {
 		spawned.push({ command: o.command, extraEnv: o.extraEnv });
 		return {
 			sessionId: o.sessionId,
@@ -97,7 +101,9 @@ describe("term_spawn with an account", () => {
 		expect(asked[0].details).toContain('"claude-aoi"');
 		expect(asked[0].details).toContain("rented");
 		expect(asked[0].command).toContain("rented");
-		expect(spawned).toEqual([{ command: "claude", extraEnv: { CLAUDE_CONFIG_DIR: join(HOME, ".claude-aoi") } }]);
+		expect(spawned).toEqual([
+			{ command: "claude", extraEnv: { CLAUDE_CONFIG_DIR: join(HOME, ".claude-aoi") } },
+		]);
 	});
 
 	test("an approved command line does not cover the account: a No from the person starts nothing", async () => {
@@ -143,7 +149,9 @@ describe("term_spawn with an account", () => {
 		const list = await executeTermTool("term_list", {});
 		expect(list).not.toContain(".sock");
 		expect(list).not.toContain(HOME);
-		expect(JSON.parse(list).accounts).toEqual([{ name: "claude-aoi", cli: "claude", rented: true }]);
+		expect(JSON.parse(list).accounts).toEqual([
+			{ name: "claude-aoi", cli: "claude", rented: true },
+		]);
 	});
 
 	test("without an account nothing extra is asked or set", async () => {
