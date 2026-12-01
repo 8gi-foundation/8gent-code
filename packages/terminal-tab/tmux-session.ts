@@ -117,8 +117,23 @@ export function tmuxArgv(args: string[], run: TmuxRun = currentRun): string[] {
 }
 
 /** Run tmux on this run's private server, argv only, never a shell string. */
+/**
+ * The environment tmux itself runs with. The first call starts the server, and a server
+ * keeps the environment it started with as its global environment, which anything that
+ * reaches the socket can print (`show-environment -g`). So tmux gets the session
+ * allowlist plus TERM, never the parent's vendor keys or tokens. SHELL is fixed to
+ * /bin/sh: without it tmux falls back to the account's login shell, which on a server
+ * user can be nologin, and every session dies at once (seen on 8gi-ci-1). Each session
+ * command already runs through /bin/sh (sessionShellCommand).
+ */
+export function tmuxProcessEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	const out: Record<string, string> = { ...sessionEnv(env), SHELL: "/bin/sh" };
+	if (env.TERM) out.TERM = env.TERM;
+	return out as NodeJS.ProcessEnv;
+}
+
 function tmux(args: string[]) {
-	return execFileAsync("tmux", tmuxArgv(args));
+	return execFileAsync("tmux", tmuxArgv(args), { env: tmuxProcessEnv() });
 }
 
 /** Create `dir` if needed and set it to 0700 (an older version may have left it looser). */
@@ -159,6 +174,7 @@ export type TmuxSyncRunner = (argv: string[]) => string;
 
 export const realTmuxSync: TmuxSyncRunner = (argv) =>
 	execFileSync("tmux", argv, {
+		env: tmuxProcessEnv(),
 		encoding: "utf-8",
 		stdio: ["ignore", "pipe", "ignore"],
 		timeout: 3000,
@@ -344,6 +360,8 @@ export interface TmuxSpawnOpts {
 	rows?: number;
 	sessionId?: string;
 	logPath?: string;
+	/** Variables added to the allowlisted set for this session only, such as an account's config folder. */
+	extraEnv?: Record<string, string>;
 }
 
 export interface TmuxSessionHandle {
@@ -443,6 +461,32 @@ export function sessionShellCommand(
  * unset it, so the child also finds its tmux server among its parents; this is the plain marker.
  */
 const UNATTENDED_VAR = "EIGHT_UNATTENDED=1";
+
+/**
+ * The allowlisted variables plus `extra`. A name must be upper-case letters, digits
+ * and _, must not be one of the allowlisted names or EIGHT_*, and a value must not
+ * name the socket directory; anything else throws, so nothing starts.
+ */
+export function sessionEnvWith(
+	extra: Record<string, string>,
+	base: Record<string, string> = sessionEnv(),
+	run: TmuxRun = currentRun,
+): Record<string, string> {
+	const out = { ...base };
+	for (const [k, v] of Object.entries(extra)) {
+		if (
+			!/^[A-Z][A-Z0-9_]*$/.test(k) ||
+			k.startsWith("EIGHT_") ||
+			(SESSION_ENV_ALLOW as readonly string[]).includes(k)
+		) {
+			throw new Error(`variable ${k} cannot be set for a session`);
+		}
+		if (typeof v !== "string" || v.includes(run.dir))
+			throw new Error(`variable ${k} has a value that cannot be used`);
+		out[k] = v;
+	}
+	return out;
+}
 
 /** Build the argv for `tmux new-session -d -s <id> -x C -y R -c CWD CMD...`. */
 export function buildTmuxNewSessionArgs(
@@ -560,14 +604,17 @@ async function startSession(
 	opts: TmuxSpawnOpts,
 ): Promise<TmuxSessionHandle> {
 	// 1. Start the detached session
-	const newArgs = buildTmuxNewSessionArgs({
-		sessionId,
-		command: opts.command,
-		cmdArgs: opts.args,
-		cwd,
-		cols: opts.cols,
-		rows: opts.rows,
-	});
+	const newArgs = buildTmuxNewSessionArgs(
+		{
+			sessionId,
+			command: opts.command,
+			cmdArgs: opts.args,
+			cwd,
+			cols: opts.cols,
+			rows: opts.rows,
+		},
+		opts.extraEnv ? sessionEnvWith(opts.extraEnv) : sessionEnv(),
+	);
 	await tmux(newArgs);
 	try {
 		const { stdout } = await tmux(["display-message", "-p", "#{pid}"]);
