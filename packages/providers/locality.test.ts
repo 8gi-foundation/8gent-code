@@ -245,7 +245,10 @@ describe("ledger", () => {
 
 // POSIX only: file modes 0600 and 0700 have no meaning on Windows.
 
-describe("ledger file permissions", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("ledger file permissions", () => {
 	test("a new ledger is 0600 and a new ~/.8gent directory is 0700", () => {
 		const f = join(dir, "fresh", ".8gent", "locality.jsonl");
 		recordCall({ provider: "ollama", local: true, tokensIn: 1, tokensOut: 1 }, f);

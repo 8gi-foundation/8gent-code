@@ -181,7 +181,10 @@ describe("read-only source fetch", () => {
 
 // POSIX only: the file's mode is what makes it private, and Windows has no modes.
 
-describe("running a scout", () => {
+// POSIX only: the file's mode is what makes it private, and Windows has no modes.
+
+// POSIX only: the file's mode is what makes it private, and Windows has no modes.
+describe.skipIf(process.platform === "win32")("running a scout", () => {
 	const routine = { id: "ab12cd34", name: "morning", scout: spec };
 
 	test("one failing source never stops the others; the result file is private and holds the matches", async () => {

@@ -73,7 +73,10 @@ describe("accepted shapes", () => {
 
 // POSIX only: it asserts POSIX symlink semantics.
 
-describe("refused shapes", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("refused shapes", () => {
 	test("going up: cd .. && and cd a/../b &&", () => {
 		expect(refusedWhy("cd .. && ls")).toContain("may not go up with ..");
 		expect(refusedWhy("cd video/../site && ls")).toContain("may not go up with ..");

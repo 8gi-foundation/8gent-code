@@ -110,7 +110,10 @@ const SECRETS = {
 
 // POSIX only: it asserts POSIX symlink semantics.
 
-describe("writer", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("writer", () => {
 	test("every string field is scrubbed for every key shape", () => {
 		const file = join(tmp(), "s.jsonl");
 		for (const [name, secret] of Object.entries(SECRETS)) {
