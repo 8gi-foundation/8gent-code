@@ -308,6 +308,8 @@ describe("config record", () => {
 	});
 });
 
+// POSIX only: it asserts POSIX symlink semantics.
+
 describe("config write safety", () => {
 	const dirs: string[] = [];
 	const home = () => {

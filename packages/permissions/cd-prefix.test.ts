@@ -71,6 +71,8 @@ describe("accepted shapes", () => {
 	});
 });
 
+// POSIX only: it asserts POSIX symlink semantics.
+
 describe("refused shapes", () => {
 	test("going up: cd .. && and cd a/../b &&", () => {
 		expect(refusedWhy("cd .. && ls")).toContain("may not go up with ..");

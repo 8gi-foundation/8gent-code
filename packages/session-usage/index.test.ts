@@ -35,6 +35,8 @@ const base = (o: Partial<SessionUsageRecord> = {}): SessionUsageRecord => ({
 	...o,
 });
 
+// POSIX only: file modes 0o700 and 0o600 have no meaning on Windows.
+
 describe("session usage", () => {
 	test("a record round-trips and leaves no temp file", () => {
 		const r = base();

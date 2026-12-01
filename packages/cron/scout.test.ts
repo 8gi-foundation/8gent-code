@@ -179,6 +179,8 @@ describe("read-only source fetch", () => {
 	});
 });
 
+// POSIX only: the file's mode is what makes it private, and Windows has no modes.
+
 describe("running a scout", () => {
 	const routine = { id: "ab12cd34", name: "morning", scout: spec };
 

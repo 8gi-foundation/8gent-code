@@ -83,6 +83,8 @@ describe("routines store: where it lives", () => {
 	});
 });
 
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
 describe("routines store: private, atomic", () => {
 	test("a new store is 0600 and its directory 0700", () => {
 		const home = dir();

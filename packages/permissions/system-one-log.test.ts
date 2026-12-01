@@ -166,6 +166,8 @@ describe("record helpers", () => {
 	});
 });
 
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
 describe("gate writes one record per judge call", () => {
 	test("shape, raw pYes, verdict, edges, backend/model, memo miss then hit", async () => {
 		install(256);

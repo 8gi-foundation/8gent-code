@@ -32,6 +32,8 @@ beforeEach(() => {
 });
 const ctx = (over = {}) => ({ session: "s1", task: "fix\nthe  thing", ...over });
 
+// POSIX only: file modes 0600 have no meaning on Windows.
+
 describe("message_boardroom", () => {
 	test("appends one JSON line with ts, id, session, task, text, needs_reply", async () => {
 		const out = await messageBoardroom({ text: "  which port?  " }, ctx());

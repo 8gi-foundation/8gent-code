@@ -22,6 +22,8 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 const mode = (f: string) => fs.statSync(f).mode & 0o777;
 
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
 describe("operator token file", () => {
 	it("is created 0600 in a 0700 directory, 64 hex, and reused on the next start", () => {
 		const dir = path.join(root, "data");
