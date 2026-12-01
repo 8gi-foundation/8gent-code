@@ -241,6 +241,36 @@ afterAll(() => {
 
 describe("spawnTmuxSession — live", () => {
 	it.if(live)(
+		"an account's config variable reaches the program, a vendor key in the parent does not",
+		async () => {
+			const saved = process.env.ANTHROPIC_API_KEY;
+			process.env.ANTHROPIC_API_KEY = "parent-key-must-not-pass";
+			try {
+				const handle = await spawnTmuxSession({
+					command: "/bin/sh",
+					// The pause lets pipe-pane attach before the line is printed.
+					args: ["-c", 'sleep 1; echo "CFG=$CLAUDE_CONFIG_DIR KEY=${ANTHROPIC_API_KEY:-none}"; sleep 2'],
+					cwd: process.cwd(),
+					logPath: tmpLog("account"),
+					extraEnv: { CLAUDE_CONFIG_DIR: join(TMP, ".claude-test") },
+				});
+				liveSessions.push(handle.sessionId);
+				let out = "";
+				for (let i = 0; i < 30 && !out.includes("CFG="); i++) {
+					await new Promise((r) => setTimeout(r, 100));
+					out = readSessionLog(handle.logPath, 0).lines.join("\n");
+				}
+				expect(out).toContain(`CFG=${join(TMP, ".claude-test")} KEY=none`);
+				await killTmuxSession(handle.sessionId);
+			} finally {
+				if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+				else process.env.ANTHROPIC_API_KEY = saved;
+			}
+		},
+		8000,
+	);
+
+	it.if(live)(
 		"text spelling a key name is typed literally, not pressed",
 		async () => {
 			const handle = await spawnTmuxSession({

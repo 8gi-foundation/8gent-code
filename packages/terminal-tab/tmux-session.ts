@@ -458,10 +458,15 @@ export function sessionEnvWith(
 ): Record<string, string> {
 	const out = { ...base };
 	for (const [k, v] of Object.entries(extra)) {
-		if (!/^[A-Z][A-Z0-9_]*$/.test(k) || k.startsWith("EIGHT_") || (SESSION_ENV_ALLOW as readonly string[]).includes(k)) {
+		if (
+			!/^[A-Z][A-Z0-9_]*$/.test(k) ||
+			k.startsWith("EIGHT_") ||
+			(SESSION_ENV_ALLOW as readonly string[]).includes(k)
+		) {
 			throw new Error(`variable ${k} cannot be set for a session`);
 		}
-		if (typeof v !== "string" || v.includes(run.dir)) throw new Error(`variable ${k} has a value that cannot be used`);
+		if (typeof v !== "string" || v.includes(run.dir))
+			throw new Error(`variable ${k} has a value that cannot be used`);
 		out[k] = v;
 	}
 	return out;

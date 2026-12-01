@@ -50,9 +50,9 @@ function isCli(v: unknown): v is AccountCli {
 
 /** Expand a leading ~/, then accept only an absolute path inside `home` (not `home` itself), written without . or .. parts. */
 export function checkConfigDir(raw: string, home: string): string | null {
+	if (raw.split("/").some((part) => part === "." || part === "..")) return null;
 	const p = raw.startsWith("~/") ? join(home, raw.slice(2)) : raw;
 	if (!p.startsWith("/")) return null;
-	if (p.split("/").some((part) => part === "." || part === "..")) return null;
 	const abs = resolve(p);
 	const root = resolve(home);
 	if (abs === root || !abs.startsWith(`${root}/`)) return null;
@@ -68,7 +68,8 @@ export function parseAccounts(raw: string, home: string = homedir()): AccountsLo
 		return { accounts: [], errors: ["accounts file is not valid JSON"] };
 	}
 	const list = (data as { accounts?: unknown })?.accounts;
-	if (!Array.isArray(list)) return { accounts: [], errors: ['accounts file has no "accounts" list'] };
+	if (!Array.isArray(list))
+		return { accounts: [], errors: ['accounts file has no "accounts" list'] };
 
 	const accounts: CliAccount[] = [];
 	const errors: string[] = [];
@@ -76,7 +77,8 @@ export function parseAccounts(raw: string, home: string = homedir()): AccountsLo
 	list.forEach((entry, i) => {
 		const e = (entry ?? {}) as Record<string, unknown>;
 		const name = typeof e.name === "string" ? e.name : "";
-		if (!NAME.test(name)) return errors.push(`entry ${i}: name must be lower-case letters, digits and -`);
+		if (!NAME.test(name))
+			return errors.push(`entry ${i}: name must be lower-case letters, digits and -`);
 		if (seen.has(name)) return errors.push(`entry ${i}: name "${name}" is used twice`);
 		if (!isCli(e.cli)) {
 			return errors.push(`entry ${i}: cli must be one of ${Object.keys(ACCOUNT_ENV).join(", ")}`);
@@ -116,9 +118,13 @@ export function resolveSpawnAccount(
 	accounts: CliAccount[],
 ): { account: CliAccount | null } | { refusal: string } {
 	if (name === undefined || name === null || name === "") return { account: null };
-	const known = accounts.map((a) => a.name).join(", ") || "none (add them to ~/.8gent/accounts.json)";
+	const known =
+		accounts.map((a) => a.name).join(", ") || "none (add them to ~/.8gent/accounts.json)";
 	const account = accounts.find((a) => a.name === name);
-	if (!account) return { refusal: `no account named "${String(name)}". Accounts: ${known}. Nothing was started.` };
+	if (!account)
+		return {
+			refusal: `no account named "${String(name)}". Accounts: ${known}. Nothing was started.`,
+		};
 	if (command !== account.cli) {
 		return {
 			refusal: `account "${account.name}" is for ${account.cli}, so the command must be exactly "${account.cli}", not "${command}". Nothing was started.`,

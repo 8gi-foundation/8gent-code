@@ -19,7 +19,15 @@ describe("checkConfigDir", () => {
 		expect(checkConfigDir("/home/person/.codex", HOME)).toBe("/home/person/.codex");
 	});
 	it("refuses home itself, outside home, relative paths and dot parts", () => {
-		for (const bad of ["~/", "/home/person", "/etc/claude", "relative/dir", "~/../other", "~/./x", "/home/personX/.c"]) {
+		for (const bad of [
+			"~/",
+			"/home/person",
+			"/etc/claude",
+			"relative/dir",
+			"~/../other",
+			"~/./x",
+			"/home/personX/.c",
+		]) {
 			expect(checkConfigDir(bad, HOME)).toBeNull();
 		}
 	});
@@ -52,7 +60,10 @@ describe("parseAccounts", () => {
 		const dir = mkdtempSync(join(tmpdir(), "accounts-"));
 		try {
 			const f = join(dir, "accounts.json");
-			writeFileSync(f, JSON.stringify({ accounts: [{ name: "a", cli: "claude", configDir: "~/.claude-a" }] }));
+			writeFileSync(
+				f,
+				JSON.stringify({ accounts: [{ name: "a", cli: "claude", configDir: "~/.claude-a" }] }),
+			);
 			expect(loadAccounts(f, HOME).accounts).toEqual([
 				{ name: "a", cli: "claude", configDir: "/home/person/.claude-a" },
 			]);
@@ -98,7 +109,10 @@ describe("sessionEnvWith", () => {
 	it("adds the account variable to the allowlisted set and the spawn line carries it", () => {
 		const env = sessionEnvWith({ CLAUDE_CONFIG_DIR: "/home/person/.claude-aoi" }, base, run);
 		expect(env).toEqual({ ...base, CLAUDE_CONFIG_DIR: "/home/person/.claude-aoi" });
-		const argv = buildTmuxNewSessionArgs({ sessionId: "8gent-term-x", command: "claude", cwd: "/tmp" }, env);
+		const argv = buildTmuxNewSessionArgs(
+			{ sessionId: "8gent-term-x", command: "claude", cwd: "/tmp" },
+			env,
+		);
 		const line = argv[argv.length - 1];
 		expect(line).toContain("CLAUDE_CONFIG_DIR='/home/person/.claude-aoi'");
 		expect(line).toContain("env -i");
