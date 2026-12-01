@@ -25,6 +25,7 @@ import {
 	type TmuxRun,
 	type TmuxSyncRunner,
 	type WindowSession,
+	accountEnv,
 	attachInTerminal,
 	composeShellCommand,
 	deleteSession,
@@ -32,10 +33,12 @@ import {
 	isTmuxAvailable,
 	killTmuxSession,
 	listTmuxSessions,
+	loadAccounts,
 	readSessionLog,
 	realTmuxSync,
 	releaseRun,
 	removeSessionLog,
+	resolveSpawnAccount,
 	saveSession,
 	sendTmuxKeys,
 	spawnTmuxSession,
@@ -62,6 +65,8 @@ export interface OwnedSession {
 	pid: number;
 	logPath: string;
 	createdAt: string;
+	/** The signed-in account it runs under, if any. */
+	account?: string;
 }
 
 const owned = new Map<string, OwnedSession>();
@@ -454,7 +459,7 @@ export function getTermToolDefs(): object[] {
 			function: {
 				name: "term_spawn",
 				description:
-					"[ORCHESTRATION] Spawns command (a CLI binary on $PATH) in a real Terminal.app window via tmux. Returns a sessionId you can use with term_send / term_read. The sessionId is generated; label is display text only. Sessions end when 8gent closes normally or is stopped by a signal it can catch; after a crash or SIGKILL they keep running until the next start cleans them up. The approval gate covers these tools only, not other programs run by the same user. Examples of valid commands: 'claude', 'openclaw', 'pi', '/bin/sh'. Use this when delegating a task to a different agent CLI is cheaper than answering yourself, or when you want to parallelise work across multiple sub-agents.",
+					"[ORCHESTRATION] Spawns command (a CLI binary on $PATH) in a real Terminal.app window via tmux. Returns a sessionId you can use with term_send / term_read. The sessionId is generated; label is display text only. Sessions end when 8gent closes normally or is stopped by a signal it can catch; after a crash or SIGKILL they keep running until the next start cleans them up. The approval gate covers these tools only, not other programs run by the same user. Examples of valid commands: 'claude', 'openclaw', 'pi', '/bin/sh'. Use this when delegating a task to a different agent CLI is cheaper than answering yourself, or when you want to parallelise work across multiple sub-agents. Pass account to run a CLI under one of the person's own signed-in subscriptions (term_list lists them); those are rented services, so answer locally first and use one only when it is worth the spend.",
 				parameters: {
 					type: "object",
 					properties: {
@@ -470,6 +475,11 @@ export function getTermToolDefs(): object[] {
 						label: {
 							type: "string",
 							description: "Human-readable label for the session, shown to the user.",
+						},
+						account: {
+							type: "string",
+							description:
+								"Optional. Name of a signed-in account from term_list. The command must be exactly that account's CLI (for example 'claude' or 'codex'); the session then uses that account's own config folder and subscription.",
 						},
 					},
 					required: ["command"],
@@ -520,7 +530,7 @@ export function getTermToolDefs(): object[] {
 			function: {
 				name: "term_list",
 				description:
-					"[ORCHESTRATION] List the sessions term_spawn started in this run that are still running, with their command, label, and uptime. Sessions started any other way are never listed.",
+					"[ORCHESTRATION] List the sessions term_spawn started in this run that are still running, with their command, label, account and uptime, plus the signed-in accounts term_spawn can use. Sessions started any other way are never listed.",
 				parameters: { type: "object", properties: {}, required: [] },
 			},
 		},
@@ -581,6 +591,9 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	if (!validation.safe) return `[BLOCKED] ${validation.reason}. Command: ${command}`;
 	const cmdArgs = Array.isArray(args.args) ? (args.args as string[]).map(String) : [];
 	const label = (args.label as string | undefined) ?? command;
+	const picked = resolveSpawnAccount(command, args.account, loadAccounts().accounts);
+	if ("refusal" in picked) return `ERR: term_spawn: ${picked.refusal}`;
+	const account = picked.account;
 
 	const denied = await gateInput("term_spawn", composeShellCommand(command, cmdArgs));
 	if (denied) return denied;
@@ -597,6 +610,7 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 			cols: 200,
 			rows: 50,
 			sessionId: target,
+			extraEnv: account ? accountEnv(account) : undefined,
 		});
 	} catch (err) {
 		// new-session may have run before a later step failed: end it.
@@ -611,6 +625,7 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 		pid: handle.pid,
 		logPath: handle.logPath,
 		createdAt: handle.startedAt,
+		account: account?.name,
 	});
 
 	// Open a Terminal.app window so the human can watch / take over.
@@ -640,6 +655,9 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 		logPath: handle.logPath,
 		label,
 		command: handle.command,
+		account: account?.name ?? null,
+		// Watch or type into it from any shell on this machine, including over ssh.
+		attach: `tmux -S ${thisTmuxRun().socketPath} attach -t =${target}`,
 	});
 }
 
@@ -700,12 +718,15 @@ async function termList(): Promise<string> {
 			label: s.label,
 			command: s.command,
 			args: s.args,
+			account: s.account ?? null,
 			pid: s.pid,
 			elapsedSeconds: Math.round(elapsedMs / 1000),
 		};
 	});
+	// Names and CLIs only: never a folder path or anything from inside a folder.
+	const accounts = loadAccounts().accounts.map((a) => ({ name: a.name, cli: a.cli, rented: true }));
 
-	return JSON.stringify({ ok: true, count: rows.length, sessions: rows });
+	return JSON.stringify({ ok: true, count: rows.length, sessions: rows, accounts });
 }
 
 async function termKill(args: Record<string, unknown>): Promise<string> {
