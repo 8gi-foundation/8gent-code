@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { Text } from "ink";
+import { Text, renderToString } from "ink";
 import React from "react";
 import { getProviderManager } from "../../../../../packages/providers/index.js";
 import { bodyPartForToolName, detectDefaultBodyPartsState } from "../../hooks/useBodyParts.js";
@@ -18,7 +18,9 @@ import {
 	type BodyPartState,
 	type ProviderState,
 	type ToolState,
+	bodyPartsShown,
 	providerDisplay,
+	railSpareRows,
 	taskLabelLines,
 } from "../ActivityRail";
 
@@ -172,6 +174,29 @@ describe("ActivityRail", () => {
 			bodyParts: { hands: "idle", eyes: "inFlight", handeyes: "disabled" },
 		});
 		expect(rendered).toBeDefined();
+	});
+
+	test("BODY is hidden while every body part is disabled, and its rows are not reserved", () => {
+		const allOff = { hands: "disabled", eyes: "disabled", handeyes: "disabled" } as const;
+		const out = renderToString(render({ ...baseProps, bodyParts: allOff }), { columns: 34 });
+		expect(out).not.toContain("BODY");
+		expect(bodyPartsShown(allOff)).toBe(false);
+		expect(railSpareRows(60, { ...baseProps, bodyParts: allOff })).toBe(
+			railSpareRows(60, { ...baseProps, bodyParts: undefined }),
+		);
+	});
+
+	test("BODY shows as soon as one body part is enabled or in flight", () => {
+		for (const bodyParts of [
+			{ hands: "idle", eyes: "disabled", handeyes: "disabled" },
+			{ hands: "disabled", eyes: "inFlight", handeyes: "disabled" },
+			{ hands: "disabled", eyes: "disabled", handeyes: "idle" },
+		] as const) {
+			const out = renderToString(render({ ...baseProps, bodyParts }), { columns: 34 });
+			expect(out).toContain("BODY");
+			expect(bodyPartsShown(bodyParts)).toBe(true);
+		}
+		expect(bodyPartsShown(undefined)).toBe(false);
 	});
 
 	test("every block in the rail column refuses to shrink (#2921 idleS)", () => {
