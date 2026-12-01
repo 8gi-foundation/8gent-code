@@ -1,0 +1,33 @@
+name: 'Set up the repository'
+description: 'A shallow checkout, and the dependencies - the same, everywhere.'
+
+inputs:
+  install:
+    description: 'Install the dependencies ("true" or "false").'
+    required: false
+    default: 'true'
+  base-ref:
+    description: 'A ref the job also needs, fetched shallowly (the PR base, usually).'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # A shallow checkout. A full copy per checkout is Git's local-first assumption, and it
+    # is the assumption that breaks when the client is always online.
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        fetch-depth: 1
+
+    # The base ref, shallowly, for the jobs that read the base - the permissions grid
+    # reads three files from it with git archive.
+    - name: Fetch the base ref (shallow)
+      if: ${{ inputs.base-ref != '' }}
+      shell: bash
+      run: git fetch --no-tags --depth 1 origin "${{ inputs.base-ref }}"
+
+    - name: Install the dependencies
+      if: ${{ inputs.install == 'true' }}
+      shell: bash
+      run: bun install --frozen-lockfile

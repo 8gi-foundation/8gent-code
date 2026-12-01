@@ -59,7 +59,7 @@ jobs:
         with:
           node-version: '20'
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       # A skipped case would pass silently, so any skip fails the step.
       - name: Kill mid-step, then resume or refuse
         run: |

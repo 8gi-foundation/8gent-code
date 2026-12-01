@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Fetch the base ref (shallow)
         # The gate reads three files from the BASE ref with `git archive`. A
@@ -38,7 +39,6 @@ jobs:
         # files; fetching the one ref it needs, shallowly, is the same shape
         # GitHub is rebuilding for agents - per-branch agreement.
         run: git fetch --no-tags --depth 1 origin "$BASE_REF"
-          ref: ${{ github.event.pull_request.head.sha }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
