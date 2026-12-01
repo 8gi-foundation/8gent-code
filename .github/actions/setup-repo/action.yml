@@ -27,6 +27,24 @@ runs:
       shell: bash
       run: git fetch --no-tags --depth 1 origin "${{ inputs.base-ref }}"
 
+    # The install is 106 s cold, 48 s with only the store warm, and 0.4 s with
+    # node_modules present and unchanged: the cost is linking and checking 1482 installs,
+    # not the download. So the cache is the STORE (bun's node_modules is mostly symlinks
+    # into it - cache the tree alone and the symlinks dangle) plus the tree itself.
+    # The key carries the OS (the dependencies include native modules, so a Linux tree is
+    # not a Windows tree) and the lockfile (a changed lockfile must not reuse an old
+    # tree).
+    - name: Cache the dependencies
+      if: ${{ inputs.install == 'true' }}
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          node_modules
+          ~/.bun/install/cache
+        key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          node-modules-${{ runner.os }}-
+
     - name: Install the dependencies
       if: ${{ inputs.install == 'true' }}
       shell: bash
