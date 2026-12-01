@@ -73,6 +73,16 @@ describe("checkConfigDir", () => {
 		expect(checkConfigDir("~/.8gent", HOME)).toBeNull();
 		expect(checkConfigDir("~/.8gent/inner", HOME)).toBeNull();
 	});
+	it("on a case-folding platform, refuses ~/.8gent spelled in another case", () => {
+		// A real folder spelled .8GENT, judged as macOS and Windows judge it.
+		mkdirSync(join(HOME, ".8GENT", "keys"), { recursive: true });
+		expect(checkConfigDir("~/.8GENT/keys", HOME, "darwin")).toBeNull();
+		expect(checkConfigDir("~/.8GENT", HOME, "win32")).toBeNull();
+		// On Linux it is a different folder, so it is accepted there.
+		if (process.platform === "linux") {
+			expect(checkConfigDir("~/.8GENT/keys", HOME, "linux")).toBe(join(HOME, ".8GENT", "keys"));
+		}
+	});
 	it("refuses home itself, outside home, relative paths and dot parts", () => {
 		for (const bad of [
 			"~/",

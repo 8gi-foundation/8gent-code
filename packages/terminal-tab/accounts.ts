@@ -53,7 +53,8 @@ function isCli(v: unknown): v is AccountCli {
 
 function realOrNull(p: string): string | null {
 	try {
-		return realpathSync(p);
+		// .native asks the file system, so on macOS it returns the case on disk, not the case typed.
+		return realpathSync.native(p);
 	} catch {
 		return null;
 	}
@@ -65,7 +66,11 @@ function realOrNull(p: string): string | null {
  * it below home is a symlink; it is inside home and not home itself; and it is
  * not ~/.8gent or anything under it.
  */
-export function checkConfigDir(raw: string, home: string): string | null {
+export function checkConfigDir(
+	raw: string,
+	home: string,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
 	if (raw.split("/").some((part) => part === "." || part === "..")) return null;
 	const abs = raw.startsWith("~/") ? join(home, raw.slice(2)) : raw;
 	if (!abs.startsWith("/")) return null;
@@ -89,8 +94,10 @@ export function checkConfigDir(raw: string, home: string): string | null {
 	} catch {
 		return null;
 	}
-	const eight = join(realHome, ".8gent");
-	if (real === eight || real.startsWith(eight + sep)) return null;
+	// macOS and Windows file systems ignore case by default: ~/.8GENT is ~/.8gent there.
+	const fold = (s: string) => (platform === "darwin" || platform === "win32" ? s.toLowerCase() : s);
+	const eight = fold(join(realHome, ".8gent"));
+	if (fold(real) === eight || fold(real).startsWith(eight + sep)) return null;
 	return real;
 }
 
