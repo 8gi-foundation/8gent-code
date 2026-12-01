@@ -18,6 +18,7 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { forcedUnattended } from "../core/one-yes";
 import { commandSegments } from "../permissions/command-policy.js";
 import { getPermissionManager } from "../permissions/index.js";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
@@ -591,12 +592,27 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	if (!validation.safe) return `[BLOCKED] ${validation.reason}. Command: ${command}`;
 	const cmdArgs = Array.isArray(args.args) ? (args.args as string[]).map(String) : [];
 	const label = (args.label as string | undefined) ?? command;
-	const picked = resolveSpawnAccount(command, args.account, loadAccounts().accounts);
+	const picked = resolveSpawnAccount(command, args.account, cmdArgs, loadAccounts());
 	if ("refusal" in picked) return `ERR: term_spawn: ${picked.refusal}`;
 	const account = picked.account;
+	// Nobody is present to approve spending a subscription: refuse before any gate.
+	if (account && forcedUnattended()) {
+		return `[PERMISSION DENIED] term_spawn: a session on the rented account "${account.name}" needs a person to approve it, and nobody is present. Nothing was started.`;
+	}
 
 	const denied = await gateInput("term_spawn", composeShellCommand(command, cmdArgs));
 	if (denied) return denied;
+	// Its own question, every time, default No: approving the command never covers an account.
+	if (account) {
+		const ok = await getPermissionManager().askPerson(
+			"Start Session On Rented Account",
+			`8gent wants to start ${account.cli} signed in to your account "${account.name}". This is a rented service: the session spends that subscription. Approving covers this one session only.`,
+			`${account.cli} (account: ${account.name}, rented)`,
+		);
+		if (!ok) {
+			return `[PERMISSION DENIED] term_spawn: a person did not approve a session on the rented account "${account.name}". Nothing was started.`;
+		}
+	}
 
 	// The tmux target is app made; the label is shown, never used as a target.
 	const target = newOwnedTarget();
@@ -656,8 +672,6 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 		label,
 		command: handle.command,
 		account: account?.name ?? null,
-		// Watch or type into it from any shell on this machine, including over ssh.
-		attach: `tmux -S ${thisTmuxRun().socketPath} attach -t =${target}`,
 	});
 }
 

@@ -37,11 +37,27 @@ folders; it only names them.
 
 Rules the loader enforces (`packages/terminal-tab/accounts.ts`):
 
+- The file must be a regular file you own, not a symlink, and not writable by group or
+  others (`chmod 600 ~/.8gent/accounts.json`). Otherwise no account loads.
 - `name`: lower-case letters, digits and `-`, unique.
 - `cli`: `claude` or `codex`. Another CLI is added by adding its one variable to `ACCOUNT_ENV`.
-- `configDir`: a folder inside your home folder, not home itself, no `.` or `..` parts.
-- A spawn with `account` must use exactly that account's CLI as the command, so one
-  vendor's folder never reaches another program.
+- `configDir`: an existing folder inside your home folder, not home itself, not under
+  `~/.8gent`, with no symlink on the way and no `.` or `..` parts, used by one account only.
+
+What a session under an account gets:
+
+- The command must be exactly that account's CLI, with no arguments. The session is
+  driven by typing into it, so it needs none, and refusing all of them closes the flags
+  that drop a CLI's own safety (`--dangerously-skip-permissions`, `--settings`,
+  `--dangerously-bypass-approvals-and-sandbox` and whatever comes next).
+- Every start asks you, default No, naming the account and that it is rented. Approving
+  the command `claude` never covers an account, and a yes is not remembered.
+- With nobody present (`EIGHT_UNATTENDED`, or 8gent running inside one of its own
+  sessions) it is refused outright.
+- 8gent's file tools may not write `accounts.json`, and may neither read nor write a
+  configured account folder. Shell commands that write either are refused.
+- tmux itself runs with the same short variable list, so no vendor key sits in the tmux
+  server's environment.
 
 ## Signing in
 
@@ -57,10 +73,13 @@ under that account is already signed in.
 
 ## Watching a session
 
-`term_spawn` returns an `attach` line. On a Mac a Terminal window also opens. From any
-shell on the same machine, including over ssh from a phone:
+On a Mac a Terminal window opens for every session. 8gent never hands the tmux socket
+path to the model, so you find it yourself. From any shell on the same machine,
+including over ssh from a phone:
 
 ```bash
+ls ~/.8gent/term/                                   # one <run>.sock per running 8gent
+tmux -S ~/.8gent/term/<run>.sock ls                 # its sessions
 tmux -S ~/.8gent/term/<run>.sock attach -t =8gent-term-<id>    # leave with ctrl-b then d
 ```
 
@@ -77,6 +96,6 @@ tmux -S ~/.8gent/term/<run>.sock attach -t =8gent-term-<id>    # leave with ctrl
 Nothing here is Mac-only except the optional Terminal window. On a Linux server (for
 example a Hetzner box) the same build works: install `tmux`, `claude` and `codex` for the
 server user, sign each folder in once over ssh (Claude's `/login` prints a link you can
-open on a phone), write `accounts.json`, and run 8gent there. Watch sessions with the
-`attach` line over ssh. More sessions per person means more accounts in the file; each
+open on a phone), write `accounts.json`, and run 8gent there. Watch sessions over ssh with the
+commands above. More sessions per person means more accounts in the file; each
 account's usage limit is its own.

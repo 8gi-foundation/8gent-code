@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isPathWithin, pathFor } from "../core/path-within";
+import { accountFolders } from "../terminal-tab/accounts";
 import { getKeyPath } from "./goal-state-hmac";
 import { securityEnvSnapshot } from "./run-command-sandbox";
 import { resolveSafe } from "./src/workspace-boundary";
@@ -88,7 +89,8 @@ const AUDIT_DATA_DIR_FILES = ["audit.jsonl", "permissions-audit.jsonl"];
  * installed package code. Tool calls may read these but never write, delete or move them.
  * EIGHT_HOOKS_YAML, when set, names the hooks file and is protected the same way.
  */
-export const STARTUP_CODE_FILES = ["hooks.yaml", "hooks.json", "yolo.json"];
+// accounts.json picks the config folder (the sign-in) a session runs with (term_spawn account).
+export const STARTUP_CODE_FILES = ["hooks.yaml", "hooks.json", "yolo.json", "accounts.json"];
 export const STARTUP_CODE_DIRS = ["extensions", "prompts", "packages"];
 
 /** Basenames that always indicate a credential file regardless of location. */
@@ -235,6 +237,8 @@ function startupCodeTargets(host: Required<PathGuardHost>): { files: string[]; d
 	}
 	if (process.env.EIGHT_HOOKS_YAML)
 		files.push(fold(resolveSafe(process.env.EIGHT_HOOKS_YAML, home, platform)));
+	// Each signed-in account's config folder: writing it changes what a session signs in as.
+	for (const d of accountFolders(home)) dirs.push(fold(d));
 	return { files, dirs };
 }
 
@@ -303,6 +307,17 @@ export function validatePath(
 	// 5. Protected directories under the user's home.
 	if (isUnderProtectedDir(resolved, host.home ?? homeDir(), platform)) {
 		return { ok: false, reason: "protected credential file" };
+	}
+
+	// 5a. A signed-in account's config folder holds that account's sign-in: no read, no write.
+	{
+		const home = host.home ?? homeDir();
+		const f = (s: string) => (foldsCase(platform) ? s.toLowerCase() : s);
+		for (const d of accountFolders(home)) {
+			if (f(resolved) === f(d) || isPathWithin(f(resolved), f(d), platform)) {
+				return { ok: false, reason: "protected credential file" };
+			}
+		}
 	}
 
 	// 5b. Protected files under home, compared on the realpath of both sides.

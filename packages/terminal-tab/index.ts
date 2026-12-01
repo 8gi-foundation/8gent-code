@@ -41,6 +41,7 @@ export {
 	buildSendKeysArgs,
 	buildTmuxNewSessionArgs,
 	sessionEnvWith,
+	tmuxProcessEnv,
 	composeShellCommand,
 	hasSession as hasTmuxSession,
 	isTmuxAvailable,
@@ -77,7 +78,8 @@ export type {
 } from "./tmux-session.js";
 export {
 	ACCOUNT_ENV,
-	ACCOUNTS_FILE,
+	accountsFile,
+	accountFolders,
 	accountEnv,
 	checkConfigDir,
 	loadAccounts,

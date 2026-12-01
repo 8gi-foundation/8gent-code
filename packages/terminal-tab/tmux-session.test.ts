@@ -241,7 +241,7 @@ afterAll(() => {
 
 describe("spawnTmuxSession — live", () => {
 	it.if(live)(
-		"an account's config variable reaches the program, a vendor key in the parent does not",
+		"an account's config variable reaches the program, a vendor key in the parent reaches neither it nor the tmux server",
 		async () => {
 			const saved = process.env.ANTHROPIC_API_KEY;
 			process.env.ANTHROPIC_API_KEY = "parent-key-must-not-pass";
@@ -261,6 +261,10 @@ describe("spawnTmuxSession — live", () => {
 					out = readSessionLog(handle.logPath, 0).lines.join("\n");
 				}
 				expect(out).toContain(`CFG=${join(TMP, ".claude-test")} KEY=none`);
+				// The server's own global environment, which anything on the socket can print.
+				const global = execFileSync("tmux", tmuxArgv(["show-environment", "-g"]), { encoding: "utf-8" });
+				expect(global).not.toContain("ANTHROPIC_API_KEY");
+				expect(global).not.toContain("parent-key-must-not-pass");
 				await killTmuxSession(handle.sessionId);
 			} finally {
 				if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;

@@ -117,8 +117,20 @@ export function tmuxArgv(args: string[], run: TmuxRun = currentRun): string[] {
 }
 
 /** Run tmux on this run's private server, argv only, never a shell string. */
+/**
+ * The environment tmux itself runs with. The first call starts the server, and a server
+ * keeps the environment it started with as its global environment, which anything that
+ * reaches the socket can print (`show-environment -g`). So tmux gets the session
+ * allowlist plus TERM, never the parent's vendor keys or tokens.
+ */
+export function tmuxProcessEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+	const out = sessionEnv(env);
+	if (env.TERM) out.TERM = env.TERM;
+	return out;
+}
+
 function tmux(args: string[]) {
-	return execFileAsync("tmux", tmuxArgv(args));
+	return execFileAsync("tmux", tmuxArgv(args), { env: tmuxProcessEnv() });
 }
 
 /** Create `dir` if needed and set it to 0700 (an older version may have left it looser). */
@@ -159,6 +171,7 @@ export type TmuxSyncRunner = (argv: string[]) => string;
 
 export const realTmuxSync: TmuxSyncRunner = (argv) =>
 	execFileSync("tmux", argv, {
+		env: tmuxProcessEnv(),
 		encoding: "utf-8",
 		stdio: ["ignore", "pipe", "ignore"],
 		timeout: 3000,
