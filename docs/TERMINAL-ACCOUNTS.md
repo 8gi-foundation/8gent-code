@@ -20,8 +20,15 @@ Each CLI keeps its sign-in in one config folder, chosen by one variable:
 
 You list your accounts once in `~/.8gent/accounts.json`. When 8gent starts a session
 with `account`, the session gets that one variable and nothing else extra, so it runs
-signed in as that account. 8gent never reads, copies or prints anything inside those
-folders; it only names them.
+signed in as that account. The loader only names the folders and never opens anything
+inside them, and 8gent's file tools may neither read nor write them (below). Shell
+commands are a different boundary: one that writes an account folder is refused, but one
+that reads it (`cat ~/.claude-aoi/...`) is not, so a shell command still goes through the
+usual run_command approval and sandbox.
+
+Listing a folder cuts 8gent's file tools off from everything in it. If you list `~/.claude`
+itself, 8gent's file tools can no longer read the `CLAUDE.md` and skills kept there; give
+each account its own folder (`~/.claude-<name>`) to avoid that.
 
 ```json
 {
@@ -55,7 +62,8 @@ What a session under an account gets:
 - With nobody present (`EIGHT_UNATTENDED`, or 8gent running inside one of its own
   sessions) it is refused outright.
 - 8gent's file tools may not write `accounts.json`, and may neither read nor write a
-  configured account folder. Shell commands that write either are refused.
+  configured account folder. Shell commands that write either are refused; shell
+  commands that only read are not (see above).
 - tmux itself runs with the same short variable list, so no vendor key sits in the tmux
   server's environment.
 

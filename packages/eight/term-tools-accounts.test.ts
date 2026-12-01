@@ -141,10 +141,12 @@ describe("term_spawn with an account", () => {
 		expect(spawned).toHaveLength(0);
 	});
 
-	test("the model never gets the tmux socket path or an attach line", async () => {
+	test("the model never gets the tmux socket path, an attach line or the home folder", async () => {
 		const raw = await spawn({ command: "claude", account: "claude-aoi" });
 		expect(raw).not.toContain(runB.socketPath);
 		expect(raw).not.toContain(".sock");
+		expect(raw).not.toContain(HOME);
+		expect(JSON.parse(raw).logPath).toBeUndefined();
 		expect(JSON.parse(raw).attach).toBeUndefined();
 		const list = await executeTermTool("term_list", {});
 		expect(list).not.toContain(".sock");

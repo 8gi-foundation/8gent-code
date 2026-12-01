@@ -460,7 +460,7 @@ export function getTermToolDefs(): object[] {
 			function: {
 				name: "term_spawn",
 				description:
-					"[ORCHESTRATION] Spawns command (a CLI binary on $PATH) in a real Terminal.app window via tmux. Returns a sessionId you can use with term_send / term_read. The sessionId is generated; label is display text only. Sessions end when 8gent closes normally or is stopped by a signal it can catch; after a crash or SIGKILL they keep running until the next start cleans them up. The approval gate covers these tools only, not other programs run by the same user. Examples of valid commands: 'claude', 'openclaw', 'pi', '/bin/sh'. Use this when delegating a task to a different agent CLI is cheaper than answering yourself, or when you want to parallelise work across multiple sub-agents. Pass account to run a CLI under one of the person's own signed-in subscriptions (term_list lists them); those are rented services, so answer locally first and use one only when it is worth the spend.",
+					"[ORCHESTRATION] Spawns command (a CLI binary on $PATH) in a real Terminal.app window via tmux. Returns a sessionId you can use with term_send / term_read. The sessionId is generated; label is display text only. Sessions end when 8gent closes normally or is stopped by a signal it can catch; after a crash or SIGKILL they keep running until the next start cleans them up. The approval gate covers these tools only, not other programs run by the same user. Examples of valid commands: 'claude', 'openclaw', 'pi', '/bin/sh'. Use this when handing a task to a different coding CLI is cheaper than answering yourself, or when you want to run several tasks in parallel sessions. Pass account to run a CLI under one of the person's own signed-in subscriptions (term_list lists them); those are rented services, so answer locally first and use one only when it is worth the spend.",
 				parameters: {
 					type: "object",
 					properties: {
@@ -668,7 +668,6 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 		ok: true,
 		sessionId: target,
 		pid: handle.pid,
-		logPath: handle.logPath,
 		label,
 		command: handle.command,
 		account: account?.name ?? null,
