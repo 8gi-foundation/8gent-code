@@ -58,31 +58,17 @@ jobs:
           - target: linux-arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
       - name: Build in Alpine (musl, fully static)
         run: |
           docker run --rm -v "$PWD:/w" -w /w alpine:3.20 sh -c \
             'apk add --no-cache bash build-base cmake jq curl linux-headers git >/dev/null && bash scripts/build-runtime.sh ${{ matrix.target }} /w/out'
       - name: Verify
         run: bash scripts/verify-runtime.sh ${{ matrix.target }} out
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: runtime-${{ matrix.target }}
-          path: out/*
-          if-no-files-found: error
-
   build-android:
     name: Build android-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
       - name: Build with the Android NDK
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
@@ -90,12 +76,6 @@ jobs:
           bash scripts/build-runtime.sh android-arm64 out
       - name: Verify
         run: bash scripts/verify-runtime.sh android-arm64 out
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: runtime-android-arm64
-          path: out/*
-          if-no-files-found: error
-
   # The one place the Android build is run: Termux's own userland (bionic libc, arm64),
   # the image smoke-termux uses, on a GitHub-hosted arm64 runner.
   smoke-android:
@@ -104,14 +84,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: runtime-android-arm64
-          path: bins
       - name: Run --version and -h in termux-docker
         env:
           # termux/termux-docker:aarch64, pinned by digest (as in release-binaries.yml smoke-termux).
@@ -135,30 +107,15 @@ jobs:
       matrix:
         target: [darwin-arm64, darwin-x64]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
       - name: Build
         run: bash scripts/build-runtime.sh ${{ matrix.target }} out
       - name: Verify
         run: bash scripts/verify-runtime.sh ${{ matrix.target }} out
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: runtime-${{ matrix.target }}
-          path: out/*
-          if-no-files-found: error
-
   collect:
     name: Collect and checksum
     needs: [build-linux, build-android, smoke-android, build-macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: runtime-*
-          path: runtime
-          merge-multiple: true
       - name: Expect every asset, checksum them
         run: |
           cd runtime
@@ -170,8 +127,3 @@ jobs:
           # The release job merges these lines into the release's SHA256SUMS.
           ls | grep -v '^runtime.sha256$' | xargs shasum -a 256 | LC_ALL=C sort -k2 > runtime.sha256
           cat runtime.sha256
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: 8gent-runtime-binaries
-          path: runtime/*
-          if-no-files-found: error
