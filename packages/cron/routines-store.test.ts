@@ -177,7 +177,8 @@ describe("routines store: a corrupt file is never overwritten", () => {
 	});
 });
 
-describe("routines store: hardening from the second read", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("routines store: hardening from the second read", () => {
 	test("an existing 0755 data directory is tightened to 0700 on load, not only one the store creates", () => {
 		const home = dir();
 		mkdirSync(join(home, ".8gent"), { recursive: true });

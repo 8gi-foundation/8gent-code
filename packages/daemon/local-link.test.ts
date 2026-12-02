@@ -70,7 +70,8 @@ describe.skipIf(process.platform === "win32")("operator token file", () => {
 	});
 });
 
-describe("discovery file", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("discovery file", () => {
 	const mine = (dir: string, over: Record<string, unknown> = {}) => ({
 		url: "ws://127.0.0.1:18790",
 		pid: process.pid,

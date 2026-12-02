@@ -250,7 +250,8 @@ describe("commandInFolder: the folder leads the card", () => {
 	});
 });
 
-describe("absolute folders that resolve inside the project", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("absolute folders that resolve inside the project", () => {
 	test("the project root itself", () => {
 		expect(accepted(`cd ${root} && python3 x.py`)).toEqual({
 			kind: "cd",
