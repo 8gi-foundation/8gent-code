@@ -922,7 +922,7 @@ function MessageItem({
 			    turn still runs: a queued follow-up lands after the trail, which settles it
 			    to a reply-less item although its turn is mid-flight (#4756). */}
 			{!isUser && !turnRunning && !message.content.trim() && trail.length > 0 ? (
-				<MutedText>No reply.</MutedText>
+				<MutedText>No text came back after these calls.</MutedText>
 			) : null}
 
 			{/* Message body — left-bar carries the visual frame, strict width */}

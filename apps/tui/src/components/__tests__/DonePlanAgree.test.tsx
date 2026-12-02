@@ -149,7 +149,7 @@ describe("the DONE block and the PLAN column count the same steps", () => {
 		// Nothing ran, so nothing is ticked and no action rows are invented.
 		expect(out).not.toContain("✓");
 		expect(out).not.toMatch(/more actions?\b/);
-		expect(out).not.toContain("No reply.");
+		expect(out).not.toContain("No text came back after these calls.");
 	});
 
 	test("with calls, a written untouched plan still shows once and the calls keep their rows", () => {

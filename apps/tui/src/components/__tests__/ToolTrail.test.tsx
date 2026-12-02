@@ -167,7 +167,7 @@ describe("MessageList with a tool trail at 80 columns", () => {
 		expect(out).toContain("◆ 8gent");
 		expect(out).toContain("✓ Wrote  deck/outline.md");
 		expect(out).toContain("⊘ Run blocked  ls deck && wc -l deck/deck.md");
-		expect(out).toContain("No reply.");
+		expect(out).toContain("No text came back after these calls.");
 		expect(out).not.toContain("✓ write_file");
 		// While the turn still runs, the same calls are the live trail.
 		const live = render80(
@@ -182,7 +182,7 @@ describe("MessageList with a tool trail at 80 columns", () => {
 			/>,
 		);
 		expect(live).toContain("✓ write_file deck/outline.md");
-		expect(live).not.toContain("No reply.");
+		expect(live).not.toContain("No text came back after these calls.");
 	});
 
 	test("a queued follow-up under a running turn does not make its calls read No reply (#4756)", () => {
@@ -208,9 +208,9 @@ describe("MessageList with a tool trail at 80 columns", () => {
 		};
 		const running = render80(<MessageList {...props} turnRunning />);
 		expect(running).toContain("✓ Wrote  deck/outline.md");
-		expect(running).not.toContain("No reply.");
+		expect(running).not.toContain("No text came back after these calls.");
 		// Once the turn is over, the same transcript says it.
-		expect(render80(<MessageList {...props} turnRunning={false} />)).toContain("No reply.");
+		expect(render80(<MessageList {...props} turnRunning={false} />)).toContain("No text came back after these calls.");
 	});
 
 	test("a turn taller than the chat window caps its trail to fit", () => {
