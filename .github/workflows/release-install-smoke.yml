@@ -46,6 +46,8 @@ jobs:
     if: inputs.tag == '' || inputs.tag == null
     runs-on: windows-latest
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build, sign and serve the fake release site
         shell: pwsh
         run: |
@@ -147,6 +149,8 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The real minisign 0.12, pinned by SHA256 and kept off PATH: it signs the
       # fixture and runs the interop tests; the installer must fetch its own.
       - name: Pinned minisign (off PATH)
@@ -214,6 +218,10 @@ jobs:
     if: inputs.tag != '' && inputs.tag != null
     runs-on: windows-latest
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag }}
       - name: Install the published release with the one-liner's script
         shell: powershell
         env:
@@ -240,6 +248,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag }}
       - name: Install the published release with the one-liner's script
         env:
           TAG: ${{ inputs.tag }}

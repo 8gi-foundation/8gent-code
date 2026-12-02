@@ -69,6 +69,10 @@ jobs:
       mode: ${{ steps.decide.outputs.mode }}
       version: ${{ steps.decide.outputs.version }}
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - name: Decide
         id: decide
         run: |
@@ -100,6 +104,16 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          # Optional RELEASE_PAT: a fine-grained token with contents and
+          # pull-requests write on this repository. With it, GitHub runs CI on
+          # the release PR. With the default GITHUB_TOKEN, GitHub does not start
+          # pull_request workflows for a PR that token created, so CI on the
+          # release PR has to be started by hand (close and reopen it).
+          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
       - name: Compute the next version
         id: next
         env:
@@ -159,6 +173,10 @@ jobs:
       contents: write
       actions: write
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - name: Tag the release commit
         env:
           VERSION: ${{ needs.decide.outputs.version }}

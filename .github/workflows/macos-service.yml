@@ -32,6 +32,10 @@ jobs:
       EIGHT_SERVICE_E2E: installed
       EIGHT_SERVICE_E2E_LABEL: com.8gent.e2e.${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
