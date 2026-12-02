@@ -1460,7 +1460,6 @@ export class ProviderManager {
 				// Omitted entirely when there is no key: a keyless local proxy can
 				// reject a malformed empty header rather than ignoring it.
 				...(apiKey ? { "x-api-key": apiKey } : {}),
-				"anthropic-version": "2023-06-01",
 			},
 			body: JSON.stringify(body),
 		});

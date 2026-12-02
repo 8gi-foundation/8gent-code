@@ -21,12 +21,18 @@ describe("the review gate's request shape", () => {
 	test("the Anthropic-compat request carries anthropic-version", () => {
 		const src = readFileSync(join(ROOT, "packages/providers/index.ts"), "utf8");
 		// the messages path (the Anthropic-compat request) is the one that 401'd
-		// the header block is long (it carries its own comment), so a window after
-		// the messages-fetch is checked instead of a single regex capture
+		// the segment is bounded at the NEXT await fetch, so it contains exactly one
+		// request - a fixed window would reach other occurrences and prove nothing
         const at = src.indexOf("fetch(`${provider.baseUrl}/messages`");
 		expect(at).toBeGreaterThan(-1);
-		const window = src.slice(at, at + 1200);
-		expect(window).toContain("anthropic-version");
+		const rest = src.slice(at);
+		const next = rest.slice(1).indexOf("await fetch(");
+		const segment = next === -1 ? rest : rest.slice(0, next + 1);
+				// exactly once: a duplicated header is its own bug (this test caught one)
+		const hits = segment.split('"anthropic-version": "2023-06-01"').length - 1;
+		expect(hits).toBe(1);
+		// and the segment is the messages request, not another one
+		expect(segment).toContain("x-api-key");
 	});
 
 	test("the reviewer's prompt delimits the diff and marks it as data", () => {
