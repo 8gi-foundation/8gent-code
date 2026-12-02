@@ -112,11 +112,13 @@ export const BUILTIN_VET_RULES: readonly VetRule[] = [
 	},
 	{
 		id: "vet_control_file_write",
-		reason: "the command writes into system control directories (/etc, /boot, /usr, Windows\\Windows) that outlive this workspace",
-		matches: (command, ctx) =>
-			/(>|>>|tee\s+-a\s|dd\b[^;|&]*\bof=|install\b|cp\s|mv\s)[^\n;|&]*\/(etc|boot|usr)(\/|\s|["']|$)/.test(
+		reason: "the command writes into system control directories (/etc, /boot, /usr) that outlive this workspace",
+		// showed a substring test lets `cd /proj && echo x >> /etc/passwd` through - the rule
+		// vetoes the WRITE TARGET, wherever the command starts from
+		matches: (command) =>
+			/(>|>>|tee\s+-a\s|dd\b[^;|&]*\bof=|cp\s|mv\s|sed\s+-i|chmod\s+\d+|ln\s+-s?f?\s)[^\n;|&]*\/(etc|boot|usr)(\/|\s|["']|$)/.test(
 				command,
-			) && !command.includes(ctx.workingDirectory),
+			) || /\/(etc|boot|usr)\b[^\n]*\b(sh\s+-c|bash\s+-c|python\s+-c)/.test(command),
 	},
 ];
 
@@ -138,9 +140,17 @@ export function loadVetRules(rulesPath: string): LoadedRules {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(rulesPath, "utf-8");
-	} catch {
-		// absent is the normal case: built-ins only
-		return { rules: [], error: null, path: rulesPath };
+	} catch (err) {
+		// ENOENT is the normal case: built-ins only. Any other failure (EACCES, EISDIR,
+		// an unreadable mount) FAILS CLOSED - the independent review (VERDICT FAIL,
+		// finding 3) caught absent and unreadable being treated identically.
+		const code = (err as { code?: string }).code;
+		if (code === "ENOENT") return { rules: [], error: null, path: rulesPath };
+		return {
+			rules: [],
+			error: `the vet rules file exists but cannot be read (${code ?? "unknown error"})`,
+			path: rulesPath,
+		};
 	}
 	let parsed: unknown;
 	try {
@@ -163,6 +173,12 @@ export function loadVetRules(rulesPath: string): LoadedRules {
 		if (typeof id !== "string" || typeof pattern !== "string") {
 			return { rules: [], error: "a vet rule needs string fields id and pattern", path: rulesPath };
 		}
+		// the patterns are user-supplied and run on EVERY command: cap them, so a rule
+		// file cannot become a ReDoS channel in the hot path (the independent review,
+		// VERDICT FAIL, finding 4); the test() input is capped the same way below
+		if (pattern.length > 500) {
+			return { rules: [], error: "a vet rule pattern is longer than 500 characters", path: rulesPath };
+		}
 		let rx: RegExp;
 		try {
 			rx = new RegExp(pattern);
@@ -176,7 +192,7 @@ export function loadVetRules(rulesPath: string): LoadedRules {
 		rules.push({
 			id,
 			reason: typeof reason === "string" ? reason : "matched the user's vet rule",
-			matches: (command) => rx.test(command),
+			matches: (command) => rx.test(command.slice(0, 4096)),
 		});
 	}
 	return { rules, error: null, path: rulesPath };
@@ -192,6 +208,8 @@ export function vetCommand(input: {
 	workingDirectory: string;
 	/** Overrides the default ~/.8gent/vet-rules.json - tests inject a temp path here. */
 	rulesPath?: string;
+	/** Test injection: replaces the built-ins (the positive control without mutating the export). */
+	builtInRules?: readonly VetRule[];
 }): VetVerdict {
 	const ctx: VetContext = {
 		command: input.command,
@@ -214,7 +232,7 @@ export function vetCommand(input: {
 			}
 		}
 	}
-	for (const rule of BUILTIN_VET_RULES) {
+	for (const rule of input.builtInRules ?? BUILTIN_VET_RULES) {
 		if (rule.matches(input.command, ctx)) {
 			return { blocked: true, ruleId: rule.id, reason: rule.reason };
 		}

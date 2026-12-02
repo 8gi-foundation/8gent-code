@@ -210,7 +210,7 @@ import {
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { systemOneGate, systemOneMode } from "../permissions/system-one-gate";
-import { vetCommand } from "../permissions/vet-rules";
+import { defaultVetRulesPath, vetCommand } from "../permissions/vet-rules";
 import { ToolG8 } from "../permissions/toolg8.js";
 import { hasTuiApprovalHandler, requestTuiApproval } from "../permissions/tui-approval-channel";
 import type { PolicyActionType } from "../permissions/types.js";
@@ -4046,7 +4046,7 @@ export class ToolExecutor {
 			command: finalCommand,
 			dir,
 			workingDirectory: this.workingDirectory,
-			rulesPath: process.env.EIGHT_VET_RULES,
+			rulesPath: process.env.EIGHT_VET_RULES ?? defaultVetRulesPath(),
 		});
 		if (vet.blocked) return refusalLead(`[VET BLOCKED] ${vet.ruleId}: ${vet.reason}`);
 

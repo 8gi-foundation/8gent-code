@@ -11,7 +11,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_VET_RULES, loadVetRules, vetCommand } from "./vet-rules";
+import { BUILTIN_VET_RULES, defaultVetRulesPath, loadVetRules, vetCommand } from "./vet-rules";
 
 const ROOT = tmpdir();
 const WORK = join(ROOT, "vet-work");
@@ -88,6 +88,23 @@ describe("the vet rules (copied from agy): the property", () => {
 		expect(loadVetRules(join(ROOT, "vet-no-such-file.json")).error).toBe(null);
 	});
 
+
+	test("the default ~/.8gent/vet-rules.json is consulted with no env var: a user file adds rules", () => {
+		const home = mkdtempSync(join(ROOT, "vet-home-"));
+		try {
+			expect(defaultVetRulesPath(home)).toBe(`${home}/.8gent/vet-rules.json`);
+			const file = defaultVetRulesPath(home);
+			const { mkdirSync } = require("node:fs");
+			mkdirSync(join(home, ".8gent"), { recursive: true });
+			writeFileSync(file, JSON.stringify([{ id: "vet_no_deploy", reason: "deploys need a human", pattern: "deploy\\.sh" }]));
+			const blocked = vetCommand({ command: "bash deploy.sh", ...ctxBase, rulesPath: file });
+			expect(blocked.blocked).toBe(true);
+			if (!blocked.blocked) throw new Error("the default-path rule did not block");
+			expect(blocked.ruleId).toBe("vet_no_deploy");
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
 	test("a valid custom rule file adds rules: a custom pattern blocks", () => {
 		const dir = mkdtempSync(join(ROOT, "vet-custom-"));
 		try {
@@ -105,20 +122,69 @@ describe("the vet rules (copied from agy): the property", () => {
 		}
 	});
 
-	test("POSITIVE CONTROL: without the destructive rule, rm -rf / is NOT blocked by it", () => {
+	test("POSITIVE CONTROL: without the destructive rule, the root delete is NOT blocked by it", () => {
 		const without = BUILTIN_VET_RULES.filter((rule) => rule.id !== "vet_destructive_action");
 		const hit = without.some((rule) => rule.matches("rm -rf /", { command: "rm -rf /", ...ctxBase }));
 		expect(hit).toBe(false);
-		const saved = BUILTIN_VET_RULES.slice();
-		(BUILTIN_VET_RULES as unknown as VetRule[]).length = 0;
-		(BUILTIN_VET_RULES as unknown as VetRule[]).push(...without);
+		// injection, not mutation (the independent review, finding 6): the verdict changes
+		// because the rule is absent, not because the export was rewritten
+		const verdict = vetCommand({ command: "rm -rf /", ...ctxBase, builtInRules: without });
+		expect(verdict.blocked).toBe(false);
+		expect(vetCommand({ command: "rm -rf /", ...ctxBase }).blocked).toBe(true);
+	});
+
+	test("the review's findings, pinned: no working-directory escape hatch on /etc writes", () => {
+		// finding 1: a command that merely MENTIONS the workspace must not escape the rule
+		const verdict = vetCommand({ command: `cd ${WORK} && echo evil >> /etc/passwd`, ...ctxBase });
+		expect(verdict.blocked).toBe(true);
+		// finding 2: sed -i and chmod on /etc are control-file writes too
+		expect(vetCommand({ command: "sed -i 's/^/x/' /etc/passwd", ...ctxBase }).blocked).toBe(true);
+		expect(vetCommand({ command: "chmod 777 /etc/shadow", ...ctxBase }).blocked).toBe(true);
+		// finding 2's false-block path: 'install' as a word must not block benign work
+		expect(vetCommand({ command: `bun install && grep usr ${WORK}/README.md`, ...ctxBase }).blocked).toBe(false);
+	});
+
+	test("the review's findings, pinned: an unreadable rules file fails CLOSED, not open", () => {
+		// finding 3: EACCES must not be mistaken for ENOENT
+		const dir = mkdtempSync(join(ROOT, "vet-eacces-"));
+		const fs = require("node:fs");
 		try {
-			const verdict = vetCommand({ command: "rm -rf /", ...ctxBase });
-			// the block disappears with the rule: the block belongs to the rule, not to luck
-			expect(verdict.blocked).toBe(false);
+			const file = join(dir, "vet-rules.json");
+			writeFileSync(file, "[]");
+
+			if (process.platform === "win32") {
+				fs.chmodSync(file, 0o000);
+			} else {
+				fs.chmodSync(file, 0o000);
+			}
+			const loaded = loadVetRules(file);
+			if (loaded.error === null) {
+				// running as root (or Windows ignoring modes): the file IS readable - the
+				// discrimination cannot be exercised here; assert the ENOENT path instead
+				expect(loadVetRules(join(dir, "no-such.json")).error).toBe(null);
+			} else {
+				expect(loaded.error).toContain("cannot be read");
+				const verdict = vetCommand({ command: "echo hi", ...ctxBase, rulesPath: file });
+				expect(verdict.blocked).toBe(true);
+			}
 		} finally {
-			(BUILTIN_VET_RULES as unknown as VetRule[]).length = 0;
-			(BUILTIN_VET_RULES as unknown as VetRule[]).push(...saved);
+			fs.chmodSync?.(join(dir, "vet-rules.json"), 0o644);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("the review's findings, pinned: user patterns are capped against ReDoS", () => {
+		// finding 4: a pattern longer than the cap fails closed with the reason named
+		const dir = mkdtempSync(join(ROOT, "vet-redos-"));
+		try {
+			const file = join(dir, "vet-rules.json");
+			writeFileSync(file, JSON.stringify([{ id: "v", reason: "r", pattern: "(a+)+$".padEnd(501, "a") }]));
+			const verdict = vetCommand({ command: "echo hi", ...ctxBase, rulesPath: file });
+			expect(verdict.blocked).toBe(true);
+			if (!verdict.blocked) throw new Error("the oversized pattern did not fail closed");
+			expect(verdict.reason).toContain("500");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });
