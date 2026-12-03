@@ -217,14 +217,18 @@ describe("HeaderBar", () => {
 		expect(statusClusterWidth(live)).toBe(0);
 	});
 
-	test("chips show only while they apply, in priority order ASK > INFINITE > MIC (#3238)", () => {
+	test("chips show only while they apply, in priority order ASK > MIC (#3238)", () => {
 		expect(headerChips({ micOn: false, approvalPending: false, permMode: "ask" })).toEqual([]);
 		expect(headerChips({ micOn: false, approvalPending: false, permMode: "guarded" })).toEqual([]);
-		expect(headerChips({ micOn: true, approvalPending: true, permMode: "infinite" })).toEqual([
-			"ASK",
-			"INFINITE",
-			"● MIC",
-		]);
+		expect(headerChips({ micOn: true, approvalPending: true, permMode: "ask" })).toEqual(["ASK", "● MIC"]);
+	});
+
+	test("Infinite is named once, in the footer's perm segment, never as a header chip", () => {
+		expect(headerChips({ micOn: false, approvalPending: false, permMode: "infinite" })).toEqual([]);
+		const out = stripVTControlCharacters(
+			renderToString(<HeaderBar {...live} width={120} permMode="infinite" />, { columns: 120 }),
+		);
+		expect(out).not.toContain("INFINITE");
 	});
 
 	for (const width of [80, 120, 160]) {
@@ -234,7 +238,7 @@ describe("HeaderBar", () => {
 				"\n",
 			);
 			expect(lines.length).toBe(3);
-			for (const chip of ["ASK", "INFINITE", "● MIC"]) {
+			for (const chip of ["ASK", "● MIC"]) {
 				expect(lines[1]).toContain(chip);
 				expect(lines[0]).not.toContain(chip);
 				expect(lines[2]).not.toContain(chip);
