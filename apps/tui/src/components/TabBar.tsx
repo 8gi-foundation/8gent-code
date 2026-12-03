@@ -428,8 +428,13 @@ export function TabBar({
 			const badge = tab.badge && tab.badge > 0 ? ` (${tab.badge})` : "";
 			const grouped = groups.some((g) => g.tabIds.includes(tab.id)) ? " +" : "";
 			const perm = permFor?.(tab.id);
+			// The focused tab running Infinite is already named by the header chip
+			// and the footer's perm segment; its tag would say it a third time (#3238).
+			const focusedInfinite = tab.active && perm?.mode === "infinite" && !perm.held;
 			const tag =
-				perm && (!compact || tab.active) ? permTabTag(perm, width >= TAB_TAG_WIDE_COLS) : "";
+				perm && (!compact || tab.active) && !focusedInfinite
+					? permTabTag(perm, width >= TAB_TAG_WIDE_COLS)
+					: "";
 			const frame = lampFrames[tab.id] ?? restFrame("idle");
 			const shape = compact
 				? tab.active

@@ -266,6 +266,28 @@ describe("tab tags (#3174)", () => {
 		expect(row).toContain("1] Orchestrator G   2] Engineer   3] QA P   4] Research ∞");
 	});
 
+	test("the focused tab drops its Infinite tag: the header chip and footer already say it", async () => {
+		const tabs = [tab("a", "Orchestrator", true), tab("b", "Research", false)];
+		const permFor = (): PermView => ({ mode: "infinite", held: false });
+		const wide = mount(
+			<TabBar tabs={tabs} onSwitch={() => {}} animate={false} permFor={permFor} />,
+			160,
+		);
+		await tick();
+		const wideRow = wide.frame().split("\n")[0] ?? "";
+		expect(wideRow).toContain("1] Orchestrator   2] Research · Infinite");
+		expect(wideRow).not.toContain("Orchestrator ·");
+		instance?.unmount();
+		const narrow = mount(
+			<TabBar tabs={tabs} onSwitch={() => {}} animate={false} permFor={permFor} />,
+			80,
+		);
+		await tick();
+		const narrowRow = narrow.frame().split("\n")[0] ?? "";
+		expect(narrowRow).toContain("1] Orchestrator   2] Research ∞");
+		expect(narrowRow).not.toContain("Orchestrator ∞");
+	});
+
 	test("the underline covers the title only, never the tag", () => {
 		const line = layoutTabs([
 			{ num: "1] ", title: "Orchestrator", active: true, tag: " · Guarded" },
