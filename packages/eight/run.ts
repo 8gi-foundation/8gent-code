@@ -107,6 +107,9 @@ export interface RunOptions {
  * only; files over 20 MB are refused and the image is downscaled to fit
  * 2560x2560 before it leaves the process.
  */
+/** A usage error from the command line: the run must not start. */
+export class UsageError extends Error {}
+
 export function parseRunArgs(argv: string[]): RunOptions {
 	let yes = false;
 	let outputFormat: "text" | "stream-json" = "text";
@@ -201,8 +204,10 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		if (a === "--gate") {
 			const next = argv[++i];
 			if (next === undefined) {
-				process.stderr.write("--gate needs a command\n");
-				return 2;
+				// A usage error, thrown rather than returned: this function returns
+				// RunOptions, and a gate that silently vanished would be a run that
+				// looked gated and was not. The entry point turns it into exit 2.
+				throw new UsageError("--gate needs a command");
 			}
 			gates = [...(gates ?? []), next];
 		}
@@ -1014,7 +1019,16 @@ export async function runRunCommand(
 	argv: string[],
 	deps: { sessions?: RunSessionStore; stdin?: () => Promise<string> } = {},
 ): Promise<number> {
-	const opts = parseRunArgs(argv);
+	let opts: RunOptions;
+	try {
+		opts = parseRunArgs(argv);
+	} catch (err) {
+		if (err instanceof UsageError) {
+			process.stderr.write(`${err.message}\n`);
+			return 2;
+		}
+		throw err;
+	}
 	if (opts.print || !opts.prompt) {
 		try {
 			const piped = await (deps.stdin ?? (() => readPipedStdin(Boolean(opts.prompt))))();

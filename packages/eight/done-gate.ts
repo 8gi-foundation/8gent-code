@@ -141,14 +141,6 @@ export type CheckRead =
 	| { kind: "fail"; firstFailure: string; tail: string }
 	| { kind: "unverified"; reason: string };
 
-export type Baseline = {
-	command: string | null;
-	/** Every check the baseline ran: the user gates first, then the autodetected one. */
-	commands?: readonly string[];
-	outcome?: CheckOutcome;
-	skipped?: string;
-};
-
 /** Read run_command's output the way the commit gate does: only a clean exit is green. */
 export function readCheck(output: string, timeoutSec: number): CheckRead {
 	const text = output.trimStart();
@@ -236,10 +228,9 @@ export type CheckOutcome = { read: CheckRead; signatures: Map<string, number> };
 
 /** The project check before the agent runs: what "not worse" is measured against. */
 export type Baseline =
-	| { command: string; outcome: CheckOutcome }
-	| { command: string; skipped: string }
-	| { command: null };
-
+	| { command: string; commands?: readonly string[]; outcome: CheckOutcome }
+	| { command: string; commands?: readonly string[]; skipped: string }
+	| { command: null; commands?: readonly string[] };
 async function runCheck(
 	run: GateRun,
 	command: string,

@@ -34,11 +34,17 @@ jobs:
           # 8gent's provider registry ships with `openrouter` disabled and reads
           # ~/.8gent/providers.json. On a fresh runner there is none, so the review
           # command falls into its interactive setup menu and produces no output.
+          #
+          # The provider is configured here; the MODEL is not. The hosted review path
+          # reads the model from EIGHT_REVIEW_MODEL and, with none configured, discovers
+          # it from the provider's live catalogue (see discoverModel in
+          # packages/ci/review.ts). Writing a model literal here was a dead pin: the
+          # code never read it, and the model-literal guard forbids it. The model comes
+          # from the environment on the review step below, which is where it belongs.
           mkdir -p ~/.8gent
           cat > ~/.8gent/providers.json <<'JSON'
           {
             "activeProvider": "groq",
-            "activeModel": "openai/gpt-oss-120b",
             "providers": {
               "groq": { "enabled": true },
               "openrouter": { "enabled": true }
@@ -48,13 +54,17 @@ jobs:
 
       - name: Run 8gent review
         env:
-          # The keys live on the steps that need them, not on the job: at job
-          # level every step in the job can read them. The post-review guard needs
-          # them too, otherwise it concludes "no secret on this repo" while the
-          # review step had one.
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: |
+            # The keys live on the steps that need them, not on the job: at job
+            # level every step in the job can read them. The post-review guard needs
+            # them too, otherwise it concludes "no secret on this repo" while the
+            # review step had one.
+            GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+            OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+            # The model comes from the environment, not from a literal in a config
+            # file: the hosted path reads EIGHT_REVIEW_MODEL and, when it is empty,
+            # discovers the model from the provider's live catalogue. The repository
+            # variable is optional - with it unset, discovery decides.
+            EIGHT_REVIEW_MODEL: ${{ vars.EIGHT_REVIEW_MODEL }}
           # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
           # warning the harness printed, which then broke the parse below.
           #
