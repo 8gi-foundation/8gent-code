@@ -3156,6 +3156,21 @@ async function doctorCommand() {
 			}
 		}
 	}
+	// The environment: can this agent reach the things it must act on? (doctor-environment.ts)
+	// Every wrong "the gate is fixed" round in this estate was a reachability failure, and
+	// none of them was visible here. An unreachable forge or a missing bun raises `issues`,
+	// so the doctor exits non-zero - and bin/gp treats that as a stop.
+	{
+		const { environmentChecks, formatEnvironment } = await import(
+			"../packages/eight/doctor-environment.ts"
+		);
+		const envReport = await environmentChecks();
+		for (const line of formatEnvironment(envReport.checks, { green, red, dim })) {
+			console.log(line);
+		}
+		issues += envReport.issues;
+	}
+
 	for (const t of ["mpv", "yt-dlp", "rg"]) {
 		try {
 			execSync(`which ${t}`, { stdio: "ignore" });
