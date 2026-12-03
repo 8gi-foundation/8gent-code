@@ -46,6 +46,8 @@ export interface RunOptions {
 	model?: string;
 	cwd?: string;
 	maxTurns?: number;
+	/** User-supplied completion gates (copied from prime's --autonomous-gate). */
+	gates?: string[];
 	/** An image file to attach to the prompt (#3641); one per run. */
 	image?: string;
 	/**
@@ -112,6 +114,7 @@ export function parseRunArgs(argv: string[]): RunOptions {
 	let model: string | undefined;
 	let cwd: string | undefined;
 	let maxTurns: number | undefined;
+	let gates: string[] | undefined;
 	let image: string | undefined;
 	let workspaceBoundary = true;
 	let print = false;
@@ -192,6 +195,19 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		}
 		if (a.startsWith("--max-turns=")) {
 			maxTurns = Number.parseInt(a.slice("--max-turns=".length), 10);
+		}
+		// --gate <cmd> or --gate=<cmd>, repeatable: every gate must exit clean for
+		// the run to be done (copied from prime's --autonomous-gate).
+		if (a === "--gate") {
+			const next = argv[++i];
+			if (next === undefined) {
+				process.stderr.write("--gate needs a command\n");
+				return 2;
+			}
+			gates = [...(gates ?? []), next];
+		}
+		if (a.startsWith("--gate=")) {
+			gates = [...(gates ?? []), a.slice("--gate=".length)];
 			continue;
 		}
 		if (a === "--image") {
@@ -285,6 +301,7 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		model,
 		cwd,
 		maxTurns,
+		gates,
 		image,
 		workspaceBoundary,
 		print,
@@ -1209,6 +1226,12 @@ export async function runRunCommand(
 	}
 
 	const isStreamJson = opts.outputFormat === "stream-json";
+	// The cost line (copied from omp's spend): the tokens the run spent, and how
+	// long it took - reported after the answer in text mode, where nothing else
+	// carries them.
+	let tokensIn = 0;
+	let tokensOut = 0;
+	const runStartedAt = Date.now();
 	const events: AgentEventCallbacks = isStreamJson
 		? {
 				onToolStart: (e) => {
@@ -1234,6 +1257,10 @@ export async function runRunCommand(
 					});
 				},
 				onStepFinish: (e) => {
+				if (e.usage) {
+					tokensIn += e.usage.promptTokens ?? 0;
+					tokensOut += e.usage.completionTokens ?? 0;
+				}
 					if (e.text) {
 						emit({
 							type: "assistant",
@@ -1365,7 +1392,12 @@ export async function runRunCommand(
 		// Done gate: the project's check before and after the run. A run that made
 		// it worse goes back to the model, then fails loud (packages/eight/done-gate.ts).
 		// The check runs repo code, so it needs --yes until run_command is sandboxed (#3612).
-		const baseline = await baselineCheck({ cwd: workDir, run, consent: opts.yes });
+		const baseline = await baselineCheck({
+			cwd: workDir,
+			run,
+			consent: opts.yes,
+			gateCommands: opts.gates,
+		});
 		const before = projectFingerprint(workDir);
 		// Reads outside the working directory: --allow-read folders, and the paths this prompt names (#4715).
 		for (const d of opts.allowRead ?? []) agent.allowReadDir(d);
@@ -1379,6 +1411,7 @@ export async function runRunCommand(
 			finalText: answer,
 			run,
 			chat: (message) => agent.chat(message),
+			gateCommands: opts.gates,
 		});
 		if (store) {
 			try {
@@ -1466,9 +1499,13 @@ export async function runRunCommand(
 			});
 		} else {
 			process.stdout.write(`${finalText}\n`);
+			// The cost line (copied from omp's spend): tokens in/out and elapsed.
+			if (tokensIn > 0 || tokensOut > 0)
+				process.stdout.write(
+					`[run] tokens in ${tokensIn}, out ${tokensOut}, ${Math.round((Date.now() - runStartedAt) / 1000)}s\n`,
+				);
 		}
 
-		await agent.cleanup();
 	} catch (err) {
 		exitCode = 1;
 		const stop = stopOf();

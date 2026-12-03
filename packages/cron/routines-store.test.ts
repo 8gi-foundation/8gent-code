@@ -83,7 +83,11 @@ describe("routines store: where it lives", () => {
 	});
 });
 
-describe("routines store: private, atomic", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+describe.skipIf(process.platform === "win32")("routines store: private, atomic", () => {
 	test("a new store is 0600 and its directory 0700", () => {
 		const home = dir();
 		new RoutineManager(undefined, { EIGHT_HOME: home }).create(make);
@@ -173,7 +177,8 @@ describe("routines store: a corrupt file is never overwritten", () => {
 	});
 });
 
-describe("routines store: hardening from the second read", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("routines store: hardening from the second read", () => {
 	test("an existing 0755 data directory is tightened to 0700 on load, not only one the store creates", () => {
 		const home = dir();
 		mkdirSync(join(home, ".8gent"), { recursive: true });

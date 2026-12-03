@@ -1451,10 +1451,15 @@ export class ProviderManager {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
+				// MiniMax's Anthropic-compat endpoint rejects the request without
+				// this header (401 "invalid api key", error 2049) even when the key
+				// is correct - proved by a direct call with and without it. The
+				// discovery path (declared.ts) already sends it; the two paths
+				// disagreed, and only one of them worked.
+				"anthropic-version": "2023-06-01",
 				// Omitted entirely when there is no key: a keyless local proxy can
 				// reject a malformed empty header rather than ignoring it.
 				...(apiKey ? { "x-api-key": apiKey } : {}),
-				"anthropic-version": "2023-06-01",
 			},
 			body: JSON.stringify(body),
 		});

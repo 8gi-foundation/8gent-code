@@ -92,7 +92,8 @@ async function totalTicks(rt: Runtime): Promise<number> {
 }
 
 for (const rt of RUNTIMES) {
-	describe(`kill at every tick, resume from another client (${rt.name})`, () => {
+	// POSIX only: the test spawns bun from PATH, and the PATH here is the Windows one.
+	describe.skipIf(process.platform === "win32")(`kill at every tick, resume from another client (${rt.name})`, () => {
 		test("variant key: file written once, message sent once, at every position", async () => {
 			const N = await totalTicks(rt);
 			expect(N).toBeGreaterThan(100);

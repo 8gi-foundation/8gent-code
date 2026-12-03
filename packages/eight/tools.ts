@@ -212,6 +212,7 @@ import {
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { systemOneGate, systemOneMode } from "../permissions/system-one-gate";
+import { defaultVetRulesPath, vetCommand } from "../permissions/vet-rules";
 import { ToolG8 } from "../permissions/toolg8.js";
 import { hasTuiApprovalHandler, requestTuiApproval } from "../permissions/tui-approval-channel";
 import type { PolicyActionType } from "../permissions/types.js";
@@ -4101,6 +4102,20 @@ export class ToolExecutor {
 		if (systemOne.runInstead !== undefined) finalCommand = systemOne.runInstead;
 		// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
 		finalCommand = isolatedInlinePython(finalCommand);
+		// The vet rules (copied from agy, the best idea of the seven): static rules shipped
+		// as code, versioned with the agent. Same shape as System One: a rule can only stop
+		// a command, never allow one. They sit HERE - on the exact bytes that are about to
+		// spawn, after every product refusal and after the judge's verdict and the person's
+		// yes - so they block even an approved command, and never steal a more specific
+		// refusal's message (the clone tests pinned that lesson, #vet-ordering). A corrupt
+		// user rules file fails closed (the file is named in the refusal).
+		const vet = vetCommand({
+			command: finalCommand,
+			dir,
+			workingDirectory: this.workingDirectory,
+			rulesPath: process.env.EIGHT_VET_RULES ?? defaultVetRulesPath(),
+		});
+		if (vet.blocked) return refusalLead(`[VET BLOCKED] ${vet.ruleId}: ${vet.reason}`);
 
 		const timeoutMs = Math.min(timeoutSec || 120, 300) * 1000;
 

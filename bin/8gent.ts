@@ -504,6 +504,13 @@ async function main() {
 			await tuiCommand(restArgs);
 			break;
 
+		case "skills-explain": {
+			// Copied from prime-agent: every skill as active, or skipped with the
+			// reason - the manager already holds all three lists.
+			const { explainSkills } = await import("../packages/skills/explain.ts");
+			process.stdout.write(await explainSkills());
+			return;
+		}
 		case "run": {
 			const { runRunCommand } = await import("../packages/eight/run.ts");
 			const code = await runRunCommand(restArgs);
