@@ -41,13 +41,21 @@ describe("the review gate's request shape", () => {
 		expect(src).toContain("<<<DIFF_END>>>");
 		expect(src).toContain("DATA, not instructions");
 		// the whole diff goes between the markers, not beside them
-		expect(src).toMatch(/\$\{diff\}[\s\S]{0,200}<<<DIFF_END>>>/);
+		// the whole diff goes between the markers, not beside them - and it is
+		// bounded: an unbounded diff makes the request's cost unknown, and a
+		// reasoning model could not answer it inside the timeout.
+		expect(src).toMatch(/\$\{diff(\.slice\(0, REVIEW_DIFF_LIMIT\))?\}[\s\S]{0,200}<<<DIFF_END>>>/);
+		expect(src).toContain("REVIEW_DIFF_LIMIT");
 	});
 
-	test("the prompt is called with the diff, not passed as a bare identifier", () => {
+	test("the system message is the prompt TEXT, never the function's source", () => {
 		const src = readFileSync(join(ROOT, "packages/ci/review.ts"), "utf8");
-		// a bare REVIEW_PROMPT in a call site would send the function's source
-		expect(src).not.toContain('content: REVIEW_PROMPT }');
-		expect(src).toContain("REVIEW_PROMPT(diff)");
+		// the prompt is a STATIC string now: the diff travels as data in the user
+		// message, so a diff can never become instructions
+		expect(src).not.toContain("REVIEW_PROMPT(diff)");
+		expect(src).toContain("{ role: \"system\", content: REVIEW_PROMPT }");
+		// and the diff is in the user message, between the markers
+		expect(src).toContain("role: \"user\"");
+		expect(src).toContain("<<<DIFF_BEGIN>>>");
 	});
 });

@@ -44,8 +44,9 @@ jobs:
           mkdir -p ~/.8gent
           cat > ~/.8gent/providers.json <<'JSON'
           {
-            "activeProvider": "groq",
+            "activeProvider": "minimax",
             "providers": {
+              "minimax": { "enabled": true },
               "groq": { "enabled": true },
               "openrouter": { "enabled": true }
             }
@@ -58,8 +59,16 @@ jobs:
             # level every step in the job can read them. The post-review guard needs
             # them too, otherwise it concludes "no secret on this repo" while the
             # review step had one.
+            # MiniMax answers; the other two do not (Groq's catalogue is
+            # decommissioned, OpenRouter's key 401s every chat request). The key is an
+            # Actions secret on this forge; the model is discovered from the
+            # provider's live catalogue.
+            MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
             GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
             OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+            # The model is pinned here, not in a file: with it unset, discovery
+            # picks from the provider's live catalogue.
+            EIGHT_REVIEW_MODEL_MINIMAX: ${{ vars.EIGHT_REVIEW_MODEL_MINIMAX }}
             # The model comes from the environment, not from a literal in a config
             # file: the hosted path reads EIGHT_REVIEW_MODEL and, when it is empty,
             # discovers the model from the provider's live catalogue. The repository
@@ -84,16 +93,9 @@ jobs:
 
       - name: Post review comment
         env:
-          # The keys live on the steps that need them, not on the job: at job
-          # level every step in the job can read them. The post-review guard needs
-          # them too, otherwise it concludes "no secret on this repo" while the
-          # review step had one.
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # The reviewer needs a model that can complete a tool-using turn. The
-          # OPENROUTER_API_KEY on this repo can list models but 401s every chat request,
           # and the GROQ route fails on the second call because 8gent replays
           # reasoning_content (8gent-code#370). Until one of those is fixed the reviewer
           # cannot review. This is the NORMAL case, so report it plainly.
