@@ -32,12 +32,25 @@ jobs:
         with:
           node-version: '22'
 
-      # The checkout, the base ref (the diff is read against it) and the frozen install -
-      # the same composite action ci.yml uses, so there is one way to set a job up.
-      - name: Set up the repository (shallow checkout, base ref, frozen install)
-        uses: ./.github/actions/setup-repo
+      # These three are what `.github/actions/setup-repo` does, written out. It cannot be
+      # used here: `act_runner` resolves a LOCAL composite action at job-prep, before any
+      # step has run, so with an empty workspace it reports
+      #   failed to read action 'Set up the repository ...', no files found
+      # and every later step is skipped. A checkout first, then the action, is the
+      # GitHub ordering; this runner resolves earlier. Measured in job 1926's log.
+      - name: Checkout (shallow)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          base-ref: ${{ github.base_ref }}
+          fetch-depth: 1
+
+      - name: Fetch the base ref (shallow)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "${{ github.base_ref }}"
+          echo "the base: $(git rev-parse --short FETCH_HEAD) (${{ github.base_ref }})"
+
+      - name: Install the dependencies (frozen)
+        run: bun install --frozen-lockfile
 
       - name: Get PR diff
         run: |
