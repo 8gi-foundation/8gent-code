@@ -3,7 +3,10 @@
  *
  * The review gate must distinguish three things that all look like "the reviewer ran":
  *
- *   { success: true, review: "..." }   a verdict - the gate may pass
+ *   { success: true, review: "..." }   a verdict - the gate may pass, but only if the
+ *                                    review CARRIES one: the last line must be
+ *                                    VERDICT OK. A review that ends in VERDICT FAIL,
+ *                                    or in no verdict at all, fails the gate.
  *   { success: false, error: "..." }    the reviewer could not review - the gate FAILS
  *   anything else, or nothing          no verdict at all - the gate FAILS
  *
@@ -43,7 +46,24 @@ if (!raw) {
 		} else if (typeof parsed.review !== "string" || parsed.review.length === 0) {
 			console.error("require-review-verdict: the review is empty");
 		} else {
-			verdict = true;
+			// The verdict INSIDE the review, not the shape of the JSON. The review carries
+			// a derived verdict on its last line: VERDICT OK or VERDICT FAIL. Anything
+			// else - a refusal, a truncated answer, a review that stopped before its
+			// verdict - is not a verdict, and the gate fails.
+			const reviewLines = parsed.review
+				.split("\n")
+				.map((l) => l.trim())
+				.filter((l) => l.length > 0);
+			const last = reviewLines[reviewLines.length - 1] ?? "";
+			if (last === "VERDICT OK") {
+				verdict = true;
+			} else if (last === "VERDICT FAIL") {
+				console.error("require-review-verdict: the review found problems - VERDICT FAIL");
+			} else {
+				console.error(
+					`require-review-verdict: the review carries no verdict (its last line is ${JSON.stringify(last.slice(0, 60))})`,
+				);
+			}
 		}
 	}
 }
