@@ -1,0 +1,35 @@
+fix(ci): the review workflow had no checkout, no bun, and no run - it never reviewed anything
+
+Measured from inside the estate's runner, by a probe workflow that printed its own
+environment:
+
+  bun=[bun: none]                        <- bun was never installed
+  ls=[. ..]                              <- the working directory was EMPTY
+  git=[fatal: not a git repository ...]  <- there was no checkout
+  install=[... bun: command not found]
+
+The steps were: Setup Node 22 (no checkout), then `run: bun install` (an empty directory,
+with no bun on PATH), then `Get PR diff` (git diff in no repository). The job died at step
+two. And the review step itself had `env:` and NO `run:` key at all - the same empty-step
+defect that made 66 steps across 21 workflows unloadable.
+
+So every "the reviewer produced no verdict" this estate has been reading was this: the
+review never executed once. The provider work, the prompt work and the derived verdict
+were all correct and none of it could run.
+
+Fixed by using what already exists rather than by adding machinery:
+
+- Setup Bun, pinned the way ci.yml pins it (1.4.3).
+- `.github/actions/setup-repo` - the composite action ci.yml already uses - for the
+  checkout, the shallow base-ref fetch and the frozen install. One way to set a job up.
+- the diff step now verifies the base ref exists and fails on an EMPTY diff: an empty
+  diff is not a review, and the gate must not pass unreviewed.
+- the review step has its `run:` back.
+- the verdict step is renamed to what it does (it posts AND decides), carries no provider
+  key it does not need, and its stale half-deleted comments are replaced with what is
+  true.
+- the whole file is written at one depth. It had accumulated three different indentation
+  levels across earlier edits, which is why it would not parse once the steps were fixed.
+
+Verified before shipping: the YAML parses (PyYAML), the job has 7 steps and every one has
+`run:` or `uses:`, and the four setup facts the runner measured as missing are present.
