@@ -166,6 +166,24 @@ describe("ActivityRail", () => {
 		}
 	});
 
+	test("BODY is hidden when every body part is disabled (no dead rings on a default machine)", () => {
+		const body = railColumn({
+			...baseProps,
+			bodyParts: { hands: "disabled", eyes: "disabled", handeyes: "disabled" },
+		});
+		const labels = body.flatMap((el) => flatten(el)).map((el) => el.props.children);
+		expect(labels).not.toContain("BODY");
+	});
+
+	test("BODY shows as soon as one body part is enabled", () => {
+		const body = railColumn({
+			...baseProps,
+			bodyParts: { hands: "idle", eyes: "disabled", handeyes: "disabled" },
+		});
+		const labels = body.flatMap((el) => flatten(el)).map((el) => el.props.children);
+		expect(labels).toContain("BODY");
+	});
+
 	test("body-parts mixed-state render is stable", () => {
 		const rendered = render({
 			...baseProps,

@@ -350,6 +350,13 @@ export function ActivityRail({
 	height,
 	loopRows,
 }: ActivityRailProps) {
+	// BODY shows only when a part is live. A stock machine has no cliclick and
+	// no AX bridge, so three disabled rings would sit on every main screen and
+	// say nothing. Hidden, it also gives back the rows the spare-row math reserved.
+	const liveBodyParts =
+		bodyParts && BODY_PART_LABELS.some(({ key }) => bodyParts[key] !== "disabled")
+			? bodyParts
+			: undefined;
 	return (
 		<Box
 			width={34}
@@ -474,10 +481,10 @@ export function ActivityRail({
 				))}
 			</RailSection>
 
-			{bodyParts ? (
+			{liveBodyParts ? (
 				<RailSection title="BODY">
 					{BODY_PART_LABELS.map(({ key, label }) => {
-						const state = bodyParts[key];
+						const state = liveBodyParts[key];
 						return (
 							<NamedRow
 								key={key}
@@ -491,7 +498,7 @@ export function ActivityRail({
 
 			{height !== undefined ? (
 				<LoopsBlock
-					spare={railSpareRows(height, { tasks, providers, agents, memory, bodyParts })}
+					spare={railSpareRows(height, { tasks, providers, agents, memory, bodyParts: liveBodyParts })}
 					rows={loopRows}
 				/>
 			) : null}
