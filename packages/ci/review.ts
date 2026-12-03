@@ -63,7 +63,9 @@ interface HostedProvider {
  *
  * Groq comes before OpenRouter: OpenRouter's key on this repo can list models but
  * 401s every chat request, and a provider that cannot answer is a provider that is
- * not there. The model is the one the CI workflow pins, so the two agree.
+ * not there. The model is not pinned here: each provider names the environment variable
+ * that configures it (`modelEnv`), and with none configured the model is discovered from
+ * the provider's live catalogue - see `discoverModel`.
  */
 const HOSTED_PROVIDERS: HostedProvider[] = [
 	{
