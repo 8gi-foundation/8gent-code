@@ -40,7 +40,8 @@ function victimIn(base: string): string {
 	return victim;
 }
 
-describe("a link or a shared folder is refused before anything is written", () => {
+// POSIX only: it asserts POSIX link semantics.
+describe.skipIf(process.platform === "win32")("a link or a shared folder is refused before anything is written", () => {
 	test("a world-writable folder holding a link named corpus.txt: the victim is untouched", async () => {
 		const base = fresh();
 		const victim = victimIn(base);

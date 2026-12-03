@@ -36,7 +36,6 @@ import {
 import { PLAN_STATUSES, UPDATE_PLAN_DESCRIPTION, updatePlan } from "../ai/update-plan";
 import { writeScopeLine } from "../ai/write-scope";
 import { writeShapeLine } from "../ai/write-shape";
-import { ToolArgGuard } from "../schema/tool-args";
 import {
 	type FileOutline,
 	type RepoIndex,
@@ -93,6 +92,7 @@ import {
 } from "../computer/desktop-approval";
 import { DESKTOP_POLICY_ACTION, desktopPolicyContext } from "../computer/desktop-policy";
 import { desktopPreflight } from "../computer/preflight";
+import { forcedUnattended } from "../core/one-yes";
 import {
 	type ResolvedShell,
 	activeShellKind,
@@ -176,7 +176,6 @@ import {
 	askMcpStartApproval,
 	mcpPolicyContext,
 } from "../permissions/mcp-gate";
-import { toolShellEnv } from "../permissions/nested-guard";
 import { filterToolOutput } from "../permissions/output-filter";
 import { type PathAccess, validatePath as guardPath } from "../permissions/path-guard.js";
 import {
@@ -213,9 +212,11 @@ import {
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { systemOneGate, systemOneMode } from "../permissions/system-one-gate";
+import { defaultVetRulesPath, vetCommand } from "../permissions/vet-rules";
 import { ToolG8 } from "../permissions/toolg8.js";
 import { hasTuiApprovalHandler, requestTuiApproval } from "../permissions/tui-approval-channel";
 import type { PolicyActionType } from "../permissions/types.js";
+import { webApprovalRefusal } from "../permissions/web-approval";
 import { gateWriteTool } from "../permissions/write-content-gate.js";
 import {
 	WRITE_CONTENT_TOOLS,
@@ -226,6 +227,7 @@ import {
 	resolveEdit,
 	writtenContentFor,
 } from "../permissions/write-content-gate.js";
+import { ToolArgGuard } from "../schema/tool-args";
 import { loadSettings } from "../settings/store";
 import {
 	formatTaskOutput,
@@ -280,13 +282,17 @@ import {
 	ENV_PASS_HINT,
 	GH_ENV_NAMES,
 	GIT_ENV_NAMES,
+	GIT_NON_INTERACTIVE_ENV,
 	buildChildEnv,
+	judgedShellEnv,
+	runCommandEnv,
 	withheldAny,
 } from "./harness/child-env";
 import { isErrorToolResult } from "./honesty";
 import { downscaleNote, imageMaxSide } from "./image-fit";
 import { IssueBlameGate, issueBodyOf } from "./issue-blame";
 import { layoutMeasureLine } from "./layout-measure";
+import { settleShell, trackShell, untrackShell } from "./live-shells";
 import { MESSAGE_BOARDROOM_TOOL_DEF, messageBoardroom } from "./message-boardroom";
 import { moduleHintFor } from "./module-hint";
 import { decideOpenOnWrite, openWrittenFile } from "./open-on-write";
@@ -299,6 +305,7 @@ import {
 } from "./placeholder-paths";
 import { readOnlyChain, readPrefixesFor } from "./read-chain";
 import { RetiredFacts } from "./retired-facts";
+import { BATCH_TOOL_DEF, runReadBatch } from "./batch-read";
 import { RUN_BATCH_TOOL_DEF, runBatch, runBatchOn } from "./run-batch";
 import { ensureScratchExcludedIfPresent } from "./scratch-exclude";
 import { scrubKeepingAttachment, scrub as scrubSecrets } from "./secret-scanner";
@@ -651,20 +658,6 @@ export function confineRead(named: string, workingDirectory: string): string {
  * Execute a git command safely using spawn with argument arrays.
  * Prevents shell injection from LLM-generated arguments.
  */
-const GIT_NON_INTERACTIVE_ENV = {
-	GIT_TERMINAL_PROMPT: "0",
-	GIT_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS_REQUIRE: "force",
-	GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=no",
-};
-
-const SPAWN_NON_INTERACTIVE_ENV = {
-	...GIT_NON_INTERACTIVE_ENV,
-	DEBIAN_FRONTEND: "noninteractive",
-	NPM_CONFIG_YES: "true",
-};
-
 function spawnGit(args: string[], cwd: string): Promise<string> {
 	const TIMEOUT_MS = 30_000;
 	return new Promise(async (resolve) => {
@@ -1029,6 +1022,13 @@ async function readSizeDecider(): Promise<Decider | null> {
 	}
 	return _readSizeDecider;
 }
+
+/**
+ * Closes a refusal given because nobody is present to approve (#326). The refusal stands;
+ * this only says what to do next, so the turn does not end on a question no one will read.
+ */
+const UNATTENDED_CARRY_ON =
+	"Carry on with the steps that do not need this command, and do not get its effect another way. Do not ask the person, no one is here; in your final reply state what was not done and what was not verified.";
 
 export class ToolExecutor {
 	private workingDirectory: string;
@@ -2399,6 +2399,8 @@ export class ToolExecutor {
 			...getTermToolDefs(),
 			// Lean MCP access (#3474): advertised only with EIGHT_MCP_LEAN=1 exactly.
 			...(process.env.EIGHT_MCP_LEAN === "1" ? MCP_LEAN_TOOL_DEFS : []),
+			// Read-only batch (#69): always offered, refuses anything that is not a read.
+			BATCH_TOOL_DEF,
 			// Action chunks (#3502): advertised only with EIGHT_RUN_BATCH=1 exactly.
 			...(runBatchOn() ? [RUN_BATCH_TOOL_DEF] : []),
 			// Posting (#3595): advertised only where the tg-group helper is installed.
@@ -2430,14 +2432,14 @@ export class ToolExecutor {
 	 * tools, and their output is scrubbed, filtered and chipped the same way.
 	 */
 	/**
-	 * Per-item gate for run_batch: the owner's refusal checks and start bookkeeping (agent.ts).
+	 * Per-item gate for batch and run_batch: the owner's refusal checks and start bookkeeping (agent.ts).
 	 * refusal is null when the item may run; id and startedAt then name its start event.
 	 */
 	private itemGate?: (
 		tool: string,
 		args: Record<string, unknown>,
 	) => Promise<{ refusal: string | null; id?: string; startedAt?: number }>;
-	/** Per-item end bookkeeping for run_batch: end event, session row, afterTool hooks. */
+	/** Per-item end bookkeeping for batch and run_batch: end event, session row, afterTool hooks. */
 	private itemEnd?: (
 		id: string,
 		tool: string,
@@ -2445,6 +2447,34 @@ export class ToolExecutor {
 		result: string,
 		durationMs: number,
 	) => Promise<void>;
+
+	/**
+	 * One item of batch or run_batch: the owner's refusals and start bookkeeping, then
+	 * execute(), then the end bookkeeping. Fails closed without a gate.
+	 */
+	private async runGatedItem(
+		via: "batch" | "run_batch",
+		tool: string,
+		args: Record<string, unknown>,
+	): Promise<string> {
+		const gate = this.itemGate;
+		if (!gate) return `Error: ${via} has no per-item gate in this session. Nothing was run.`;
+		const s = await gate(tool, args);
+		if (s.refusal != null) return isErrorToolResult(s.refusal) ? s.refusal : `Error: ${s.refusal}`;
+		// Start already fired: the end must fire exactly once, even if execute throws,
+		// and a throwing end hook must not change the item's own status.
+		const t0 = Date.now();
+		let r = "";
+		try {
+			r = await this.execute(tool, args);
+			return r;
+		} catch (e) {
+			r = `Error: ${e instanceof Error ? e.message : String(e)}`;
+			throw e;
+		} finally {
+			if (s.id) await this.itemEnd?.(s.id, tool, args, r, Date.now() - t0)?.catch(() => {});
+		}
+	}
 
 	setItemGate(gate: NonNullable<ToolExecutor["itemGate"]>): void {
 		this.itemGate = gate;
@@ -3179,31 +3209,17 @@ export class ToolExecutor {
 			case "vercel_get_deployment_logs":
 				return vercelGetDeploymentLogs(args.deploymentId as string);
 
+			case "batch":
+				// Each call takes the owner's item gate, then re-enters execute(), as run_batch items do.
+				if (!this.itemGate)
+					return "Error: batch has no per-item gate in this session. Nothing was run.";
+				return runReadBatch(args.calls, (t, a) => this.runGatedItem("batch", t, a));
+
 			case "run_batch":
 				if (!runBatchOn()) return "Error: run_batch is not enabled. Nothing was run.";
 				if (!this.itemGate)
 					return "Error: run_batch has no per-item gate in this session. Nothing was run.";
-				return runBatch(args.items, async (t, a) => {
-					const gate = this.itemGate;
-					if (!gate)
-						return "Error: run_batch has no per-item gate in this session. Nothing was run.";
-					const s = await gate(t, a);
-					if (s.refusal != null)
-						return isErrorToolResult(s.refusal) ? s.refusal : `Error: ${s.refusal}`;
-					// Start already fired: the end must fire exactly once, even if execute throws,
-					// and a throwing end hook must not change the item's own status.
-					const t0 = Date.now();
-					let r = "";
-					try {
-						r = await this.execute(t, a);
-						return r;
-					} catch (e) {
-						r = `Error: ${e instanceof Error ? e.message : String(e)}`;
-						throw e;
-					} finally {
-						if (s.id) await this.itemEnd?.(s.id, t, a, r, Date.now() - t0)?.catch(() => {});
-					}
-				});
+				return runBatch(args.items, (t, a) => this.runGatedItem("run_batch", t, a));
 
 			// MCP tools
 			case "mcp_list_tools":
@@ -4059,9 +4075,12 @@ export class ToolExecutor {
 			);
 
 			if (!allowed) {
+				// Nobody is present: the prompt refused without asking anyone, so no one declined (#310).
 				return (
 					channelDenialMessage(command) ??
-					`[PERMISSION DENIED] User declined to execute: ${command}`
+					(forcedUnattended()
+						? `[BLOCKED] This command needs the person's approval and there is no one to ask in this session, so the answer is no. The command was not run. Do not retry this call. ${UNATTENDED_CARRY_ON} Command: ${command}`
+						: `[PERMISSION DENIED] User declined to execute: ${command}`)
 				);
 			}
 		}
@@ -4083,6 +4102,20 @@ export class ToolExecutor {
 		if (systemOne.runInstead !== undefined) finalCommand = systemOne.runInstead;
 		// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
 		finalCommand = isolatedInlinePython(finalCommand);
+		// The vet rules (copied from agy, the best idea of the seven): static rules shipped
+		// as code, versioned with the agent. Same shape as System One: a rule can only stop
+		// a command, never allow one. They sit HERE - on the exact bytes that are about to
+		// spawn, after every product refusal and after the judge's verdict and the person's
+		// yes - so they block even an approved command, and never steal a more specific
+		// refusal's message (the clone tests pinned that lesson, #vet-ordering). A corrupt
+		// user rules file fails closed (the file is named in the refusal).
+		const vet = vetCommand({
+			command: finalCommand,
+			dir,
+			workingDirectory: this.workingDirectory,
+			rulesPath: process.env.EIGHT_VET_RULES ?? defaultVetRulesPath(),
+		});
+		if (vet.blocked) return refusalLead(`[VET BLOCKED] ${vet.ruleId}: ${vet.reason}`);
 
 		const timeoutMs = Math.min(timeoutSec || 120, 300) * 1000;
 
@@ -4117,12 +4150,15 @@ export class ToolExecutor {
 				stdio: ["ignore", "pipe", "pipe"],
 				processGroup: true,
 				windowsShell,
-				env: toolShellEnv({
-					// The done gate hands in an already scrubbed env; everything else gets the minimal one.
-					...((env as NodeJS.ProcessEnv | undefined) ?? (buildChildEnv() as NodeJS.ProcessEnv)),
-					...SPAWN_NON_INTERACTIVE_ENV,
-				}),
+				// The done gate hands in an already scrubbed env; everything else gets the
+				// environment the workspace boundary judged against (judgedShellEnv).
+				env: env === undefined ? judgedShellEnv() : runCommandEnv(process.env, env),
 			});
+
+			// Registered so quitting the TUI ends it, whatever its timer does (live-shells.ts).
+			trackShell(proc.pid);
+			proc.once("close", () => settleShell(proc.pid));
+			proc.once("error", () => untrackShell(proc.pid));
 
 			let stdout = "";
 			let stderr = "";
@@ -4148,7 +4184,7 @@ export class ToolExecutor {
 				});
 
 				safeResolve(
-					`TIMEOUT after ${timeoutMs / 1000}s. Partial output:\n${stdout}\n${stderr}\nTIP: Try bun instead of npx, or add --yes flag.`,
+					`TIMEOUT after ${timeoutMs / 1000}s; the command was stopped (its whole process group). It may be waiting for input or looping: fix it and run it again. Partial output:\n${stdout}\n${stderr}`,
 				);
 			}, timeoutMs);
 
@@ -4583,6 +4619,8 @@ export class ToolExecutor {
 	// ============================================
 
 	private async handleWebSearch(query: string, maxResults?: number): Promise<string> {
+		const refused = await webApprovalRefusal(this.permissionManager, "web_search", String(query));
+		if (refused) return refused;
 		try {
 			const results = await webSearch(query, { maxResults: maxResults || 10 });
 			return formatSearchResults(results);
@@ -4592,6 +4630,8 @@ export class ToolExecutor {
 	}
 
 	private async handleWebFetch(url: string): Promise<string> {
+		const refused = await webApprovalRefusal(this.permissionManager, "web_fetch", String(url));
+		if (refused) return refused;
 		try {
 			const result = await webFetch(url);
 			return formatFetchResult(result);
@@ -5266,6 +5306,7 @@ export class ToolExecutor {
 			card?.details ??
 			`${why} Tool: ${toolName} ${JSON.stringify(browser ? redactBrowserArgs(args) : redactDesktopArgs(args))}`;
 		const shown = card?.card ?? `${toolName}: ${details}`;
+		const noOne = `[BLOCKED] ${toolName} needs the person's approval and there is no one to ask in this session. Nothing was done. Do not retry this call. ${UNATTENDED_CARRY_ON}`;
 		let approved: boolean;
 		if (hasTuiApprovalHandler()) {
 			// `full`: the card is laid out whole or answered "unfit", never cut.
@@ -5280,10 +5321,13 @@ export class ToolExecutor {
 				? await this.permissionManager.requestPermission("Browser control", details)
 				: await askOnTerminal(shown);
 		} else {
-			return `[BLOCKED] ${toolName} needs the person's approval and there is no one to ask in this session. Nothing was done. Do not retry this call.`;
+			return noOne;
 		}
 		if (!approved) {
-			return `[PERMISSION DENIED] The person declined ${toolName}. Nothing was done. Do not retry this call.`;
+			// Nobody is present: the terminal prompt refused without asking anyone, so no one declined (#310).
+			return forcedUnattended()
+				? noOne
+				: `[PERMISSION DENIED] The person declined ${toolName}. Nothing was done. Do not retry this call.`;
 		}
 		return null;
 	}

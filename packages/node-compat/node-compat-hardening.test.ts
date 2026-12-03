@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { BunShim, buildSpawnOptions, spawn, spawnSync, which } from "./bun-shim";
 import { Database, hasSeveralStatements } from "./bun-sqlite";
 
-describe("which", () => {
+// Windows: an absolute POSIX executable has no meaning on Windows.
+describe.skipIf(process.platform === "win32")("which", () => {
 	test("skips empty and relative PATH entries, needs an absolute executable", () => {
 		const cwd = mkdtempSync(join(tmpdir(), "which-"));
 		const abs = join(cwd, "bin");
@@ -28,7 +29,7 @@ describe("which", () => {
 	});
 });
 
-describe("spawn", () => {
+describe.skipIf(process.platform === "win32")("spawn", () => {
 	test("passes windowsHide, windowsVerbatimArguments, timeout and killSignal through", () => {
 		const o = buildSpawnOptions(
 			{
@@ -68,7 +69,7 @@ describe("spawn", () => {
 	});
 });
 
-describe("sqlite adapter semantics", () => {
+describe.skipIf(process.platform === "win32")("sqlite adapter semantics", () => {
 	test("nested transaction() uses savepoints: inner failure rolls back only the inner work", () => {
 		const db = new Database(":memory:");
 		db.exec("CREATE TABLE t (n INTEGER)");

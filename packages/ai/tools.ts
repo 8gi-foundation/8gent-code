@@ -15,6 +15,7 @@ import type { ToolSet } from "ai";
 import { z } from "zod";
 import { activeShellKind, killProcessTree, spawnShell } from "../core/shell";
 import { deckVideoAfterWrite } from "../deck/auto";
+import { judgedShellEnv, withShellEnv } from "../eight/harness/child-env";
 import { readOnlyChain, readPrefixesFor } from "../eight/read-chain";
 import {
 	OFFICE_TOOLS,
@@ -37,6 +38,7 @@ import {
 	listAgentsTool,
 	spawnAgentTool,
 } from "../orchestration/delegation-tools";
+import { getPermissionManager } from "../permissions";
 import { cdPrefix, folderLabel } from "../permissions/cd-prefix";
 import { commandDir, withCommandDir } from "../permissions/command-policy";
 import {
@@ -75,6 +77,7 @@ import {
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { ToolG8 } from "../permissions/toolg8";
+import { webApprovalRefusal } from "../permissions/web-approval";
 import {
 	applyAt,
 	blockedToolMessage,
@@ -878,12 +881,16 @@ const runCommand = tool({
 		// `a; b` and `a && b` run when every part is read-only (#4715).
 		if (!validation.safe && !readOnlyChain(command))
 			return `[BLOCKED] ${validation.reason}. Command: ${command}`;
-		const refused = gateCommand(command);
-		if (refused) return refused;
-		const startedAt = Date.now();
-		const output = await runShellCommand(command, cwd);
-		// Report images the command drew, and any cut off at an edge (#3580).
-		return withImagesWritten(output, cwd, startedAt);
+		// This shell keeps the full process environment: every check below and the spawn
+		// read it through judgedShellEnv, so they agree on what `$VAR` is.
+		return withShellEnv(toolShellEnv(), async () => {
+			const refused = gateCommand(command);
+			if (refused) return refused;
+			const startedAt = Date.now();
+			const output = await runShellCommand(command, cwd);
+			// Report images the command drew, and any cut off at an edge (#3580).
+			return withImagesWritten(output, cwd, startedAt);
+		});
 	},
 });
 
@@ -1456,6 +1463,8 @@ const webSearchTool = tool({
 		maxResults: z.number().optional().describe("Max results (default: 5)"),
 	}),
 	execute: async ({ query, maxResults }) => {
+		const refused = await webApprovalRefusal(getPermissionManager(), "web_search", String(query));
+		if (refused) return refused;
 		try {
 			const { webSearch, formatSearchResults } = await import("../tools/web");
 			const results = await webSearch(query, { maxResults: maxResults || 10 });
@@ -1472,6 +1481,8 @@ const webFetchTool = tool({
 		url: z.string().describe("URL to fetch"),
 	}),
 	execute: async ({ url }) => {
+		const refused = await webApprovalRefusal(getPermissionManager(), "web_fetch", String(url));
+		if (refused) return refused;
 		try {
 			const { webFetch, formatFetchResult } = await import("../tools/web");
 			const result = await webFetch(url);
@@ -1854,9 +1865,10 @@ async function runShellCommand(
 		// The kernel boundary (#4009, #3612): no write to ~/.8gent startup code, secrets or records.
 		const proc = spawnShell(wrapRunCommand(finalCommand, readScope), {
 			cwd,
-			stdio: ["pipe", "pipe", "pipe"],
+			// No stdin: a script that reads it sees end of file instead of holding the turn (#309).
+			stdio: ["ignore", "pipe", "pipe"],
 			processGroup: true,
-			env: toolShellEnv(),
+			env: judgedShellEnv(),
 		});
 
 		let stdout = "";
@@ -1868,10 +1880,10 @@ async function runShellCommand(
 			setTimeout(() => killProcessTree(proc.pid, "SIGKILL"), 3000);
 		};
 
-		proc.stdout.on("data", (data) => {
+		proc.stdout?.on("data", (data) => {
 			stdout += data.toString();
 		});
-		proc.stderr.on("data", (data) => {
+		proc.stderr?.on("data", (data) => {
 			stderr += data.toString();
 		});
 

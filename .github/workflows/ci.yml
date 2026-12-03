@@ -12,12 +12,9 @@ jobs:
   validate:
     name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -27,11 +24,16 @@ jobs:
       # node-gyp is on PATH, and parallel installs race on that download (the
       # same race .github/docker/linux-ci/Dockerfile pins node-gyp to avoid).
       # ubuntu-latest already ships python3, make and g++, so no apt step.
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: "Pin node-gyp for native builds"
         run: npm install -g --no-fund --no-audit node-gyp@12.4.0 && node-gyp --version
 
-      - name: Install dependencies
-        run: bun install
+      - name: Set up the repository (shallow checkout, frozen install)
+        uses: ./.github/actions/setup-repo
 
       # node-pty is optional and its build fails quietly, so a missing module
       # used to surface as five pty-session failures ("Received: 66").
@@ -207,8 +209,16 @@ jobs:
       - name: "Type check: harness (bin/8gent.ts, tsconfig.harness.json)"
         run: bun run check:harness
 
+      # The same scoping as the Biome steps below, and for the same reason: new debt
+      # fails, old debt shrinks with every edit. A repo-wide lint cannot pass while
+      # main carries its old debt, and a gate that cannot pass is not a gate - it is
+      # every PR red for a reason nobody touched.
       - name: Lint
-        run: bun run lint
+        env:
+          BIOME_SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          set -o pipefail
+          git diff -z --name-only --diff-filter=ACMR $BIOME_SINCE...HEAD -- . ':!package.json' | xargs -0 -r bunx biome lint
 
       # #4135: biome check (lint, format, import order) and format:check were run
       # by no workflow. main still carries 664 unformatted files and 272 unsorted
@@ -246,8 +256,21 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
 
-      - name: Test
-        run: bun run test
+      # The suite is split by COST, not by importance. test-lanes.json says which
+      # files are in the slow lane, measured: 101 files held 1239.6 s of the 1306 s
+      # the suite measured on 2026-11-28. The fast lane is the check a person
+      # waits for; the slow lane keeps full coverage on main.
+      - name: Test (fast lane)
+        env:
+          # The fast lane is fast because it is small; the budget keeps it that way.
+          FAST_LANE_BUDGET_SECONDS: "300"
+          # Linux can carry the whole lane on one command line: one bun start, one
+          # module graph, instead of nine.
+          FAST_LANE_MAX_ARGS: "500000"
+        run: bash bin/fast-tests.sh --fast
+      - name: Test (slow lane)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash bin/fast-tests.sh --slow
 
       # #4132 (8SO): the HMAC key probes must run under a real run_command boundary on Linux.
       # bwrap is installed only for this step, after the main suite, so other tests keep
@@ -285,11 +308,6 @@ jobs:
           test -f dist/cli.js || (echo "Build failed: dist/cli.js not found" && exit 1)
           head -1 dist/cli.js | grep -qxF "#!/usr/bin/env -S bun --no-env-file --config=/dev/null" || (echo "Safe shebang missing (#4013)" && exit 1)
           echo "Build OK: $(wc -c < dist/cli.js | tr -d ' ') bytes"
-
-      - name: Setup Node 22 (Node bundle tests)
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
 
       # #4660: the Node TUI must render coloured text at every colour level. Runs after the build
       # because it needs dist/node/tui.js; EIGHT_REQUIRE_NODE_BUNDLE makes a missing bundle or Node a failure.
@@ -534,14 +552,19 @@ jobs:
   smoke:
     name: Harness Smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: CLI version check
         run: |
           OUTPUT=$(bun run cli -- --version 2>&1 || true)

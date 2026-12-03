@@ -3,7 +3,6 @@
 	"entries": {
 		"apps/tui/src/app.tsx": {
 			":free": 3,
-			"auto:free": 1,
 			"google/gemini-2.5-flash:free": 1
 		},
 		"apps/tui/src/components/ActivityRail.tsx": {
@@ -118,9 +117,6 @@
 		},
 		"packages/board-vessel/vessel.ts": {
 			"qwen3:latest": 1
-		},
-		"packages/ci/review.ts": {
-			"meta-llama/llama-4-scout:free": 1
 		},
 		"packages/daemon/agent-pool.ts": {
 			"qwen3.5:14b": 1

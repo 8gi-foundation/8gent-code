@@ -9,6 +9,88 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.48] - 2026-11-22
+
+### Added
+- turn-gate: record each harness send-back and the turn's exit in the session file (#331) ([#333](https://github.com/8gi-foundation/8gent-code/pull/333))
+- eight: log first-reply wait for local runs (#229 step 1) ([#238](https://github.com/8gi-foundation/8gent-code/pull/238))
+- harness: harness protocol spec, conformance rubric and spawner adapter (flag off) ([#234](https://github.com/8gi-foundation/8gent-code/pull/234))
+- eight: opt-in KV cache type for the local server (EIGHT_KV_CACHE) ([#233](https://github.com/8gi-foundation/8gent-code/pull/233))
+
+### Changed
+- orchestration: restore the ../eight mock after child-finishes-own-note (#294) ([#299](https://github.com/8gi-foundation/8gent-code/pull/299))
+- voice: lower the live-loop tick floor to what a blocking spawn cannot reach (#294) ([#300](https://github.com/8gi-foundation/8gent-code/pull/300))
+- ci: give the packed-surface check an explicit 30 s timeout (#200) ([#202](https://github.com/8gi-foundation/8gent-code/pull/202))
+- release PR commits are authored by the maintainer ([#237](https://github.com/8gi-foundation/8gent-code/pull/237))
+- Per-session usage records, a stdin reader and a sorted list (slice 1 of #222) ([#223](https://github.com/8gi-foundation/8gent-code/pull/223))
+- rows 1, 5, 6, 7 of 177 stop depending on the machine (layout, symlinks, pid length) ([#207](https://github.com/8gi-foundation/8gent-code/pull/207))
+
+### Fixed
+- turn-gate: an unattended turn that ends on an announcement after its send-back is closed honestly (#331) ([#337](https://github.com/8gi-foundation/8gent-code/pull/337))
+- turn-gate: an unattended answer-only reply that asks or announces is sent back once (#331) ([#335](https://github.com/8gi-foundation/8gent-code/pull/335))
+- turn-gate: an unattended turn that ends on an announced next step is sent back once (#331) ([#332](https://github.com/8gi-foundation/8gent-code/pull/332))
+- turn-gate: an unattended turn that ends on a question is sent back once (#326) ([#327](https://github.com/8gi-foundation/8gent-code/pull/327))
+- permissions: an unattended turn gets a refusal, not a card nobody can answer ([#313](https://github.com/8gi-foundation/8gent-code/pull/313))
+- tui: the header shows the branch alone when it has no upstream ([#307](https://github.com/8gi-foundation/8gent-code/pull/307))
+- permissions: audio block names its rule, NaN score pinned; code-body exemption removed ([#303](https://github.com/8gi-foundation/8gent-code/pull/303))
+- tools: run_command stops a hung child and tells the model ([#311](https://github.com/8gi-foundation/8gent-code/pull/311))
+- compaction: one escaping serializer so a tool result cannot forge a turn (#226) ([#236](https://github.com/8gi-foundation/8gent-code/pull/236))
+- orchestration: spawnCLIAgent children lead their own process group ([#235](https://github.com/8gi-foundation/8gent-code/pull/235))
+- permissions: the workspace boundary expands variables from the command shell's own environment ([#209](https://github.com/8gi-foundation/8gent-code/pull/209))
+
+### Security
+- security: redact more token shapes and protect learned.jsonl (#243) ([#244](https://github.com/8gi-foundation/8gent-code/pull/244))
+
+## [0.20.47] - 2026-11-11
+
+### Fixed
+- term: an 8gent inside an owned terminal session has nobody present (S0) ([#204](https://github.com/8gi-foundation/8gent-code/pull/204))
+- eight: sort the file-links walk so a truncated search keeps the same files on every filesystem ([#201](https://github.com/8gi-foundation/8gent-code/pull/201))
+- tui: a message sent while no turn runs starts a turn ([#183](https://github.com/8gi-foundation/8gent-code/pull/183))
+- term: term_* tools reach only sessions they started, on a private tmux server, ended on quit ([#148](https://github.com/8gi-foundation/8gent-code/pull/148))
+- eight: native tool path reads one error-aware outcome for every consumer ([#152](https://github.com/8gi-foundation/8gent-code/pull/152))
+
+## [0.20.46] - 2026-11-10
+
+### Fixed
+- eight: a tool result starting with ERR: is recorded as a failure ([#149](https://github.com/8gi-foundation/8gent-code/pull/149))
+- tui: Ctrl+C stops the turn and always exits; one shared spinner clock ([#122](https://github.com/8gi-foundation/8gent-code/pull/122))
+- tui: sending snaps to the bottom, PgDn pages the chat, terse asks get no tagline ([#124](https://github.com/8gi-foundation/8gent-code/pull/124))
+- eight: a reply that claims a commit, push or test run needs a matching call ([#111](https://github.com/8gi-foundation/8gent-code/pull/111))
+- locate: honor the time limit and mark cuts incomplete when ripgrep is missing ([#131](https://github.com/8gi-foundation/8gent-code/pull/131))
+- tui: resume hands the transcript to the model; title sessions by first prompt; keep original times (#108) ([#112](https://github.com/8gi-foundation/8gent-code/pull/112))
+- tui: keep the saved model on relaunch, name a busy model, fit the picker, agree with the rail ([#123](https://github.com/8gi-foundation/8gent-code/pull/123))
+
+## [0.20.45] - 2026-11-09
+
+### Added
+- 8llm: read-only planner and device measurer (slice 1) ([#103](https://github.com/8gi-foundation/8gent-code/pull/103))
+- eight: batch tool for read-only calls ([#76](https://github.com/8gi-foundation/8gent-code/pull/76))
+- extensions: out-of-process extensions, off until enabled ([#45](https://github.com/8gi-foundation/8gent-code/pull/45))
+- benchmarks: Harbor adapter for Terminal-Bench 2.1 and the Harness Leaderboard ([#40](https://github.com/8gi-foundation/8gent-code/pull/40))
+
+### Changed
+- tui: provider picker harness waits for the picker to listen before typing the filter (#105) ([#106](https://github.com/8gi-foundation/8gent-code/pull/106))
+- product-focused README ([#37](https://github.com/8gi-foundation/8gent-code/pull/37))
+- user and contributor wiki ([#38](https://github.com/8gi-foundation/8gent-code/pull/38))
+
+### Fixed
+- providers: failover skips hosted providers with no API key ([#64](https://github.com/8gi-foundation/8gent-code/pull/64))
+- privacy: local by default, web tools ask first, headless denies ([#39](https://github.com/8gi-foundation/8gent-code/pull/39))
+
+## [0.20.44] - 2026-11-05
+
+### Added
+- schema: 8gent-schema slice 1, compiled JSON Schema checks, zero deps ([#13](https://github.com/8gi-foundation/8gent-code/pull/13))
+
+### Changed
+- plain copy for the launch notice and the slash menu rows ([#14](https://github.com/8gi-foundation/8gent-code/pull/14))
+- make main green (host and cross-file leaks) ([#35](https://github.com/8gi-foundation/8gent-code/pull/35))
+
+### Fixed
+- daemon: a busy session queues messages by default, dedupes by message id, caps at 20 ([#16](https://github.com/8gi-foundation/8gent-code/pull/16))
+- tui: clicks and drag-to-copy both work by default on macOS (#5317) ([#15](https://github.com/8gi-foundation/8gent-code/pull/15))
+
 ## [0.20.42] - 2026-10-27
 
 ### Changed

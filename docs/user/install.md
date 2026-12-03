@@ -43,7 +43,7 @@ function 8gent { bun run "$HOME\8gent-code\bin\8gent.ts" @args }
 
 Update: `git fetch --depth 1 origin main`, `git reset --hard origin/main`, `bun install`.
 
-WSL and the compiled `.exe` are covered in [CONTRIBUTOR-WINDOWS.md](../CONTRIBUTOR-WINDOWS.md).
+WSL and the compiled `.exe` are covered in [WINDOWS-FROM-SOURCE.md](../WINDOWS-FROM-SOURCE.md).
 
 ## From source on macOS and Linux
 

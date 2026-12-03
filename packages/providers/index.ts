@@ -858,16 +858,26 @@ export class ProviderManager {
 	private noticedWithheld = new Set<string>();
 
 	getApiKey(name: ProviderName): string | null {
+		return this.resolveApiKey(name, false);
+	}
+
+	/**
+	 * The one key lookup. `peek` answers the same question with no side effect:
+	 * no notice, no rotation (auth-profiles.json is not rewritten and its
+	 * round-robin does not advance), no plain-key bookkeeping. Failover asks
+	 * through `hasCredentials` on every hop, so that path must be a pure read.
+	 */
+	private resolveApiKey(name: ProviderName, peek: boolean): string | null {
 		const withheld = this.keyWithheldReason(name);
 		if (withheld) {
-			if (!this.noticedWithheld.has(withheld)) {
+			if (!peek && !this.noticedWithheld.has(withheld)) {
 				this.noticedWithheld.add(withheld);
 				emitNotice(`Key for ${name} not sent: ${withheld}.`);
 			}
 			return null;
 		}
 		// Try rotated profiles first (round-robin with cooldown awareness)
-		const rotated = this.authRotator.getKey(name);
+		const rotated = peek ? this.authRotator.peekKey(name) : this.authRotator.getKey(name);
 		if (rotated) return rotated;
 
 		// Order: environment, then the key vault, then a plain `apiKey` value in
@@ -886,13 +896,30 @@ export class ProviderManager {
 			// provider. A providers.json that moves the endpoint (or declares a new
 			// provider) cannot spend a key written in clear next to it (#4622).
 			if (!this.atCompiledEndpoint(name)) {
-				this.refusedPlainKeys.add(String(name));
+				if (!peek) this.refusedPlainKeys.add(String(name));
 				return null;
 			}
-			this.plainKeyProviders.add(String(name));
+			if (!peek) this.plainKeyProviders.add(String(name));
 			return config.apiKey;
 		}
 		return null;
+	}
+
+	/**
+	 * True when a call to `name` can carry credentials: it needs none (local
+	 * runtime, host CLI), or a key resolves from env, vault or providers.json.
+	 * Failover uses it to skip a hop that would fail on a missing key. An unknown
+	 * name answers true, so a name this registry does not know is not skipped.
+	 * A pure read: it peeks, so it never rotates or rewrites auth-profiles.json.
+	 */
+	hasCredentials(name: string): boolean {
+		try {
+			const config = this.getProvider(name as ProviderName);
+			if (!config.apiKeyEnv && !config.apiKeyRef) return true;
+			return this.resolveApiKey(name as ProviderName, true) !== null;
+		} catch {
+			return true;
+		}
 	}
 
 	/** The base URL compiled in for a built-in, or undefined for a declared provider. */
@@ -1424,10 +1451,15 @@ export class ProviderManager {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
+				// MiniMax's Anthropic-compat endpoint rejects the request without
+				// this header (401 "invalid api key", error 2049) even when the key
+				// is correct - proved by a direct call with and without it. The
+				// discovery path (declared.ts) already sends it; the two paths
+				// disagreed, and only one of them worked.
+				"anthropic-version": "2023-06-01",
 				// Omitted entirely when there is no key: a keyless local proxy can
 				// reject a malformed empty header rather than ignoring it.
 				...(apiKey ? { "x-api-key": apiKey } : {}),
-				"anthropic-version": "2023-06-01",
 			},
 			body: JSON.stringify(body),
 		});

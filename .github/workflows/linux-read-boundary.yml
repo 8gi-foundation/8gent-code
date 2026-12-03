@@ -39,21 +39,26 @@ jobs:
       # Makes a skipped live suite a failure, not a silent pass.
       EIGHT_OS_READ_E2E_LINUX: '1'
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
 
       # Same pin as ci.yml (#4143): parallel native installs race on node-gyp.
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: "Pin node-gyp for native builds"
         run: npm install -g --no-fund --no-audit node-gyp@12.4.0 && node-gyp --version
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       # rg is part of the false-positive set; the test fails if it is missing here.
       - name: ripgrep
@@ -64,6 +69,11 @@ jobs:
           uname -r
           cat /sys/kernel/security/lsm
           grep -q landlock /sys/kernel/security/lsm
+          # This job tests the Landlock path ALONE, so bwrap must be absent - and the
+          # runner image now ships bubblewrap, so the preflight below has been failing
+          # the job before a single test ran. Remove it here, then assert it is gone.
+          # The bwrap job installs it itself, so nothing else is affected.
+          sudo rm -f "$(command -v bwrap)" || true
           command -v bwrap && exit 1 || echo "no bwrap: the first run is Landlock alone"
 
       # The grep makes a skip fail: every test in the file must run here.
@@ -89,7 +99,10 @@ jobs:
           EIGHT_OS_READ_E2E_BWRAP: '1'
         run: |
           set -o pipefail
-          sudo apt-get install -y -qq bubblewrap
+          # --reinstall: the preflight deleted the bwrap binary, and apt treats the
+          # package as installed, so a plain `install` is a no-op and bwrap stays gone
+          # (the job then dies with "bwrap: command not found", exit 127).
+          sudo apt-get install --reinstall -y -qq bubblewrap
           # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --dev-bind / / /bin/true
