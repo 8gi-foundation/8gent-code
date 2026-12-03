@@ -28,6 +28,8 @@ async function tryOllama(diff: string): Promise<string | null> {
 			models.find((m: string) => !m.includes("embed")) ||
 			models[0];
 		if (!model) return null;
+		// Same rule as the hosted path: name the model, on stderr.
+		console.error(`8gent-review: provider=ollama model=${model}`);
 		const res = await fetch("http://localhost:11434/api/chat", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -112,6 +114,10 @@ async function tryHosted(provider: HostedProvider, diff: string): Promise<string
 	if (!key) return null;
 	const model = await discoverModel(provider, key);
 	if (!model) return null;
+	// The verdict has to name the model that produced it: the configured one when
+	// `modelEnv` is set, otherwise the id discovery returned. stderr, because the
+	// caller reads stdout as JSON.
+	console.error(`8gent-review: provider=${provider.name} model=${model}`);
 	try {
 		const res = await fetch(`${provider.baseUrl}/chat/completions`, {
 			method: "POST",
