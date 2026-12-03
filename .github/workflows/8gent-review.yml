@@ -126,8 +126,22 @@ jobs:
             }
             console.log("## 8gent Review\n\n" + out);
           ' < /tmp/review.json)
-          gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-            -f body="$BODY" || true
+          # curl, not gh: the runner image has no gh (measured: gh=[none],
+          # curl=/usr/bin/curl). This only posts the reason; if the token is absent the
+          # comment is lost and the VERDICT below still decides - the gate does not
+          # depend on a courtesy.
+          if [ -n "${GH_TOKEN:-}" ]; then
+            BODY_JSON=$(printf '%s' "$BODY" | bun -e 'console.log(JSON.stringify({body: await Bun.stdin.text()}))')
+            curl -sS -X POST \
+              -H "Authorization: token $GH_TOKEN" \
+              -H "Content-Type: application/json" \
+              -d "$BODY_JSON" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+              > /dev/null || echo "the comment could not be posted (this does not change the verdict)"
+          else
+            echo "no token for the comment - the reason is in this log instead"
+            printf '%s\n' "$BODY"
+          fi
 
           # The comment explains; the CHECK still has to decide. An unenforced review is
           # worse than no review, because it reads as green. The decision lives in a
