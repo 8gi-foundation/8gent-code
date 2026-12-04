@@ -3291,8 +3291,29 @@ async function doctorCommand() {
 		// why it is not the agent (topology, access, authority, spend), and the options. An
 		// empty list prints a CLAIM - "nothing needs you" - because silence reads as a pass.
 		const { needsHuman, formatNeeds } = await import("../packages/eight/needs-human.ts");
-		for (const line of formatNeeds(needsHuman(envReport.checks), { green, red, dim })) {
+		const escalation = needsHuman(envReport.checks);
+		for (const line of formatNeeds(escalation, { green, red, dim })) {
 			console.log(line);
+		}
+		// --ledger <dir>: leave the two artifacts a run should leave behind - what was checked and
+		// what was NOT, and which statements are inference rather than measurement. Written where
+		// the caller says, so a weak spot is not published in the target repository.
+		const ledgerAt = process.argv.indexOf("--ledger");
+		if (ledgerAt !== -1) {
+			const dir = process.argv[ledgerAt + 1];
+			if (!dir || dir.startsWith("-")) {
+				console.error("  --ledger needs a directory, e.g. --ledger ~/.8gent/ledgers/2026-12-04");
+			} else {
+				const { coverageLedger, writeLedger } = await import("../packages/eight/doctor-ledger.ts");
+				const ledger = coverageLedger(envReport.checks, escalation.needs);
+				const paths = writeLedger(dir, ledger, envReport.checks, escalation.needs);
+				console.log("");
+				console.log(`  ledger    ${paths.coveragePath}`);
+				console.log(`  claims    ${paths.validationPath}`);
+				if (ledger.notChecked.length > 0) {
+					console.log(`  not checked in this run: ${ledger.notChecked.join(", ")}`);
+				}
+			}
 		}
 	}
 
