@@ -652,6 +652,11 @@ async function main() {
 			await runsCommand(restArgs);
 			break;
 
+		case "bless":
+			// hold, made runnable: every number dated and reproducible, refusing on regression.
+			await blessCommand(restArgs);
+			break;
+
 		case "durable-run": {
 			// Slice 1 of #4883, behind EIGHT_DURABLE_RUN=1: the scripted run the kill test drives.
 			const { durableRunEnabled } = await import("../packages/durable-run/flag.ts");
@@ -3237,6 +3242,69 @@ async function runsCommand(argv: string[]) {
 	// buffered line, which is how this command first ran with no output at all.
 	process.exitCode = report.note || report.failing ? 1 : 0;
 }
+
+	/**
+	 * `bless [--file <path>] [--previous <path>] [--max-age-days N] [--json]`
+	 *
+	 * Exit 1 when any number is malformed, stale, regressed or has silently disappeared. Notes
+	 * (over budget) never fail the run: a known miss is not a lie, a regression is.
+	 */
+	async function blessCommand(args: string[]): Promise<void> {
+		const { checkBlessings, formatReport, parseBlessingFile } = await import("../packages/eight/bless.ts");
+		const { readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const { resolveHome } = await import("../packages/core/home.ts");
+
+		const flag = (name: string): string | undefined => {
+			const i = args.indexOf(name);
+			return i === -1 ? undefined : args[i + 1];
+		};
+		const file = flag("--file") ?? join(resolveHome(), ".8gent", "blessed.json");
+		const previousPath = flag("--previous");
+		const maxAge = Number(flag("--max-age-days") ?? 30);
+		// An expiry of zero days or less is not a policy, it is a typo - and a blessing checker
+		// with a typo'd window would bless everything. Refuse it rather than guess.
+		if (!Number.isFinite(maxAge) || maxAge < 1) {
+			console.error(`bless: --max-age-days must be a number of days >= 1 (got ${flag("--max-age-days") ?? "nothing"})`);
+			process.exitCode = 2;
+			return;
+		}
+
+		let text: string;
+		try {
+			text = readFileSync(file, "utf-8");
+		} catch {
+			console.error(`bless: no blessing file at ${file}`);
+			console.error("  a blessing is a number with a date and a command; there is nothing to hold to yet");
+			process.exitCode = 1;
+			return;
+		}
+
+		const parsed = parseBlessingFile(text);
+		let previous: Awaited<ReturnType<typeof parseBlessingFile>>["numbers"] = [];
+		if (previousPath) {
+			try {
+				previous = parseBlessingFile(readFileSync(previousPath, "utf-8")).numbers;
+			} catch {
+				console.error(`bless: --previous ${previousPath} could not be read; regression checks skipped`);
+			}
+		}
+
+		const report = checkBlessings(parsed.numbers, previous, {
+			maxAgeDays: Number.isFinite(maxAge) ? maxAge : 30,
+		});
+		// Only the FILE-level problems are merged: checkBlessings already reports every malformed
+		// entry, so pushing parseBlessingFile's copy of those would print one defect twice.
+		report.problems.push(...parsed.problems.filter((p) => p.name === "<file>"));
+		report.problems.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+
+		if (args.includes("--json")) {
+			console.log(JSON.stringify(report, null, 2));
+		} else {
+			for (const line of formatReport(report)) console.log(line);
+		}
+		process.exitCode = report.problems.length > 0 ? 1 : 0;
+	}
 
 async function doctorCommand() {
 	const { execSync } = require("node:child_process");
