@@ -330,6 +330,7 @@ import { cdPrefixShape } from "../permissions/cd-prefix";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { isShellToolName } from "../permissions/shell-tools";
 import { scrub } from "./secret-scanner";
+import { UsageLedger } from "./usage-ledger";
 
 /** One warning per process for a bad EIGHT_BROWSER_PROFILE (#3622). */
 let browserProfileWarned = false;
@@ -512,6 +513,12 @@ export class Agent {
 	private sessionStartTime: number;
 	private enableReporting = true;
 	private totalCost: number | null = null;
+	/**
+	 * Every model call this run paid for, including ones no message carries (a reviewer, a
+	 * quick answer). The footer claims this number, not the loop's: a total computed from
+	 * the messages alone understates the bill (pi 1.8.0's appendUsage, same defect).
+	 */
+	readonly usage = new UsageLedger();
 	private sessionWriter: SessionWriter;
 	/** Per-session friction counts (#4511); one record is written at cleanup. */
 	private friction = new Friction();
@@ -2335,7 +2342,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 						model: this.config.model,
 						startedAt: chatStartTime,
 						tokens: usageTotals.totalTokens,
-						cost: this.totalCost,
+						cost: this.usage.totals().costUsd ?? null,
 						tools: this.turnToolLedger.length,
 						created: Array.from(this.sessionWriter.getFilesCreated()),
 						modified: Array.from(this.sessionWriter.getFilesModified()),
@@ -2596,7 +2603,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				// Real accumulated usage from the endpoint (0 only when the
 				// endpoint reported none) - see #2805.
 				tokens: usageTotals.totalTokens,
-				cost: this.totalCost,
+				cost: this.usage.totals().costUsd ?? null,
 				tools: agentResult.toolLog.length,
 				created: Array.from(this.sessionWriter.getFilesCreated()),
 				modified: Array.from(this.sessionWriter.getFilesModified()),
@@ -3894,6 +3901,15 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				if (typeof rawCost === "number") {
 					this.totalCost = (this.totalCost ?? 0) + rawCost;
 				}
+				// The ledger is what the footer is allowed to claim: it counts this call and
+				// every out-of-band one (a reviewer, a quick answer) that a message never
+				// carries. An unpriced call makes the total unknown rather than free.
+				this.usage.record("agent", {
+					promptTokens: event.usage.promptTokens,
+					completionTokens: event.usage.completionTokens,
+					totalTokens: event.usage.totalTokens,
+					...(typeof rawCost === "number" ? { costUsd: rawCost } : {}),
+				});
 
 				const hasToolCalls = event.toolCalls && event.toolCalls.length > 0;
 
