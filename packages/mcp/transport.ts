@@ -387,8 +387,10 @@ export class SSETransport implements Transport {
 			const res = await this._post(req, modern);
 
 			if (!res.ok) {
-				// A modern server explains a 4xx in a JSON-RPC error body (#3549).
-				const err = modern ? await errorBody(res) : null;
+				// A server explains a 4xx in a JSON-RPC error body, in either era. Parsing it
+				// in both is what lets a refused handshake be retried in the stateless
+				// revision: a bare "400 Bad Request" hides the code that says why (#3549).
+				const err = await errorBody(res);
 				if (err) throw new MCPRPCError(err.message, err.code, err.data);
 				throw new Error(`MCP SSE request failed: ${res.status} ${res.statusText}`);
 			}
