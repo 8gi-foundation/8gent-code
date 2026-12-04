@@ -19,6 +19,7 @@ import {
 	type ProviderState,
 	type ToolState,
 	providerDisplay,
+	railSpareRows,
 	taskLabelLines,
 } from "../ActivityRail";
 
@@ -229,6 +230,37 @@ describe("ActivityRail", () => {
 		expect(partial).toContain("hits");
 		expect(partial).not.toContain("misses");
 		expect(partial).not.toContain("cache");
+	});
+
+	test("BODY is absent while every body part is disabled, and shows once one is usable", () => {
+		const titles = (props: ActivityRailProps) =>
+			flatten(expand(render(props)))
+				.filter((el) => el.type === Text)
+				.map((el) => React.Children.toArray(el.props.children as React.ReactNode).join(""));
+		const allOff = titles({
+			...baseProps,
+			bodyParts: { hands: "disabled", eyes: "disabled", handeyes: "disabled" },
+		});
+		expect(allOff.some((s) => s.includes("BODY"))).toBe(false);
+		expect(allOff.some((s) => s.includes("handeyes"))).toBe(false);
+		const oneOn = titles({
+			...baseProps,
+			bodyParts: { hands: "idle", eyes: "disabled", handeyes: "disabled" },
+		});
+		expect(oneOn.some((s) => s.includes("BODY"))).toBe(true);
+		expect(oneOn.some((s) => s.includes("handeyes"))).toBe(true);
+	});
+
+	test("the spare-row count reserves BODY's rows only when BODY draws", () => {
+		const off = railSpareRows(60, {
+			...baseProps,
+			bodyParts: { hands: "disabled", eyes: "disabled", handeyes: "disabled" },
+		});
+		const on = railSpareRows(60, {
+			...baseProps,
+			bodyParts: { hands: "idle", eyes: "disabled", handeyes: "disabled" },
+		});
+		expect(off - on).toBe(5);
 	});
 
 	test("a task's tone sets its colour: waiting is orange, a plan at rest is quiet (#3152)", () => {

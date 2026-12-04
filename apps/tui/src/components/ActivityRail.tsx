@@ -169,7 +169,8 @@ interface ActivityRailProps {
 	toolsCompleted?: number;
 	/** Body-parts indicators: hands, eyes, handeyes. Optional - rail still
 	 *  renders without the BODY section when undefined, preserving callers
-	 *  that have not yet wired the useBodyParts hook. */
+	 *  that have not yet wired the useBodyParts hook. The section also stays
+	 *  hidden while every part is disabled (see bodyPartsShown). */
 	bodyParts?: BodyPartsRow;
 	/** The terminal's row count. When given, the LOOPS block takes whatever
 	 *  rows the sections above leave free; absent means no LOOPS block. */
@@ -180,6 +181,20 @@ interface ActivityRailProps {
 
 /** Rows of the screen the rail does not own: header, tab strip, shell frame, footer (measured at 100x32). */
 export const RAIL_CHROME_ROWS = 9;
+
+/**
+ * BODY draws only when a part is usable. On a machine without the hands and
+ * eyes tools all three rows are hollow rings, which says nothing a person can
+ * act on, so the section stays off the rail until one of them is live.
+ */
+export function bodyPartsShown(bodyParts: BodyPartsRow | undefined): bodyParts is BodyPartsRow {
+	if (!bodyParts) return false;
+	return (
+		bodyParts.hands !== "disabled" ||
+		bodyParts.eyes !== "disabled" ||
+		bodyParts.handeyes !== "disabled"
+	);
+}
 
 /** Free rows left in the rail for the LOOPS block at a given terminal height. */
 export function railSpareRows(
@@ -206,7 +221,7 @@ export function railSpareRows(
 		(2 + p.providers.length + asked) +
 		memory +
 		(2 + p.agents.length) +
-		(p.bodyParts ? 2 + 3 : 0);
+		(bodyPartsShown(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
 
@@ -474,7 +489,7 @@ export function ActivityRail({
 				))}
 			</RailSection>
 
-			{bodyParts ? (
+			{bodyPartsShown(bodyParts) ? (
 				<RailSection title="BODY">
 					{BODY_PART_LABELS.map(({ key, label }) => {
 						const state = bodyParts[key];
