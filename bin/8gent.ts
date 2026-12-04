@@ -98,6 +98,7 @@ COMMANDS:
                               --image <path> attaches one png/jpg/gif/webp: max 20 MB, downscaled to fit 2560x2560,
                               must be inside the working directory (local vision model, text-tool path only)
   doctor                      Check system health (Ollama, models, tools, config)
+  runs                        What did CI do? The newest runs, and the newest failure explained
   model-pin [model]           Accept the current digest and quantisation of a pinned local model
   deck render <spec.json> [out.mp4]  Render a JSON deck spec into an mp4: the same deterministic
                               renderer as the render_video_deck tool, paths inside the current directory
@@ -278,6 +279,7 @@ const DEPTH_EXEMPT_COMMANDS = new Set([
 	"symbol",
 	"search",
 	"doctor",
+	"runs",
 	"model-pin",
 	"deck",
 	"bug",
@@ -644,6 +646,10 @@ async function main() {
 
 		case "doctor":
 			await doctorCommand();
+			break;
+
+		case "runs":
+			await runsCommand(restArgs);
 			break;
 
 		case "durable-run": {
@@ -3118,6 +3124,118 @@ async function stackCommand(): Promise<void> {
 		await agent?.cleanup().catch(() => {});
 	}
 	console.log(text);
+}
+
+/**
+ * `8gent runs`: what did CI do, and why did it fail?
+ *
+ * Reads the forge this workspace publishes to: the newest runs, the newest failure's jobs,
+ * and the first fatal line of each failed job's log. It READS - so it works on a machine
+ * whose CI cannot check out, which is exactly the machine that needed it.
+ *
+ * The forge comes from the workspace's own remote (parseRemote, already tested), so there
+ * is nothing to configure and nothing to get wrong.
+ */
+async function runsCommand(argv: string[]) {
+	const { parseRemote } = await import("../packages/eight/doctor-environment.ts");
+	const { readRuns, formatRuns } = await import("../packages/eight/forge-runs.ts");
+
+	const flag = (name: string): string | undefined => {
+		const i = argv.indexOf(name);
+		return i === -1 ? undefined : argv[i + 1];
+	};
+	const asJson = argv.includes("--json");
+	const limit = Number(flag("--limit") ?? "10") || 10;
+
+	let remote = "";
+	try {
+		const { execSync } = require("node:child_process") as typeof import("node:child_process");
+		remote = String(
+			execSync("git remote get-url origin", {
+				encoding: "utf-8",
+				stdio: ["ignore", "pipe", "ignore"],
+				timeout: 5000,
+			}),
+		).trim();
+	} catch {
+		remote = "";
+	}
+
+	// --repo lets you read someone else's factory; it needs EIGHT_FORGE for the base url,
+	// because a bare owner/name says nothing about where the forge is.
+	const override = flag("--repo");
+	const parsed = override ? parseRemote(`https://example.invalid/${override}`) : parseRemote(remote);
+	if (!parsed) {
+		console.error(
+			remote
+				? `  ${remote} is not an http(s) or scp-style remote, so there is no forge to read`
+				: "  no origin remote here, and no --repo given: there is no forge to read",
+		);
+		process.exitCode = 1;
+		return;
+	}
+	const apiBase = override ? (process.env.EIGHT_FORGE ?? "") : parsed.apiBase;
+	if (!apiBase) {
+		console.error("  --repo needs EIGHT_FORGE set to the forge base url, e.g. http://localhost:3000");
+		process.exitCode = 1;
+		return;
+	}
+
+	// Three sources, in order: the explicit variable, git's own credential store (where a
+	// person already keeps one for this host), then the estate's file.
+	// Cheapest first, and every subprocess bounded: env, then the estate's file, then git's
+	// credential store. git was first and it HUNG - no helper, or a helper waiting on a
+	// prompt - which made the whole command hang for 200 s with no output.
+	const readToken = (): string => {
+		if (process.env.EIGHT_FORGE_TOKEN) return process.env.EIGHT_FORGE_TOKEN;
+		try {
+			const fs = require("node:fs") as typeof import("node:fs");
+			const path = require("node:path") as typeof import("node:path");
+			const f = path.join(process.env.HOME ?? "", ".8gi-repo-token");
+			if (fs.existsSync(f)) return fs.readFileSync(f, "utf-8").trim();
+		} catch {
+			// no file: ask git, which is where a person may keep one for this host
+		}
+		try {
+			const { execSync } = require("node:child_process") as typeof import("node:child_process");
+			const host = apiBase.replace(/^https?:\/\//, "");
+			const out = String(
+				execSync(`printf 'protocol=https\\nhost=${host}\\n\\n' | timeout 3 git credential fill`, {
+					encoding: "utf-8",
+					stdio: ["ignore", "pipe", "ignore"],
+					timeout: 5000,
+				}),
+			);
+			const pass = out.split("\n").find((l) => l.startsWith("password="));
+			if (pass) return pass.slice("password=".length).trim();
+		} catch {
+			// no credential for this host: the request goes unauthenticated and the reader says so
+		}
+		return "";
+	};
+
+	const report = await readRuns({
+		repoUrl: parsed.webUrl,
+		repoPath: parsed.repoPath,
+		apiBase,
+		readToken,
+		limit,
+	});
+	if (asJson) {
+		console.log(JSON.stringify(report, null, 2));
+	} else {
+		const paint = {
+			green: (s: string) => `\x1b[32m${s}\x1b[0m`,
+			red: (s: string) => `\x1b[31m${s}\x1b[0m`,
+			dim: (s: string) => `\x1b[2m${s}\x1b[0m`,
+		};
+		for (const line of formatRuns(report, paint)) console.log(line);
+	}
+	// A factory that could not be read, or a failure that could not be explained, is not a
+	// clean bill: exit non-zero so a script can tell.
+	// exitCode, not exit(): process.exit() straight after a console.log discards the
+	// buffered line, which is how this command first ran with no output at all.
+	process.exitCode = report.note || report.failing ? 1 : 0;
 }
 
 async function doctorCommand() {
