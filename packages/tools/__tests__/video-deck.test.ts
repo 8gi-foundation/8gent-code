@@ -45,6 +45,21 @@ const hasFfmpeg =
 	spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
 const ffTest = hasFfmpeg ? test : test.skip;
 
+// paintSlide draws text with @napi-rs/canvas and the host's fonts. A host with no font that
+// draws glyphs paints every slide the same, so the counter and caption test cannot tell.
+const HAS_FONT = (() => {
+	const { createCanvas } = require("@napi-rs/canvas");
+	const draw = (text: string) => {
+		const c = createCanvas(80, 40);
+		const x = c.getContext("2d");
+		x.font = '700 24px "DejaVu Sans", Avenir, "Helvetica Neue", sans-serif';
+		x.fillText(text, 4, 28);
+		return createHash("sha256").update(c.toBuffer("image/png")).digest("hex");
+	};
+	return draw("Hg 01 / 05") !== draw("");
+})();
+if (!HAS_FONT) console.log("[skip] video-deck: no font on this host draws text, so the counter and caption test cannot tell slides apart");
+
 const SPEC = {
 	title: "Brief",
 	slides: [
@@ -714,7 +729,7 @@ describe("house film look (#4263)", () => {
 		expect(new Set([sha(start), sha(mid), sha(held)]).size).toBe(3);
 	});
 
-	test("the counter and the caption are part of the picture", async () => {
+	test.skipIf(!HAS_FONT)("the counter and the caption are part of the picture", async () => {
 		const root = tempDir("vdeck-film-cap-");
 		const slide = { title: "What it is", bullets: ["Tools to borrow"] };
 		const plain = await paintSlide(slide, "1280x720", root, undefined, { index: 0, count: 5 });

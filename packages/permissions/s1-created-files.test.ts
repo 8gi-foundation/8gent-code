@@ -119,6 +119,9 @@ afterEach(() => {
 // not there. The cases that feed these POSIX commands to the shell are skipped; the redirect
 // parsing and the bun-based cases above and below still run.
 const WIN_CMD = process.platform === "win32";
+// The archive test runs `zip` for real. A host without it skips that test and says so.
+const HAS_ZIP = Bun.which("zip") !== null;
+if (!HAS_ZIP) console.log("[skip] s1-created-files: the archive test needs the `zip` binary, which is not on this host");
 
 const run = (ex: ToolExecutor, command: string) => ex.execute("run_command", { command });
 const write = (ex: ToolExecutor, path: string) =>
@@ -374,7 +377,7 @@ describe("a redirect target that no longer holds the created file is not recorde
 		},
 	);
 
-	test.skipIf(WIN_CMD)(
+	test.skipIf(WIN_CMD || !HAS_ZIP)(
 		"an archive command that removes its source escalates, and rm of its output is judged",
 		async () => {
 			userFile();

@@ -620,6 +620,10 @@ describe.skipIf(process.platform === "win32")("#3381: absent absolute paths unde
  * record opened and is owned by this uid with one link: content can be moved
  * into a fresh temp path, so birth time alone does not prove the session made it.
  */
+// The archive test runs `zip` for real. A host without it skips that test and says so.
+const HAS_ZIP = Bun.which("zip") !== null;
+if (!HAS_ZIP) console.log("[skip] s1-rm-nothing: the archive test needs the `zip` binary, which is not on this host");
+
 // Needs sh, zip and rsync and the POSIX temp-root rule; none of them exist on a Windows runner.
 describe.skipIf(process.platform === "win32")("existing temp files are judged, whoever made them", () => {
 	let tmp: string;
@@ -644,7 +648,7 @@ describe.skipIf(process.platform === "win32")("existing temp files are judged, w
 		expect(rmOfNothingOrOwn(`rm -f ${tmp}/absent.json`, ws, rec)).toBe("nothing-temp");
 	});
 
-	test("an archive that removed its source into temp: rm -f of it is judged", async () => {
+	test.skipIf(!HAS_ZIP)("an archive that removed its source into temp: rm -f of it is judged", async () => {
 		const rec = new CreatedFiles();
 		await Bun.sleep(5);
 		const src = userFile();
