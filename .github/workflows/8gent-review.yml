@@ -32,62 +32,52 @@ jobs:
         with:
           node-version: '22'
 
-      # These three are what `.github/actions/setup-repo` does, written out. It cannot be
-      # used here: `act_runner` resolves a LOCAL composite action at job-prep, before any
-      # step has run, so with an empty workspace it reports
+      # The checkout and the frozen install are what `.github/actions/setup-repo` does,
+      # written out. The action cannot be used here: `act_runner` resolves a LOCAL
+      # composite action at job-prep, before any step has run, so with an empty workspace
+      # it reports
       #   failed to read action 'Set up the repository ...', no files found
       # and every later step is skipped. A checkout first, then the action, is the
       # GitHub ordering; this runner resolves earlier. Measured in job 1926's log.
+      #
+      # No base ref is fetched. The diff comes from the forge below, which already holds
+      # the full history: a depth-1 base beside a depth-1 head shares no merge base, and
+      # a three-dot `git diff` against them dies with
+      #   fatal: origin/<base>...HEAD: no merge base
+      # which is how this job failed.
       - name: Checkout (shallow)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
 
-      - name: Fetch the base ref (shallow)
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth 1 origin "${{ github.base_ref }}"
-          echo "the base: $(git rev-parse --short FETCH_HEAD) (${{ github.base_ref }})"
-
       - name: Install the dependencies (frozen)
         run: bun install --frozen-lockfile
 
       - name: Get PR diff
+        env:
+          # Read access is enough for the PR's own diff, and it is the same token the
+          # comment step uses.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # The base ref is fetched shallowly by setup-repo. If it is missing the diff
-          # would be empty, and an empty diff is not a review - so this fails instead of
-          # letting an unreviewed PR pass.
-          git rev-parse --verify "origin/${{ github.base_ref }}" >/dev/null
-          git diff "origin/${{ github.base_ref }}...HEAD" > /tmp/pr.diff
-          echo "the diff: $(wc -l < /tmp/pr.diff) lines against origin/${{ github.base_ref }}"
+          # The forge computes the PR diff, so no history is needed and no merge base has
+          # to exist. The two shortcuts are both wrong: a three-dot `git diff` needs a
+          # merge base that a depth-1 base and a depth-1 head do not share ("fatal: no
+          # merge base"), and a two-dot diff returns every difference between the tips
+          # rather than the PR.
+          #
+          # -f makes curl fail on an HTTP error instead of writing an error page into the
+          # diff, so a rejected token fails loudly rather than reviewing markup.
+          curl -sS -f \
+            -H "Authorization: token $GH_TOKEN" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}.diff" \
+            -o /tmp/pr.diff
+          echo "the diff: $(wc -l < /tmp/pr.diff) lines for #${{ github.event.pull_request.number }}"
+          # An empty diff is not a review, so this fails instead of passing unreviewed.
           test -s /tmp/pr.diff || {
             echo "::error::the PR diff is empty - there is nothing to review, and this check does not pass unreviewed"
             exit 1
           }
-
-      - name: Configure the reviewer provider
-        run: |
-          # 8gent's provider registry ships with `openrouter` disabled and reads
-          # ~/.8gent/providers.json. On a fresh runner there is none, so the review
-          # command falls into its interactive setup menu and produces no output.
-          #
-          # The provider is configured here; the MODEL is not. The hosted review path
-          # reads the model from the provider's environment variable and, with none
-          # configured, discovers it from the provider's live catalogue (see
-          # discoverModel in packages/ci/review.ts). A model literal here was a dead
-          # pin: the code never read it, and the model-literal guard forbids it.
-          mkdir -p ~/.8gent
-          cat > ~/.8gent/providers.json <<'JSON'
-          {
-            "activeProvider": "minimax",
-            "providers": {
-              "minimax": { "enabled": true },
-              "groq": { "enabled": true },
-              "openrouter": { "enabled": true }
-            }
-          }
-          JSON
 
       - name: Run 8gent review
         env:
