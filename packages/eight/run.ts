@@ -1368,10 +1368,32 @@ export async function runRunCommand(
 		// URL" before any request (#4283). Built-ins keep their own resolution.
 		const { getProviderManager } = await import("../providers");
 		const declared = getProviderManager().getProvider(provider);
+		// The wire shape comes from the provider's declared `compat`, not from its name. Casting the
+		// name to a runtime sent "minimax" to the OpenAI-compatible client, which appended
+		// /chat/completions to its /anthropic/v1 base URL and got a 404 (MINIMAX-404.md). The name is
+		// still the fallback for a provider that declares nothing.
+		const { runtimeForCompat } = await import("./clients/index");
+		const runtime = declared?.compat
+			? runtimeForCompat(declared.compat)
+			: (provider as "ollama" | "lmstudio" | "openrouter" | "apple-foundation");
+		// The client reads its OWN provider's key env var (the Anthropic client reads
+		// ANTHROPIC_API_KEY), so a provider that speaks the Anthropic wire shape under its own name
+		// would otherwise fail with "No API key for anthropic" while its key sits right there. The
+		// registry already resolves the right key for the name that was asked for.
+		const providerKey = (() => {
+			try {
+				return getProviderManager().getApiKey(provider) ?? undefined;
+			} catch {
+				return undefined;
+			}
+		})();
 		const agent = new Agent({
 			model,
-			runtime: provider as "ollama" | "lmstudio" | "openrouter" | "apple-foundation",
-			baseUrl: declared?.declared ? declared.baseUrl : undefined,
+			runtime,
+			// The registry's resolved endpoint applies to built-ins too: a declared provider already
+			// carries its own, and dropping it here is how the client fell back to a different host.
+			baseUrl: declared?.baseUrl,
+			...(providerKey ? { apiKey: providerKey } : {}),
 			workingDirectory: opts.cwd || process.cwd(),
 			maxTurns: opts.maxTurns ?? 30,
 			events,
