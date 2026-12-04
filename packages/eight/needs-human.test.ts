@@ -122,6 +122,38 @@ describe("what needs a human", () => {
 		}
 	});
 
+	// Privilege: three states, three behaviours. The unknown case is the one the review added,
+	// and it had no test until a falsified control (reverting it to `pass !== false`) passed
+	// silently - which is exactly what a gap in the tests looks like from the outside.
+	test("a privilege FAIL escalates as authority, with the uid reason", () => {
+		const { needs } = needsHuman([
+			{ name: "privilege", pass: false, detail: "uid 0 in a workspace that is not a throwaway at /srv/app" },
+		]);
+		expect(needs.length).toBe(1);
+		expect(needs[0].why).toBe("authority");
+		expect(needs[0].what).toContain("running as root");
+		expect(needs[0].options.join(" ")).toContain(".8gent-throwaway");
+	});
+
+	test("a privilege UNKNOWN escalates too - a claim about throwaway is not a pass", () => {
+		const { needs } = needsHuman([
+			{
+				name: "privilege",
+				pass: null,
+				detail: "uid 0, and only an assertion says this host is throwaway (CI) - nothing about the machine confirms it. Treat as unattended, not exempt",
+			},
+		]);
+		expect(needs.length).toBe(1);
+		expect(needs[0].what).toContain("only an environment variable");
+		expect(needs[0].options.join(" ")).toContain("a marker, not a variable");
+	});
+
+	test("a privilege PASS escalates nothing, and does not disturb the all-clear", () => {
+		const r = render([pass("workspace"), { name: "privilege", pass: true, detail: "uid 1000" }]);
+		expect(r).toContain("nothing needs you");
+		expect(r).toContain("no check failed");
+	});
+
 	test("the rendered section names the evidence, the why, and the options", () => {
 		const text = render([unknown("gh", "gh absent - a workflow that calls it will fail")]);
 		expect(text).toContain("evidence:");

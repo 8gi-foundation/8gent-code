@@ -76,7 +76,7 @@ describe("the environment checks", () => {
 	test("no origin remote is UNKNOWN, not a failure - the honest middle", async () => {
 		const table = { ...HAPPY } as Record<string, string>;
 		delete table["remote get-url origin"];
-		const r = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch });
+		const r = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
 		const forge = r.checks.find((c) => c.name === "forge");
 		expect(forge?.pass).toBe(null);
 		expect(forge?.detail).toContain("no origin remote");
@@ -87,7 +87,7 @@ describe("the environment checks", () => {
 	test("a missing required tool fails and names what is missing; present ones report versions", async () => {
 		const table = { ...HAPPY } as Record<string, string>;
 		delete table["which bun"];
-		const noBun = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch });
+		const noBun = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
 		const tools = noBun.checks.find((c) => c.name === "tools");
 		expect(tools?.pass).toBe(false);
 		expect(tools?.detail).toContain("bun not on PATH");
@@ -103,7 +103,7 @@ describe("the environment checks", () => {
 	test("a missing OPTIONAL tool is reported and does not fail the doctor - but is never silent", async () => {
 		const table = { ...HAPPY } as Record<string, string>;
 		delete table["which gh"];
-		const r = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch });
+		const r = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
 		const gh = r.checks.find((c) => c.name === "gh");
 		expect(gh?.pass).toBe(null);
 		expect(gh?.detail).toContain("gh absent");

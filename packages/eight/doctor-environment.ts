@@ -24,7 +24,19 @@
  *      doctor nobody runs.
  */
 
-export type EnvCheckName = "workspace" | "forge" | "tools" | "curl" | "gh";
+import { existsSync } from "node:fs";
+import { hostPosture, postureCheck, type Posture } from "./host-posture";
+
+/** A marker check that never throws: an unreadable path is simply not a marker. */
+function safeExists(path: string): boolean {
+	try {
+		return existsSync(path);
+	} catch {
+		return false;
+	}
+}
+
+export type EnvCheckName = "workspace" | "forge" | "tools" | "curl" | "gh" | "privilege";
 
 export type EnvCheck = {
 	name: EnvCheckName;
@@ -42,6 +54,9 @@ export type EnvDeps = {
 	fetch?: (url: string, init?: RequestInit) => Promise<Response>;
 	/** Per-probe bound, in milliseconds. Default 3000. */
 	timeoutMs?: number;
+	/** The host's privilege posture. Defaults to a real reading. Injected in tests, because
+	 * a test cannot make itself root. */
+	posture?: Posture;
 };
 
 const REQUIRED_TOOLS = ["bun", "node", "git"] as const;
@@ -281,6 +296,20 @@ export async function environmentChecks(
 				: `${tool} absent${tool === "gh" ? " - a workflow that calls it will fail, and may hide it behind '|| true'" : ""}`,
 		});
 	}
+
+	// 5. Privilege: the one posture question an agent must answer about itself. A root-owned
+	// working tree breaks the next person's git - 115 of this estate's parity failures were
+	// that single fact wearing two costumes (80 + 35 'dubious ownership' refusals).
+	checks.push(
+		postureCheck(
+			deps.posture ??
+				hostPosture({
+					dockerEnv: safeExists("/.dockerenv"),
+					marker: safeExists("/.8gent-throwaway"),
+				}),
+			cwd,
+		),
+	);
 
 	const issues = checks.filter((c) => c.pass === false).length;
 	return { checks, issues };
