@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"tree": "26d550bfa2a2da16a357e72f0aeadfe9270830f6",
+	"tree": "2c5d16cf9669b6cfb9adb9cc6c92ad111fa666cf",
 	"generatedBy": "scripts/check-foreign-runtimes.mjs",
 	"note": "Declares the foreign-runtime perimeter (Swift, Python) at one measured tree so that a runtime cannot change here without the checker failing; a file present in the repo but absent from this manifest is a finding.",
 	"measurement": {
@@ -22,7 +22,7 @@
 			"relevance": "cited in the ticket as the shape to follow; it rejects coincidental mentions rather than counting them as invocations"
 		},
 		"perimeterToolingExcluded": "these paths describe the perimeter rather than call into it, and every one of them spells the foreign basenames; they are excluded from the call-site measurement and the exclusion is printed in the check's output",
-		"tree": "26d550bfa2a2da16a357e72f0aeadfe9270830f6",
+		"tree": "2c5d16cf9669b6cfb9adb9cc6c92ad111fa666cf",
 		"rewrittenBy": "check-foreign-runtimes.mjs --write"
 	},
 	"runtimes": [
@@ -243,8 +243,8 @@
 			],
 			"status": "live",
 			"reason": "Five Python surfaces: the packages/eyes/marlin sidecar (imported and spawned by TypeScript), packages/kernel/train_lora.py (invoked by local-trainer.ts and scripts/nightly-train.ts), the packages/decide/serve-8j judge backend (referenced by packages/decide/backends/eightj.ts), the benchmarks/harbor_adapter research harness (eight_agent.py has no call site in the tree; the two __init__.py markers are empty and their recorded call sites are basename matches), and scripts/export-micro-onnx.py (the micro model's ONNX export; run by hand, with no call site in the tree).",
-			"fileCount": 34,
-			"totalLines": 5093,
+			"fileCount": 37,
+			"totalLines": 5343,
 			"files": [
 				{
 					"path": "benchmarks/__init__.py",
@@ -271,9 +271,27 @@
 					]
 				},
 				{
+					"path": "benchmarks/harbor_adapter/commands.py",
+					"lines": 171,
+					"callSites": [
+						"benchmarks/TERMINAL-BENCH.md",
+						"benchmarks/harbor_adapter/eight_agent.py",
+						"benchmarks/harbor_adapter/test_commands.py"
+					]
+				},
+				{
 					"path": "benchmarks/harbor_adapter/eight_agent.py",
-					"lines": 135,
-					"callSites": []
+					"lines": 92,
+					"callSites": [
+						"benchmarks/TERMINAL-BENCH.md"
+					]
+				},
+				{
+					"path": "benchmarks/harbor_adapter/test_commands.py",
+					"lines": 77,
+					"callSites": [
+						"benchmarks/TERMINAL-BENCH.md"
+					]
 				},
 				{
 					"path": "packages/decide/serve-8j/export_onnx.py",
@@ -346,6 +364,13 @@
 					"callSites": [
 						"packages/decide/serve-8j/README.md",
 						"packages/decide/serve-8j/pyproject.toml"
+					]
+				},
+				{
+					"path": "packages/extensions/fixtures/hello/hello.py",
+					"lines": 45,
+					"callSites": [
+						"packages/extensions/fixtures/hello/manifest.json"
 					]
 				},
 				{

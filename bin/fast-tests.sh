@@ -36,10 +36,18 @@ import json, sys
 for path in json.load(open(sys.argv[1], encoding="utf-8")).get("slow", []):
     print(path)
 PY
+# Python on Windows writes text-mode stdout, so the list arrives with CRLF while
+# `find` emits LF. `grep -qxF` then matches nothing, the slow lane is empty, and
+# EVERY file is run as "fast" - the lane silently inverts instead of failing.
+sed -i 's/\r$//' "$slow_pattern"
 
-all_tests() { # every test file the suite covers
-	find "$ROOT/packages" "$ROOT/apps" "$ROOT/tests" -name "*.test.ts" -type f 2>/dev/null \
-		| sed "s|^$ROOT/||" | sort
+all_tests() { # every test file the suite covers, relative to ROOT
+	# NOT `sed "s|^$ROOT/||"`: $ROOT is absolute and on Windows it holds backslashes,
+	# which sed reads as back references - it exits with "Invalid back reference", the
+	# lane then selects almost nothing, and a run that covers one file still says
+	# "the fast lane: 1 test files" and exits 0. Making the paths relative by running
+	# find from ROOT cannot fail that way.
+	(cd "$ROOT" && find packages apps tests -name "*.test.ts" -type f 2>/dev/null | sort)
 }
 
 lane() { # kind: fast|slow
