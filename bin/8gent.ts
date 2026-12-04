@@ -3287,6 +3287,13 @@ async function doctorCommand() {
 			console.log(line);
 		}
 		issues += envReport.issues;
+		// The fourth verb: what the agent cannot decide, each with the evidence it measured,
+		// why it is not the agent (topology, access, authority, spend), and the options. An
+		// empty list prints a CLAIM - "nothing needs you" - because silence reads as a pass.
+		const { needsHuman, formatNeeds } = await import("../packages/eight/needs-human.ts");
+		for (const line of formatNeeds(needsHuman(envReport.checks), { green, red, dim })) {
+			console.log(line);
+		}
 	}
 
 	for (const t of ["mpv", "yt-dlp", "rg"]) {
