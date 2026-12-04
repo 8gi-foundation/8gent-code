@@ -37,6 +37,7 @@ export const KNOWN_SUBCOMMANDS = [
 	"review",
 	"doctor",
 	"runs",
+	"bless",
 	"model-pin",
 	"deck",
 	"bug",
