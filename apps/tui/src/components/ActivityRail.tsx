@@ -206,7 +206,7 @@ export function railSpareRows(
 		(2 + p.providers.length + asked) +
 		memory +
 		(2 + p.agents.length) +
-		(p.bodyParts ? 2 + 3 : 0);
+		(bodyPanelShown(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
 
@@ -304,6 +304,17 @@ const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }
 	{ key: "eyes", label: "eyes" },
 	{ key: "handeyes", label: "handeyes" },
 ];
+
+/**
+ * The BODY panel shows only when at least one part can be used. On a default
+ * install (no cliclick, no AX bridge) all three rows read as dead ○ circles,
+ * which is noise on the main screen and nudges an install nobody asked for.
+ * Used by both the drawn rail and the spare-row maths, so they cannot drift.
+ */
+export function bodyPanelShown(parts: BodyPartsRow | undefined): boolean {
+	if (!parts) return false;
+	return BODY_PART_LABELS.some(({ key }) => parts[key] !== "disabled");
+}
 
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
 	if (!memory) return false;
@@ -474,7 +485,7 @@ export function ActivityRail({
 				))}
 			</RailSection>
 
-			{bodyParts ? (
+			{bodyPanelShown(bodyParts) && bodyParts ? (
 				<RailSection title="BODY">
 					{BODY_PART_LABELS.map(({ key, label }) => {
 						const state = bodyParts[key];

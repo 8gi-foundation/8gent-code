@@ -333,6 +333,44 @@ describe("ActivityRail", () => {
 	});
 });
 
+/** Every string the rail draws, gathered from the element tree. */
+function drawnText(node: unknown): string {
+	if (typeof node === "string" || typeof node === "number") return String(node);
+	if (Array.isArray(node)) return node.map(drawnText).join(" ");
+	if (React.isValidElement(node)) {
+		const p = node.props as Record<string, unknown>;
+		return [p.title, p.name, p.children].map(drawnText).join(" ");
+	}
+	return "";
+}
+
+describe("BODY panel shows only when a body part can be used (main screen calm)", () => {
+	const allOff = { hands: "disabled", eyes: "disabled", handeyes: "disabled" } as const;
+
+	test("a default install with no cliclick and no AX bridge draws no BODY rows", () => {
+		const text = drawnText(railColumn({ ...baseProps, bodyParts: { ...allOff } }));
+		expect(text).not.toContain("BODY");
+		expect(text).not.toContain("handeyes");
+	});
+
+	test("one live part brings the BODY panel back with all three rows", () => {
+		const text = drawnText(
+			railColumn({
+				...baseProps,
+				bodyParts: { hands: "idle", eyes: "disabled", handeyes: "disabled" },
+			}),
+		);
+		expect(text).toContain("BODY");
+		expect(text).toContain("hands");
+		expect(text).toContain("eyes");
+		expect(text).toContain("handeyes");
+	});
+
+	test("the panel is absent when the caller passes no bodyParts at all", () => {
+		expect(drawnText(railColumn(baseProps))).not.toContain("BODY");
+	});
+});
+
 describe("useBodyParts helpers", () => {
 	test("bodyPartForToolName maps desktop_ prefix to hands", () => {
 		expect(bodyPartForToolName("desktop_click")).toBe("hands");
