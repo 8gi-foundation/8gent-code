@@ -91,6 +91,32 @@ function forgeNeeds(check: EnvCheck): Need | null {
 	};
 }
 
+function privilegeNeeds(check: EnvCheck): Need | null {
+	// Both a failure and an unknown escalate. A claim about being throwaway is not a pass -
+	// that distinction is the whole point of the check, so the need carries it too.
+	if (check.name !== "privilege" || check.pass === true) return null;
+	const asserted = /only an assertion/i.test(check.detail);
+	return {
+		what: asserted
+			? "this agent is root, and only an environment variable says the host is throwaway"
+			: "this agent is running as root in a workspace that is not a throwaway",
+		evidence: check.detail,
+		why: "authority",
+		reason: "an agent cannot change its own uid, and root-owned files break the next person's repository",
+		options: asserted
+			? [
+					"if the machine really is disposable, provision it: touch /.8gent-throwaway (a marker, not a variable)",
+					"run it in a container, which is throwaway by construction",
+					"run as yourself and re-run",
+				]
+			: [
+					"run as yourself (sudo -u <you>, or your normal shell) and re-run",
+					"if this machine is disposable, provision it: touch /.8gent-throwaway",
+					"do it in a container, which is throwaway by construction",
+				],
+	};
+}
+
 function toolNeeds(check: EnvCheck): Need | null {
 	// `gh` is the one optional tool whose absence changes a workflow silently (`|| true`).
 	// `what` states the measurement, not a claim about workflows this module never read.
@@ -115,7 +141,7 @@ export function needsHuman(checks: readonly EnvCheck[]): Escalation {
 	const needs: Need[] = [];
 	let escalatedFailures = 0;
 	for (const check of checks) {
-		const n = forgeNeeds(check) ?? toolNeeds(check);
+		const n = forgeNeeds(check) ?? privilegeNeeds(check) ?? toolNeeds(check);
 		if (!n) continue;
 		needs.push(n);
 		if (check.pass === false) escalatedFailures++;
