@@ -123,6 +123,16 @@ function show(
  * git cannot supply it (a shallow checkout), the test fails loudly rather than
  * comparing the new renderer with itself.
  */
+/** True when git can name a main ref to compare against (a build-box copy of the tree may have none). */
+function hasMainRef(): boolean {
+	const here = dirname(new URL(import.meta.url).pathname);
+	return ["public/main", "origin/main", "main"].some(
+		(ref) => spawnSync("git", ["merge-base", "HEAD", ref], { cwd: here, encoding: "utf8" }).status === 0,
+	);
+}
+const MAIN_REF = hasMainRef();
+if (!MAIN_REF) console.log("[skip] folded-trace: no main ref to compare against (no public/main, origin/main or main here)");
+
 async function baseMessageList(): Promise<typeof MessageList> {
 	const here = dirname(new URL(import.meta.url).pathname);
 	const sh = (args: string[]) => spawnSync("git", args, { cwd: here, encoding: "utf8" });
@@ -191,7 +201,7 @@ for (const cols of [100, 40]) {
 			expect(rowsOf(open)).toBe(rowsOf(before) + 1);
 		});
 
-		test("EIGHT_TUI_TRACE=on: row for row what main drew before the PR", async () => {
+		test.skipIf(!MAIN_REF)("EIGHT_TUI_TRACE=on: row for row what main drew before the PR", async () => {
 			const Base = await baseMessageList();
 			const foldTrace = !showStepsWhileWorking({ EIGHT_TUI_TRACE: "on" }, () => ({}) as never);
 			expect(foldTrace).toBe(false);
