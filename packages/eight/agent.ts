@@ -500,6 +500,21 @@ export class Agent {
 	private lastMeBlock: string | null = null;
 	private hookManager: HookManager;
 	private sessionId: string;
+
+	/**
+	 * What selected this turn's model, for the record.
+	 *
+	 * These are the same values the routing decision used, so the journal cannot claim a model
+	 * the run did not use. Omitted when unknown: a missing field is honest, a guessed one is not.
+	 */
+	private modelIdentity(): { model?: string; provider?: string } {
+		const model = (this.config as { model?: string }).model;
+		const provider = (this.config as { providerPinned?: string }).providerPinned;
+		return {
+			...(typeof model === "string" && model.trim() ? { model } : {}),
+			...(typeof provider === "string" && provider.trim() ? { provider } : {}),
+		};
+	}
 	/** $TMPDIR/8gent-<session id>/ (#4711): created at start, removed in cleanup() and at process exit. */
 	private sessionScratchDir: string | null = null;
 	private scratchNoteSent = false;
@@ -2646,6 +2661,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				},
 				latencyMs: Date.now() - chatStartTime,
 				status: "ok",
+				...this.modelIdentity(),
 			});
 		} catch {
 			/* journal is best-effort; never break the turn */
@@ -4820,6 +4836,9 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					latencyMs: Date.now() - chatStartTime,
 					status: "errored",
 					error: errMsg.slice(0, 500),
+					// The FALING turn needs this most: "minimax answered 404" is only actionable
+					// if the record says which model was asked.
+					...this.modelIdentity(),
 				});
 			} catch {
 				/* journal is best-effort */
