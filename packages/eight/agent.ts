@@ -330,6 +330,7 @@ import { cdPrefixShape } from "../permissions/cd-prefix";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { isShellToolName } from "../permissions/shell-tools";
 import { scrub } from "./secret-scanner";
+import { UsageLedger } from "./usage-ledger";
 
 /** One warning per process for a bad EIGHT_BROWSER_PROFILE (#3622). */
 let browserProfileWarned = false;
@@ -436,6 +437,24 @@ export function withPromptImage(
  * "false" forces it off. Built on the pure needsTextTools gate so the single
  * source of truth for the native-vs-text decision stays in packages/ai.
  */
+/**
+ * The base URL createModel should receive, for the shape this provider actually speaks.
+ *
+ * An /anthropic endpoint is not an OpenAI base: the OpenAI path appends /chat/completions to it and
+ * gets a 404. Rather than silently rewriting someone's endpoint into a different shape, this returns
+ * the base that belongs to the resolved shape and refuses when the two disagree - a named error at
+ * construction beats a 404 three layers down.
+ */
+function openAiBaseForShape(baseUrl: string, providerName: string): string {
+	const { wireShapeFor, mismatchMessage } = require("../ai/wire-shape") as typeof import("../ai/wire-shape");
+	const shape = wireShapeFor({ name: providerName, baseUrl });
+	const problem = mismatchMessage({ name: providerName, baseUrl }, shape);
+	if (problem) throw new Error(problem);
+	// anthropic and ollama bases are passed through unchanged: createModel is only asked for the
+	// OpenAI shape, so a non-OpenAI provider must not reach it with a fabricated /v1.
+	return shape === "openai" ? toOpenAiV1Base(baseUrl) : baseUrl.replace(/\/+$/, "");
+}
+
 export function shouldUseTextTools(providerName: string, scoped = false): boolean {
 	// An edit scope (allowedPaths) is enforced only by the text-path executor
 	// (ToolExecutor). The native AI SDK tools share one process-wide context, so
@@ -499,6 +518,21 @@ export class Agent {
 	private lastMeBlock: string | null = null;
 	private hookManager: HookManager;
 	private sessionId: string;
+
+	/**
+	 * What selected this turn's model, for the record.
+	 *
+	 * These are the same values the routing decision used, so the journal cannot claim a model
+	 * the run did not use. Omitted when unknown: a missing field is honest, a guessed one is not.
+	 */
+	private modelIdentity(): { model?: string; provider?: string } {
+		const model = (this.config as { model?: string }).model;
+		const provider = (this.config as { providerPinned?: string }).providerPinned;
+		return {
+			...(typeof model === "string" && model.trim() ? { model } : {}),
+			...(typeof provider === "string" && provider.trim() ? { provider } : {}),
+		};
+	}
 	/** $TMPDIR/8gent-<session id>/ (#4711): created at start, removed in cleanup() and at process exit. */
 	private sessionScratchDir: string | null = null;
 	private scratchNoteSent = false;
@@ -512,6 +546,12 @@ export class Agent {
 	private sessionStartTime: number;
 	private enableReporting = true;
 	private totalCost: number | null = null;
+	/**
+	 * Every model call this run paid for, including ones no message carries (a reviewer, a
+	 * quick answer). The footer claims this number, not the loop's: a total computed from
+	 * the messages alone understates the bill (pi 1.8.0's appendUsage, same defect).
+	 */
+	readonly usage = new UsageLedger();
 	private sessionWriter: SessionWriter;
 	/** Per-session friction counts (#4511); one record is written at cleanup. */
 	private friction = new Friction();
@@ -2335,7 +2375,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 						model: this.config.model,
 						startedAt: chatStartTime,
 						tokens: usageTotals.totalTokens,
-						cost: this.totalCost,
+						cost: this.usage.totals().costUsd ?? null,
 						tools: this.turnToolLedger.length,
 						created: Array.from(this.sessionWriter.getFilesCreated()),
 						modified: Array.from(this.sessionWriter.getFilesModified()),
@@ -2596,7 +2636,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				// Real accumulated usage from the endpoint (0 only when the
 				// endpoint reported none) - see #2805.
 				tokens: usageTotals.totalTokens,
-				cost: this.totalCost,
+				cost: this.usage.totals().costUsd ?? null,
 				tools: agentResult.toolLog.length,
 				created: Array.from(this.sessionWriter.getFilesCreated()),
 				modified: Array.from(this.sessionWriter.getFilesModified()),
@@ -2639,6 +2679,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				},
 				latencyMs: Date.now() - chatStartTime,
 				status: "ok",
+				...this.modelIdentity(),
 			});
 		} catch {
 			/* journal is best-effort; never break the turn */
@@ -3356,7 +3397,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			name: this.config.runtime as ProviderName,
 			model: this.config.model,
 			apiKey: this.config.apiKey,
-			baseURL: this.config.baseUrl ? toOpenAiV1Base(this.config.baseUrl) : undefined,
+			// The base URL for the SHAPE this provider speaks, not the OpenAI one by default. An
+			// /anthropic base was being handed to createModel as an OpenAI base, and the OpenAI path
+			// appended /chat/completions to it - 404 with a correct key, model and endpoint
+			// (MINIMAX-404.md). wireShapeFor is the one place that decides.
+			baseURL: this.config.baseUrl
+				? openAiBaseForShape(this.config.baseUrl, this.config.runtime as string)
+				: undefined,
 		};
 		this.turnProvider = providerConfig;
 
@@ -3894,6 +3941,15 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				if (typeof rawCost === "number") {
 					this.totalCost = (this.totalCost ?? 0) + rawCost;
 				}
+				// The ledger is what the footer is allowed to claim: it counts this call and
+				// every out-of-band one (a reviewer, a quick answer) that a message never
+				// carries. An unpriced call makes the total unknown rather than free.
+				this.usage.record("agent", {
+					promptTokens: event.usage.promptTokens,
+					completionTokens: event.usage.completionTokens,
+					totalTokens: event.usage.totalTokens,
+					...(typeof rawCost === "number" ? { costUsd: rawCost } : {}),
+				});
 
 				const hasToolCalls = event.toolCalls && event.toolCalls.length > 0;
 
@@ -4804,6 +4860,9 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					latencyMs: Date.now() - chatStartTime,
 					status: "errored",
 					error: errMsg.slice(0, 500),
+					// The FALING turn needs this most: "minimax answered 404" is only actionable
+					// if the record says which model was asked.
+					...this.modelIdentity(),
 				});
 			} catch {
 				/* journal is best-effort */
@@ -5135,7 +5194,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			name: this.config.runtime as ProviderName,
 			model: this.config.model,
 			apiKey: this.config.apiKey,
-			baseURL: this.config.baseUrl ? toOpenAiV1Base(this.config.baseUrl) : undefined,
+			// The base URL for the SHAPE this provider speaks, not the OpenAI one by default. An
+			// /anthropic base was being handed to createModel as an OpenAI base, and the OpenAI path
+			// appended /chat/completions to it - 404 with a correct key, model and endpoint
+			// (MINIMAX-404.md). wireShapeFor is the one place that decides.
+			baseURL: this.config.baseUrl
+				? openAiBaseForShape(this.config.baseUrl, this.config.runtime as string)
+				: undefined,
 		};
 		const pass = await compactHistoryNow({
 			engine: this.compaction,

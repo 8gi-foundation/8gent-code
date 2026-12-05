@@ -479,7 +479,11 @@ const PROVIDER_DEFAULTS: Record<BuiltinProviderName, ProviderConfig> = {
 	minimax: {
 		name: "minimax",
 		displayName: "MiniMax",
-		// OpenAI-compatible. Override with MINIMAX_BASE_URL (China region: https://api.minimaxi.com/v1).
+		// Two endpoints, two shapes, and they must agree:
+		//   https://api.minimax.io/v1            -> /chat/completions  (openai)
+		//   https://api.minimax.io/anthropic/v1  -> /messages          (anthropic)
+		// MINIMAX_BASE_URL may point at either, so the shape is not hard-coded here: compatFor()
+		// reads the URL. China region: https://api.minimaxi.com/v1.
 		baseUrl: trustedEnvValue("MINIMAX_BASE_URL") || "https://api.minimax.io/v1",
 		apiKeyEnv: "MINIMAX_API_KEY",
 		// No model name lives here. The endpoint is asked for its own list at startup
@@ -966,6 +970,10 @@ export class ProviderManager {
 	 */
 	compatFor(provider: ProviderConfig): ProviderCompat {
 		if (provider.compat) return provider.compat;
+		// A base URL ending in /anthropic serves the Messages API, whatever the provider is called.
+		// This is the check whose absence sent minimax to .../anthropic/v1/chat/completions for a
+		// 404, with a correct key, a correct model and a correct endpoint (MINIMAX-404.md).
+		if (/\/anthropic(\/|$)/.test(provider.baseUrl ?? "")) return "anthropic";
 		// Exactly the old `switch (dispatchProvider.name)`: only `ollama` and
 		// `anthropic` had native branches, everything else fell through to the
 		// OpenAI-compatible path. `8gent` is deliberately NOT native-Ollama here

@@ -43,6 +43,7 @@ import { type ModelFetchTimers, modelFetch } from "./model-fetch";
 import { OutputCapError, type TextToolReply } from "./text-tool-client";
 import type { TextTool } from "./text-tool-loop";
 import { type ParsedToolCall, type ToolSpec, escapeControlCharsInStrings } from "./text-tools";
+import { endpointFor, wireShapeFor } from "./wire-shape";
 
 /** Per-provider OpenAI-compatible chat-completions endpoints for text tools. */
 export const TEXT_TOOL_ENDPOINTS: Record<string, string> = {
@@ -65,11 +66,12 @@ export const TEXT_TOOL_ENDPOINTS: Record<string, string> = {
  *   - already full     ".../chat/completions"  -> unchanged
  * Pure and deterministic.
  */
-export function toChatCompletionsEndpoint(base: string): string {
+export function toChatCompletionsEndpoint(base: string, providerName = ""): string {
 	const trimmed = base.trim().replace(/\/+$/, "");
-	if (/\/chat\/completions$/.test(trimmed)) return trimmed;
-	if (/\/v1$/.test(trimmed)) return `${trimmed}/chat/completions`;
-	return `${trimmed}/v1/chat/completions`;
+	// The shape comes from the resolver, not from an assumption. A base URL on an /anthropic path
+	// must never receive an OpenAI path appended - that pairing is HTTP 404, and it was.
+	const shape = wireShapeFor({ name: providerName, baseUrl: trimmed });
+	return shape === "anthropic" ? endpointFor("anthropic", trimmed) : endpointFor("openai", trimmed);
 }
 
 /**
@@ -87,6 +89,15 @@ export function toOpenAiV1Base(base: string): string {
 		.trim()
 		.replace(/\/+$/, "")
 		.replace(/\/chat\/completions$/, "");
+	// An /anthropic base is not an OpenAI base with a /v1 root, and returning it as one is how the
+	// caller ended up appending /chat/completions to it. Say so instead: the caller must use the
+	// Messages shape, and a thrown error names the bug better than a 404 three layers down.
+	if (/\/anthropic(\/|$)/.test(trimmed)) {
+		throw new Error(
+			`toOpenAiV1Base was given an /anthropic base (${trimmed}). That endpoint serves the Messages ` +
+				"API; use the anthropic shape (endpointFor) instead of the OpenAI one.",
+		);
+	}
 	if (/\/v1$/.test(trimmed)) return trimmed;
 	return `${trimmed}/v1`;
 }
@@ -98,7 +109,7 @@ export function toOpenAiV1Base(base: string): string {
  * otherwise the per-provider default applies, falling back to LM Studio's.
  */
 export function resolveTextToolEndpoint(provider: string, baseUrl?: string): string {
-	if (baseUrl && baseUrl.trim()) return toChatCompletionsEndpoint(baseUrl);
+	if (baseUrl && baseUrl.trim()) return toChatCompletionsEndpoint(baseUrl, provider);
 	// Ollama honours the standard env vars (#3076). Without this the TUI sent
 	// every step to localhost:11434 even with OLLAMA_HOST pointing elsewhere.
 	if (provider === "ollama") return toChatCompletionsEndpoint(resolveOllamaBaseUrl());
