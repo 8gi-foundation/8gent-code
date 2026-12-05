@@ -331,6 +331,7 @@ import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { isShellToolName } from "../permissions/shell-tools";
 import { scrub } from "./secret-scanner";
 import { UsageLedger } from "./usage-ledger";
+import { minimalPrompt } from "./prompts/minimal-prompt";
 
 /** One warning per process for a bad EIGHT_BROWSER_PROFILE (#3622). */
 let browserProfileWarned = false;
@@ -1109,9 +1110,16 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// capabilities they do not have - drowning their own persona + honesty rules
 		// and producing rigid "PLAN: 1. 2. 3." replies with fake shell blocks. Table
 		// sessions therefore use their supplied prompt VERBATIM.
-		const systemPromptFull = isVerbatimScope(this.config.agentScope)
-			? basePrompt + languageInstruction
-			: basePrompt + userContextBlock + personalityBlock + orchestratorBlock + languageInstruction;
+		// ARM B1 (FREEHAND-CARD.md, PLAN-A-vs-B1.md): the same agent with the doctrine removed. The
+		// shipped prompt is 3,103 words; this flag replaces the whole four-block assembly with a
+		// runtime-only description, so the system prompt is the ONLY variable between arms.
+		// Default behaviour is untouched: a flag, not a fork.
+		const minimalPromptOn = (process.env.EIGHT_MINIMAL_PROMPT ?? "").trim() === "1";
+		const systemPromptFull = minimalPromptOn
+			? minimalPrompt({ cwd: this.config.workingDirectory, model: this.config.model })
+			: isVerbatimScope(this.config.agentScope)
+				? basePrompt + languageInstruction
+				: basePrompt + userContextBlock + personalityBlock + orchestratorBlock + languageInstruction;
 		// TurnJournal (#2470): hash the system prompt once at boot, stamp every
 		// TurnRecord with it. Avoids re-hashing per turn for large prompts.
 		this.turnJournal = new TurnJournal(this.sessionId);
