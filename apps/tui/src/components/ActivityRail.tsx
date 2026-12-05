@@ -206,7 +206,7 @@ export function railSpareRows(
 		(2 + p.providers.length + asked) +
 		memory +
 		(2 + p.agents.length) +
-		(p.bodyParts ? 2 + 3 : 0);
+		(bodyPartsShown(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
 
@@ -304,6 +304,16 @@ const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }
 	{ key: "eyes", label: "eyes" },
 	{ key: "handeyes", label: "handeyes" },
 ];
+
+/**
+ * The BODY block earns its rows only when a part is on or running. All three
+ * disabled is the default on a machine without cliclick or the AX bridge, and
+ * three hollow rings tell the user nothing they can act on from the rail.
+ */
+export function bodyPartsShown(bodyParts: BodyPartsRow | undefined): boolean {
+	if (!bodyParts) return false;
+	return BODY_PART_LABELS.some(({ key }) => bodyParts[key] !== "disabled");
+}
 
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
 	if (!memory) return false;
@@ -474,7 +484,7 @@ export function ActivityRail({
 				))}
 			</RailSection>
 
-			{bodyParts ? (
+			{bodyParts && bodyPartsShown(bodyParts) ? (
 				<RailSection title="BODY">
 					{BODY_PART_LABELS.map(({ key, label }) => {
 						const state = bodyParts[key];
