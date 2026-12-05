@@ -437,6 +437,24 @@ export function withPromptImage(
  * "false" forces it off. Built on the pure needsTextTools gate so the single
  * source of truth for the native-vs-text decision stays in packages/ai.
  */
+/**
+ * The base URL createModel should receive, for the shape this provider actually speaks.
+ *
+ * An /anthropic endpoint is not an OpenAI base: the OpenAI path appends /chat/completions to it and
+ * gets a 404. Rather than silently rewriting someone's endpoint into a different shape, this returns
+ * the base that belongs to the resolved shape and refuses when the two disagree - a named error at
+ * construction beats a 404 three layers down.
+ */
+function openAiBaseForShape(baseUrl: string, providerName: string): string {
+	const { wireShapeFor, mismatchMessage } = require("../ai/wire-shape") as typeof import("../ai/wire-shape");
+	const shape = wireShapeFor({ name: providerName, baseUrl });
+	const problem = mismatchMessage({ name: providerName, baseUrl }, shape);
+	if (problem) throw new Error(problem);
+	// anthropic and ollama bases are passed through unchanged: createModel is only asked for the
+	// OpenAI shape, so a non-OpenAI provider must not reach it with a fabricated /v1.
+	return shape === "openai" ? toOpenAiV1Base(baseUrl) : baseUrl.replace(/\/+$/, "");
+}
+
 export function shouldUseTextTools(providerName: string, scoped = false): boolean {
 	// An edit scope (allowedPaths) is enforced only by the text-path executor
 	// (ToolExecutor). The native AI SDK tools share one process-wide context, so
@@ -3379,7 +3397,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			name: this.config.runtime as ProviderName,
 			model: this.config.model,
 			apiKey: this.config.apiKey,
-			baseURL: this.config.baseUrl ? toOpenAiV1Base(this.config.baseUrl) : undefined,
+			// The base URL for the SHAPE this provider speaks, not the OpenAI one by default. An
+			// /anthropic base was being handed to createModel as an OpenAI base, and the OpenAI path
+			// appended /chat/completions to it - 404 with a correct key, model and endpoint
+			// (MINIMAX-404.md). wireShapeFor is the one place that decides.
+			baseURL: this.config.baseUrl
+				? openAiBaseForShape(this.config.baseUrl, this.config.runtime as string)
+				: undefined,
 		};
 		this.turnProvider = providerConfig;
 
@@ -5170,7 +5194,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			name: this.config.runtime as ProviderName,
 			model: this.config.model,
 			apiKey: this.config.apiKey,
-			baseURL: this.config.baseUrl ? toOpenAiV1Base(this.config.baseUrl) : undefined,
+			// The base URL for the SHAPE this provider speaks, not the OpenAI one by default. An
+			// /anthropic base was being handed to createModel as an OpenAI base, and the OpenAI path
+			// appended /chat/completions to it - 404 with a correct key, model and endpoint
+			// (MINIMAX-404.md). wireShapeFor is the one place that decides.
+			baseURL: this.config.baseUrl
+				? openAiBaseForShape(this.config.baseUrl, this.config.runtime as string)
+				: undefined,
 		};
 		const pass = await compactHistoryNow({
 			engine: this.compaction,
