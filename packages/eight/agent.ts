@@ -2671,10 +2671,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					content: flavoredContent,
 					// Real accumulated usage from the endpoint (zeros only when the
 					// endpoint reported none) - see #2805.
+					// From the ledger, which counts every call including out-of-band ones. The old
+					// fields came from usageTotals, which is only populated on the text-tool path -
+					// so a native-path turn recorded a near-zero that looked like a measurement.
 					tokens: {
-						in: usageTotals.promptTokens,
-						out: usageTotals.completionTokens,
-						total: usageTotals.totalTokens,
+						in: this.usage.totals().promptTokens,
+						out: this.usage.totals().completionTokens,
+						total: this.usage.totals().totalTokens,
 					},
 				},
 				latencyMs: Date.now() - chatStartTime,
@@ -4750,10 +4753,20 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					toolCalls: [],
 					modelOutput: {
 						content: flavoredContent,
-						tokens: { in: 0, out: 0, total: totalTokensUsed },
+						// This site hardcoded in:0/out:0, which is why a third of all records had a
+						// total that disagreed with their own parts. The ledger has the real split.
+						tokens: {
+							in: this.usage.totals().promptTokens,
+							out: this.usage.totals().completionTokens,
+							total: this.usage.totals().totalTokens,
+						},
 					},
 					latencyMs: Date.now() - chatStartTime,
 					status: "ok",
+					// The first pass wired two of three write sites and missed this one - the site a
+					// successful native-path turn actually uses. A record without the model cannot be
+					// reproduced, which is the whole reason the field exists.
+					...this.modelIdentity(),
 				});
 			} catch {
 				/* journal is best-effort; never break the turn */
