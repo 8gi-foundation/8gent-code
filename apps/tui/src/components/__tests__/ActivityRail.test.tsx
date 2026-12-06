@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { Text } from "ink";
+import { Text, renderToString } from "ink";
 import React from "react";
 import { getProviderManager } from "../../../../../packages/providers/index.js";
 import { bodyPartForToolName, detectDefaultBodyPartsState } from "../../hooks/useBodyParts.js";
@@ -96,6 +96,16 @@ describe("ActivityRail", () => {
 		expect(typeof ActivityRail).toBe("function");
 	});
 
+	test("carries no 8GENT ACTIVITY heading: the column opens on its first section", () => {
+		const out = renderToString(<ActivityRail {...baseProps} />, { columns: 34 });
+		expect(out).not.toContain("8GENT ACTIVITY");
+		const firstRow = out
+			.split("\n")
+			.map((line) => line.replace(/[│]/g, "").trim())
+			.find((line) => line.length > 0);
+		expect(firstRow).toBe("TASKS");
+	});
+
 	test("top-level Box is 34 cols wide with single border", () => {
 		const rendered = render(baseProps);
 		const props = rendered.props as {
@@ -180,7 +190,8 @@ describe("ActivityRail", () => {
 				...props,
 				bodyParts: { hands: "idle", eyes: "idle", handeyes: "disabled" },
 			});
-			expect(blocks.length).toBeGreaterThanOrEqual(7);
+			// Six sections: TASKS, TOOLS, PROVIDERS, MEMORY, 8GENTS, BODY (no column heading).
+			expect(blocks.length).toBeGreaterThanOrEqual(6);
 			for (const block of blocks) {
 				expect(block.props.flexShrink).toBe(0);
 			}

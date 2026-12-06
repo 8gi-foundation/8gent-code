@@ -1,8 +1,8 @@
 /**
  * ActivityRail - fixed-width right column for the three-zone TUI shell.
  *
- * Surfaces the agent's live ops in five stacked sections:
- *   - 8GENT ACTIVITY heading
+ * Surfaces the agent's live ops in five stacked sections (no column heading,
+ * the header already names the product):
  *   - Active Tasks with progress bars
  *   - Tools status (read/patch/test/verify with state glyphs)
  *   - Providers (the configured route, its real failover hop, and a
@@ -362,17 +362,9 @@ export function ActivityRail({
 			borderBottom={false}
 			borderColor={t.frame}
 			paddingX={1}
-			// The heading sits on the NOW strip's text row, not its top edge.
-			paddingTop={1}
 			flexDirection="column"
 			overflow="hidden"
 		>
-			<Box flexShrink={0}>
-				<Text color={t.heading} bold>
-					8GENT ACTIVITY
-				</Text>
-			</Box>
-
 			<RailSection title="TASKS">
 				{tasks.length === 0 ? (
 					<Box flexShrink={0}>

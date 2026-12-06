@@ -46,9 +46,8 @@ const draw = (p: Partial<ActivityRailProps>) =>
 	renderToString(<ActivityRail {...props} {...p} />, { columns: 34 });
 
 describe("side panel LOOPS block", () => {
-	test("shows the top five by urgency under 8GENT ACTIVITY on a tall terminal", () => {
+	test("shows the top five by urgency on a tall terminal", () => {
 		const out = draw({ height: 72, loopRows: loops });
-		expect(out).toContain("8GENT ACTIVITY");
 		expect(out).toContain("LOOPS");
 		expect(out.indexOf("LOOPS")).toBeGreaterThan(out.indexOf("8GENTS"));
 		for (const n of ["disk prune", "builder 1", "reviewer", "merge queue", "release"])
