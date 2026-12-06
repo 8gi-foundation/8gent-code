@@ -125,6 +125,56 @@ function firstLine(text: string): string {
  * list is worse than a short one: it reports failures for modules that are fine and hides the ones that
  * are not.
  */
+/**
+ * Modules whose consumer is NOT bun, so a bun-only probe answers the wrong question.
+ *
+ * `packages/terminal-tab/pty-bridge.cjs` loads node-pty under Node (whichever `find-node.ts` picks), and
+ * `scripts/preflight-native-deps.sh` already probes both for that reason. A doctor that probed bun alone would
+ * say "pass" on a machine where terminal tabs cannot start.
+ */
+export const DUAL_RUNTIME: ReadonlySet<string> = new Set(["node-pty"]);
+
+/**
+ * Combine two probes for the same module: the stricter verdict wins, and a runtime that cannot be asked is
+ * named rather than treated as agreement.
+ *
+ * Failing under either runtime is a failure, because either one is a consumer. A missing second runtime is not
+ * a failure - it is a caveat, because "could not ask" must never read as "fine".
+ */
+export function dualRuntimeProbe(
+	primary: ModuleReport,
+	secondary: { runtime: string; probe: Probe } | null,
+): { report: ModuleReport; caveat?: string } {
+	if (!secondary) {
+		return { report: primary, caveat: undefined };
+	}
+	const { runtime, probe } = secondary;
+	if (primary.status === "absent") {
+		// not installed at all, so which runtime would have loaded it is moot. ModuleReport carries the state in
+		// , not in a  flag - reading the wrong field made this branch always true.
+		return { report: primary, caveat: undefined };
+	}
+	let second: { present: boolean; version?: string; error?: string };
+	try {
+		second = probe(primary.name);
+	} catch (err) {
+		second = { present: true, error: (err as Required<{ message?: string }>)?.message ?? String(err) };
+	}
+	if (!second.present) {
+		return { report: primary, caveat: `not installed for ${runtime} either` };
+	}
+	if (second.error) {
+		return {
+			report: {
+				name: primary.name,
+				status: "unloadable",
+				detail: `loads under the primary runtime but not under ${runtime}: ${firstLine(second.error)}`,
+			},
+		};
+	}
+	return { report: primary, caveat: `loads under ${runtime} too` };
+}
+
 export const KNOWN_NATIVE: readonly string[] = [
 	"better-sqlite3",
 	"sharp",

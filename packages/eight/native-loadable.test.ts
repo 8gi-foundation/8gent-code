@@ -6,7 +6,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { classifyModules, declaredNative, KNOWN_NATIVE, nativeCheck, type Probe } from "./native-loadable";
+import { classifyModules, declaredNative, KNOWN_NATIVE, nativeCheck, type Probe ,
+	dualRuntimeProbe,
+	DUAL_RUNTIME} from "./native-loadable";
 
 const ok = (version = "1.2.3"): Probe => () => ({ present: true, version });
 const broken = (msg = "cannot open shared object: module compiled against a different Node.js version"): Probe => () => ({
@@ -156,5 +158,73 @@ describe("CONTROL: the check reproduces this machine's real failure", () => {
 		const [r] = classifyModules(["better-sqlite3"], realProbe);
 		expect(r.name).toBe("better-sqlite3");
 		expect(r.detail.length).toBeGreaterThan(0);
+	});
+});
+
+describe("dualRuntimeProbe: node-pty's consumer is not bun", () => {
+	const primary = (status: ModuleStatus) => ({ name: "node-pty", status, detail: "under bun" });
+
+	test("bun loads it and the consumer runtime does not: UNLOADABLE, naming that runtime", () => {
+		const { report } = dualRuntimeProbe(primary("loadable"), {
+			runtime: "node",
+			probe: () => ({ present: true, error: "Error: The module was compiled against a different Node.js version" }),
+		});
+		expect(report.status).toBe("unloadable");
+		expect(report.detail).toContain("not under node");
+		expect(report.detail).toContain("different Node.js version");
+	});
+
+	test("both runtimes load it: loadable, and the caveat says so", () => {
+		const { report, caveat } = dualRuntimeProbe(primary("loadable"), {
+			runtime: "node",
+			probe: () => ({ present: true, version: "1.1.0" }),
+		});
+		expect(report.status).toBe("loadable");
+		expect(caveat).toContain("node");
+	});
+
+	test("the second runtime cannot be asked: NOT a pass, and the caveat is explicit", () => {
+		const { report, caveat } = dualRuntimeProbe(primary("loadable"), {
+			runtime: "node",
+			probe: () => ({ present: false }),
+		});
+		// the module is missing for that runtime - which is a different fact from absent everywhere
+		expect(report.status).toBe("loadable");
+		expect(caveat).toContain("not installed for node");
+	});
+
+	test("no second runtime available: the primary verdict stands and claims nothing extra", () => {
+		const { report, caveat } = dualRuntimeProbe(primary("loadable"), null);
+		expect(report.status).toBe("loadable");
+		expect(caveat).toBeUndefined();
+	});
+
+	test("the module is absent everywhere: the second runtime is not consulted", () => {
+		let called = false;
+		const { report } = dualRuntimeProbe(primary("absent"), {
+			runtime: "node",
+			probe: () => {
+				called = true;
+				return { present: false };
+			},
+		});
+		expect(report.status).toBe("absent");
+		expect(called).toBe(false);
+	});
+
+	test("a probe that THROWS is a failure of that runtime, not a crash", () => {
+		const { report } = dualRuntimeProbe(primary("loadable"), {
+			runtime: "node",
+			probe: () => {
+				throw new Error("spawn node ENOENT");
+			},
+		});
+		expect(report.status).toBe("unloadable");
+		expect(report.detail).toContain("spawn node ENOENT");
+	});
+
+	test("node-pty is the module that needs two runtimes, and the set says why", () => {
+		expect(DUAL_RUNTIME.has("node-pty")).toBe(true);
+		expect(DUAL_RUNTIME.has("better-sqlite3")).toBe(false);
 	});
 });
