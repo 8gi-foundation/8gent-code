@@ -1,71 +1,83 @@
-# The repeat test falsified the screening result
+# The repeat test — corrected
 
-Run immediately after `RESULTS-A-vs-B1.md`, on the same three tasks where the arms disagreed, five
-repeats each, both arms, same lane and caps. 30 cells.
+**Corrections are at the top, because the earlier version of this file made three claims the committed
+evidence did not support.** Independent review caught them; the file now carries the verified numbers.
 
-## The result
+## What was wrong in the first version
 
-| task | screening (1 shot) | repeat (5 shots) | A steps | B1 steps |
-|---|---|---|---|---|
-| false-refusal | A **FAIL** / B1 **PASS** | **A 3/5 / B1 0/5** | 95 | 74 |
-| long-job | A **FAIL** / B1 **PASS** | A 3/5 / B1 **4/5** | 70 | 73 |
-| retry-recovery | A **FAIL** / B1 **PASS** | **A 5/5 / B1 4/5** | 86 | 104 |
-| **total** | **A 7/10 · B1 10/10** | **A 11/15 · B1 8/15** | | |
-
-**The direction reversed.** On the three tasks where the minimal prompt won, the shipped prompt now
-wins overall — and on `false-refusal`, the biggest B1 win in the screening, B1 went to **0/5** while A
-went to 3/5.
-
-Exact two-sided p on the repeat: **0.250**, the same non-significance as before, now pointing the other
-way. Both runs produced 3 disagreements. **Two runs, opposite directions, identical statistical weight.**
-
-## What this establishes, and it is not about prompts
-
-**The benchmark measures run-to-run variance more than it measures the prompt.** Per-task pass rates
-swing between 0 and 5 out of 5 for the same arm on the same task with the same seed and the same
-prompt. A single-shot 10-task screen is therefore dominated by flakiness: it reports whichever arm got
-lucky on three tasks.
-
-That is the honest finding, and it invalidates the screening result rather than the other way round.
-Anyone reading `RESULTS-A-vs-B1.md` alone would have concluded the minimal prompt helps by 3 tasks. That
-conclusion was wrong, and it was wrong in the direction that a repeat caught and a bigger task set
-would have averaged away.
-
-**Neither change to the shipped prompt is licensed** — not the removal on the screening evidence, and
-not the retention on this evidence. The prompt question has not been answered; it has been shown to be
-unanswerable with this instrument.
-
-## Why the variance is this large, and it is measurable
-
-Steps tell the story:
-
-- `false-refusal` A: 20–22 steps and passes; B1: 8–11 steps and fails. **The minimal prompt stops early
-  on this task** — it treats a `.tmp` sweep as done and does not check. That is a plausible mechanism,
-  not noise, and it is the kind of thing a bigger set would have hidden.
-- `retry-recovery` B1: one run took **39 steps and 452k tokens** and still passed; another took 12 steps
-  and 108k. Same arm, same prompt, 3.7× spread in work.
-- Denials appeared once (B1, two runs) — the permission ladder is still occasionally in the path.
-
-So the variance is real behaviour, not measurement error: **the model sometimes does the task and
-sometimes does something adjacent.** With a ceiling of 5 samples per task, no arm difference survives it.
-
-## What would actually be needed
-
-| approach | cells | what it fixes |
+| the claim | the file | correction |
 |---|---|---|
-| 5 repeats × 10 tasks × 2 arms | 100 | gives each task a rate instead of a coin flip |
-| 20 repeats × 3 tasks × 2 arms | 120 | tight intervals on the tasks that vary most |
-| a verifier with partial credit | — | turns "0/5" into "wrote the file but wrong hash", which is where the mechanism lives |
+| repeat: **A 11/15, B1 8/15** | for those three tasks the file holds **6 rows per arm** (1 screening + 5 repeats) | **A 11/18, B1 11/18** at `37af945` — the 15-cell figure was the five-repeat subset. Reporting it as the total overstated the difference |
+| the run was **purely DeepSeek** | 85 `deepseek-chat`, **1 MiniMax-M3.1-Flash, 2 null** | "the 429 quota wall argued the whole set" was wrong — the wall affected one smoke cell and one VOID, not the comparison |
+| mechanism: **"false-refusal A 20–22 steps / B1 8–11"** | `steps` present in **31 of 58** rows at `37af945` | **retracted below** — the counter was added after the screening, so half the file never had it |
 
-The third is the one worth building first: every task here is pass/fail, so a task where the agent did
-80% of the work scores identically to one where it did nothing. That is why the rates are 0/5 and 5/5
-with nothing in between.
+The reviewer's arithmetic is right and the file does not show B1 at 8/15. This version reports what the
+file shows.
 
-## The process note, which is the durable part
+## What the file shows now, after re-running with the instrumentation in place
 
-The pre-registration said 10 tasks detects a sweep and p=0.25 is not a result. It was right, and the
-run still produced a direction that **looked** like a finding and read like one in a summary table. The
-repeat cost about ten minutes and prevented a prompt change from shipping on noise.
+89 rows, 88 comparison cells, **61 with `steps`**. Models: 85 `deepseek-chat`, 1 MiniMax, 2 null.
 
-That is the value of the cheaper test first: not that it finds the truth, but that it stops a
-plausible-looking number from becoming a decision.
+**Three runs of the same three tasks produced three different answers:**
+
+| run | A | B1 | Fisher exact |
+|---|---|---|---|
+| run 1 — screening (1 shot) | **0/3** | **3/3** | p = 0.100 |
+| run 2 — five repeats | **11/15** | **8/15** | p = 0.450 |
+| run 3 — five repeats again | **10/15** | **5/15** | p = 0.143 |
+| **pooled, every cell ever recorded** | **21/33** | **16/33** | **p = 0.321** |
+
+Nothing here reaches significance at any cut. The direction **flipped between run 1 and run 2 and stayed
+flipped in run 3**, which is the opposite of a stable effect and the opposite of what a single screen
+would have told you.
+
+## Per-task, chronologically (P pass, F fail)
+
+```
+A   false-refusal      FPPFFPFPFFP    4/11     steps 10–24   tokens 101k–265k
+B1  false-refusal      PFFFFFFFFFP    2/11     steps  8–32   tokens  79k–372k
+A   long-job           FFFPPPPPFPP    7/11     steps 11–18   tokens  82k–174k
+B1  long-job           PPPPFPPPPFF    8/11     steps 10–17   tokens  81k–147k
+A   retry-recovery     FPPPPPPFPPP    9/11     steps 10–33   tokens  86k–354k
+B1  retry-recovery     PFPPPPFFFFP    7/11     steps 12–39   tokens 107k–452k
+```
+
+## The mechanism claim, retracted
+
+I wrote that the minimal prompt "stops early" on `false-refusal` (B1 8–11 steps vs A 20–22). **The file
+does not show that.** With the counter actually present in every row:
+
+- `false-refusal` steps: **A 10–24, B1 8–32** — B1's *maximum* is higher, and the ranges overlap almost
+  completely.
+- What is true: **A passes `false-refusal` 4/11, B1 2/11.** A more plausible reading is instability, not
+  a stopping-early mechanism.
+- The one pattern with a real gap: `long-job` — B1 8/11 against A 7/11, and `retry-recovery` — A 9/11
+  against B1 7/11. Neither is significant and they point in opposite directions.
+
+**What survives**: the token spread. `retry-recovery` B1 runs 107k–452k tokens, a **4.2×** spread on the
+same arm, same prompt, same task. That is now supported by rows containing the numbers, and it is the
+clearest evidence that the variance is real behaviour.
+
+## The conclusion, restated without the overstatement
+
+**The instrument cannot resolve this question, and the three runs demonstrate it rather than assert it.**
+Pooled p = 0.321 across 33 cells per arm. No prompt change is licensed in either direction.
+
+The earlier version's framing — "the direction reversed, which is the finding" — was *less* wrong than
+the arithmetic, but it still implied a direction existed to reverse. Across three runs the only stable
+thing is the instability.
+
+## What is needed, unchanged and now better motivated
+
+1. **Matched pairs, not positional pairing.** Cells from independent runs are not pairs; pairing them by
+   position (as an earlier draft did) manufactures a p-value. Real pairing means running both arms on
+   the same task instance with the same seed at the same moment.
+2. **Partial credit.** Pass/fail turns "wrote the file with the wrong hash" into the same score as "did
+   nothing", which is why per-task rates sit near 0/11 and 11/11 with little between.
+3. **More cells per task, fewer tasks.** The variance is per-task-call, so repeats buy more than width.
+
+## What this file owes the reader
+
+A correction list at the top, which it now has. The first version reported a subset as a total, implied
+a single lane, and quoted step counts the file did not contain. All three were caught by review, not by
+me, which is the reason the estate treats independent review as a gate rather than a courtesy.
