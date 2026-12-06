@@ -25,7 +25,7 @@
  */
 
 import { existsSync as fileExists } from "node:fs";
-import { classifyModules, declaredNative, nativeCheck } from "./native-loadable";
+import { classifyModules, declaredNative, dualRuntimeProbe, DUAL_RUNTIME, nativeCheck } from "./native-loadable";
 
 import { existsSync } from "node:fs";
 import { hostPosture, postureCheck, type Posture } from "./host-posture";
@@ -330,7 +330,7 @@ export async function environmentChecks(
 		}
 
 		const declared = declaredNative(optional, workspaceDeps);
-		const reports = classifyModules(declared, (name) => {
+		const bunProbe = (name: string) => {
 			const dir = `${cwd ?? "."}/node_modules/${name}`;
 			if (!fileExists(dir)) return { present: false };
 			try {
@@ -345,8 +345,45 @@ export async function environmentChecks(
 			} catch (err) {
 				return { present: true, error: (err as Error)?.message ?? String(err) };
 			}
+		};
+
+		const reports = classifyModules(declared, bunProbe);
+
+		// node-pty's consumer is not bun: packages/terminal-tab/pty-bridge.cjs loads it under whichever Node
+		// find-node.ts picks. Probe that runtime too and let the stricter verdict win, so the doctor cannot say
+		// green about a module the terminal cannot load.
+		const nodeOnPath = (() => {
+			try {
+				return run("command -v node").trim() || null;
+			} catch {
+				return null;
+			}
+		})();
+		const merged = reports.map((r) => {
+			if (!DUAL_RUNTIME.has(r.name)) return r;
+			if (!nodeOnPath) {
+				// "could not ask" must never read as "fine"
+				return {
+					...r,
+					detail: `${r.detail} (node not on PATH, so the runtime the terminal uses was not checked)`,
+				};
+			}
+			const { report, caveat } = dualRuntimeProbe(r, {
+				runtime: `node (${nodeOnPath})`,
+				probe: (name: string) => {
+					const dir = `${cwd ?? "."}/node_modules/${name}`;
+					try {
+						run(`node -e 'require(${JSON.stringify(dir)})'`);
+						return { present: true };
+					} catch (err) {
+						return { present: true, error: (err as Error)?.message ?? String(err) };
+					}
+				},
+			});
+			// say which answer came from which runtime: a pass that does not show what was asked is a claim
+			return caveat ? { ...report, detail: report.detail + ", " + caveat } : report;
 		});
-		const verdict = nativeCheck(reports);
+		const verdict = nativeCheck(merged);
 		// name the runtime: "unloadable" without one is ambiguous between bun and node
 		checks.push({ name: "native", pass: verdict.pass, detail: `${verdict.detail} [probed under bun]` });
 	}
