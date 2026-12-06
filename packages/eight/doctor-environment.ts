@@ -24,6 +24,9 @@
  *      doctor nobody runs.
  */
 
+import { existsSync as fileExists } from "node:fs";
+import { classifyModules, declaredNative, nativeCheck } from "./native-loadable";
+
 import { existsSync } from "node:fs";
 import { hostPosture, postureCheck, type Posture } from "./host-posture";
 
@@ -36,7 +39,7 @@ function safeExists(path: string): boolean {
 	}
 }
 
-export type EnvCheckName = "workspace" | "forge" | "tools" | "curl" | "gh" | "privilege";
+export type EnvCheckName = "workspace" | "forge" | "tools" | "curl" | "gh" | "privilege" | "native";
 
 export type EnvCheck = {
 	name: EnvCheckName;
@@ -300,6 +303,54 @@ export async function environmentChecks(
 	// 5. Privilege: the one posture question an agent must answer about itself. A root-owned
 	// working tree breaks the next person's git - 115 of this estate's parity failures were
 	// that single fact wearing two costumes (80 + 35 'dubious ownership' refusals).
+	// The dependency graph promises native modules the runtime may not be able to load. `bun install`
+	// tolerates a failed optional build (exit 0) and the failure lands at the first require, often in a
+	// package with no manifest of its own. The doctor states it instead.
+	{
+		const rootManifest = cwd ? `${cwd}/package.json` : "package.json";
+		const readJson = (p: string): Record<string, unknown> => {
+			try {
+				return JSON.parse(run(`cat ${JSON.stringify(p)}`)) as Record<string, unknown>;
+			} catch {
+				return {};
+			}
+		};
+		const root = readJson(rootManifest);
+		const optional = (root.optionalDependencies as Record<string, string> | undefined) ?? {};
+		const workspaceDeps: Record<string, string>[] = [];
+		try {
+			const dirs = run(`ls -d ${JSON.stringify(cwd ?? ".")}/packages/*/package.json`).split("\n").filter(Boolean);
+			for (const p of dirs.slice(0, 200)) {
+				const d = readJson(p) as { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
+				if (d.dependencies) workspaceDeps.push(d.dependencies);
+				if (d.optionalDependencies) workspaceDeps.push(d.optionalDependencies);
+			}
+		} catch {
+			/* no packages/ directory: the root manifest is all there is */
+		}
+
+		const declared = declaredNative(optional, workspaceDeps);
+		const reports = classifyModules(declared, (name) => {
+			const dir = `${cwd ?? "."}/node_modules/${name}`;
+			if (!fileExists(dir)) return { present: false };
+			try {
+				const pkg = JSON.parse(run(`cat ${JSON.stringify(`${dir}/package.json`)}`)) as { version?: string };
+				// Probe with the runtime this process is running in. Using a different one makes the doctor
+				// and the tests disagree about the same module - which they did: bun 1.4.3 loads these and
+				// node 24.21.0 does not, because they were built against an older ABI.
+				// single-quoted JS: JSON.stringify emits double quotes, and nesting them inside double quotes
+				// made the shell parse `bun -e require(` plus stray tokens - the module was never tested.
+				run(`bun -e 'require(${JSON.stringify(dir)})'`);
+				return { present: true, version: pkg.version };
+			} catch (err) {
+				return { present: true, error: (err as Error)?.message ?? String(err) };
+			}
+		});
+		const verdict = nativeCheck(reports);
+		// name the runtime: "unloadable" without one is ambiguous between bun and node
+		checks.push({ name: "native", pass: verdict.pass, detail: `${verdict.detail} [probed under bun]` });
+	}
+
 	checks.push(
 		postureCheck(
 			deps.posture ??
