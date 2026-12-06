@@ -66,7 +66,7 @@ afterEach(() => {
 async function mount(props: Partial<React.ComponentProps<typeof CommandInput>>) {
 	const stdout = makeStdout();
 	instance = render(
-		<CommandInput onSubmit={() => {}} showAnimations={false} {...props} />,
+		<CommandInput onSubmit={() => {}} isProcessing={false} showAnimations={false} {...props} />,
 		{
 			stdin: new FakeStdin() as unknown as NodeJS.ReadStream,
 			stdout: stdout as unknown as NodeJS.WriteStream,
@@ -86,7 +86,6 @@ describe("mid-turn processing line", () => {
 			isProcessing: true,
 			stepCount: 2,
 			toolCount: 3,
-			totalTokens: 71000,
 		});
 		await waitFor(() => frame().includes("Reasoning"), "processing line");
 		expect(frame()).toContain("step 2");
