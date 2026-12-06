@@ -166,6 +166,28 @@ describe("ActivityRail", () => {
 		}
 	});
 
+	test("BODY section is hidden while every body part is disabled (default session)", () => {
+		const top = expand(
+			render({
+				...baseProps,
+				bodyParts: { hands: "disabled", eyes: "disabled", handeyes: "disabled" },
+			}),
+		);
+		const texts = flatten(top).map((el) => el.props.children);
+		expect(texts).not.toContain("BODY");
+	});
+
+	test("BODY section shows once any body part is on", () => {
+		const top = expand(
+			render({
+				...baseProps,
+				bodyParts: { hands: "idle", eyes: "disabled", handeyes: "disabled" },
+			}),
+		);
+		const texts = flatten(top).map((el) => el.props.children);
+		expect(texts).toContain("BODY");
+	});
+
 	test("body-parts mixed-state render is stable", () => {
 		const rendered = render({
 			...baseProps,

@@ -206,7 +206,7 @@ export function railSpareRows(
 		(2 + p.providers.length + asked) +
 		memory +
 		(2 + p.agents.length) +
-		(p.bodyParts ? 2 + 3 : 0);
+		(bodyPartsShown(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
 
@@ -304,6 +304,16 @@ const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }
 	{ key: "eyes", label: "eyes" },
 	{ key: "handeyes", label: "handeyes" },
 ];
+
+/**
+ * The BODY section appears only once a part is on. On a default session all
+ * three rows are hollow rings, which is noise on the rail: the section comes
+ * back the moment hands, eyes or handeyes is enabled.
+ */
+export function bodyPartsShown(bodyParts: BodyPartsRow | undefined): bodyParts is BodyPartsRow {
+	if (!bodyParts) return false;
+	return BODY_PART_LABELS.some(({ key }) => bodyParts[key] !== "disabled");
+}
 
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
 	if (!memory) return false;
@@ -474,7 +484,7 @@ export function ActivityRail({
 				))}
 			</RailSection>
 
-			{bodyParts ? (
+			{bodyPartsShown(bodyParts) ? (
 				<RailSection title="BODY">
 					{BODY_PART_LABELS.map(({ key, label }) => {
 						const state = bodyParts[key];
