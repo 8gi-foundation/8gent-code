@@ -31,6 +31,7 @@ import { Box, Text } from "ink";
 import React from "react";
 import { queuedToolCount } from "../lib/activity-rail-derivation.js";
 import type { LoopRow } from "../lib/control-state.js";
+import { bodyPartsShowable } from "../hooks/useBodyParts.js";
 import { askedNote } from "../lib/model-truth.js";
 import { t } from "../theme.js";
 import { LoopsBlock } from "./LoopsBlock.js";
@@ -206,7 +207,7 @@ export function railSpareRows(
 		(2 + p.providers.length + asked) +
 		memory +
 		(2 + p.agents.length) +
-		(p.bodyParts ? 2 + 3 : 0);
+		(p.bodyParts && bodyPartsShowable(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
 
@@ -474,7 +475,7 @@ export function ActivityRail({
 				))}
 			</RailSection>
 
-			{bodyParts ? (
+			{bodyParts && bodyPartsShowable(bodyParts) ? (
 				<RailSection title="BODY">
 					{BODY_PART_LABELS.map(({ key, label }) => {
 						const state = bodyParts[key];

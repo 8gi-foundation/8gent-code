@@ -37,6 +37,15 @@ export interface BodyPartsState {
 	handeyes: BodyPartState;
 }
 
+/**
+ * Whether the BODY rail section has anything to say. With neither cliclick
+ * nor the AX bridge installed every part is "disabled", and three permanently
+ * greyed rows only nag. The section appears once any part is usable.
+ */
+export function bodyPartsShowable(state: BodyPartsState): boolean {
+	return state.hands !== "disabled" || state.eyes !== "disabled" || state.handeyes !== "disabled";
+}
+
 const PULSE_FLASH_MS = 150;
 
 function hasCliclick(): boolean {
