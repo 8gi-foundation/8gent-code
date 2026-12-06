@@ -60,7 +60,6 @@ interface CommandInputProps {
 	activeTool?: string | null;
 	stepCount?: number;
 	toolCount?: number;
-	totalTokens?: number;
 	// Ghost suggestion options
 	isGitRepo?: boolean;
 	currentBranch?: string | null;
@@ -207,7 +206,6 @@ export function CommandInput({
 	activeTool = null,
 	stepCount = 0,
 	toolCount = 0,
-	totalTokens = 0,
 	isGitRepo = false,
 	currentBranch = null,
 	planNextStep = null,
@@ -640,7 +638,7 @@ export function CommandInput({
 				const stats = [];
 				if (stepCount > 0) stats.push(`step ${stepCount}`);
 				if (toolCount > 0) stats.push(`${toolCount} tool${toolCount > 1 ? "s" : ""}`);
-				if (totalTokens > 0) stats.push(`${(totalTokens / 1000).toFixed(1)}k tok`);
+				// The token total stays on the NOW strip alone: one number, one format.
 
 				return { label, stats };
 			})()

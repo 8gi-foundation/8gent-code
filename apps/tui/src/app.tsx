@@ -9467,7 +9467,6 @@ export function App({
 									activeTool={activeTool}
 									stepCount={stepCount}
 									toolCount={toolCount}
-									totalTokens={totalTokens}
 									isGitRepo={isGitRepo}
 									currentBranch={currentBranch}
 									planNextStep={planNextStep}
