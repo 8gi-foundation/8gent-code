@@ -159,7 +159,7 @@ describe("HeaderBar", () => {
 				for (const permMode of ["ask", "infinite"]) {
 					const props0 = { ...live, approvalPending, micOn, permMode };
 					// 50 is the floor: the compact pill (22) plus every chip
-					// ("ASK  INFINITE  ● MIC" and the margin, 26) is 48 columns.
+					// ("ASK  ● MIC" and the margin) is well inside 50.
 					for (let width = 50; width <= 200; width++) {
 						expect(occupied({ ...props0, width })).toBeLessThanOrEqual(width);
 					}
@@ -217,14 +217,18 @@ describe("HeaderBar", () => {
 		expect(statusClusterWidth(live)).toBe(0);
 	});
 
-	test("chips show only while they apply, in priority order ASK > INFINITE > MIC (#3238)", () => {
+	test("chips show only while they apply, in priority order ASK > MIC (#3238)", () => {
 		expect(headerChips({ micOn: false, approvalPending: false, permMode: "ask" })).toEqual([]);
 		expect(headerChips({ micOn: false, approvalPending: false, permMode: "guarded" })).toEqual([]);
-		expect(headerChips({ micOn: true, approvalPending: true, permMode: "infinite" })).toEqual([
-			"ASK",
-			"INFINITE",
-			"● MIC",
-		]);
+		expect(headerChips({ micOn: true, approvalPending: true, permMode: "infinite" })).toEqual(["ASK", "● MIC"]);
+	});
+
+	test("Infinite is named once per tab, never in the header chips: tab tag and footer perm carry it", () => {
+		expect(headerChips({ micOn: false, approvalPending: false, permMode: "infinite" })).toEqual([]);
+		const out = stripVTControlCharacters(
+			renderToString(<HeaderBar {...live} width={160} permMode="infinite" />, { columns: 160 }),
+		);
+		expect(out).not.toContain("INFINITE");
 	});
 
 	for (const width of [80, 120, 160]) {
@@ -234,11 +238,12 @@ describe("HeaderBar", () => {
 				"\n",
 			);
 			expect(lines.length).toBe(3);
-			for (const chip of ["ASK", "INFINITE", "● MIC"]) {
+			for (const chip of ["ASK", "● MIC"]) {
 				expect(lines[1]).toContain(chip);
 				expect(lines[0]).not.toContain(chip);
 				expect(lines[2]).not.toContain(chip);
 			}
+			expect(lines[1]).not.toContain("INFINITE");
 			// The chips end two columns in from the edge, like the pill's text starts.
 			expect(lines[1].trimEnd().endsWith("● MIC")).toBe(true);
 			expect(cellWidth(lines[1].trimEnd())).toBe(width - 2);

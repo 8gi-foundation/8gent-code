@@ -297,9 +297,9 @@ describe("header chip (#3174)", () => {
 		/>
 	);
 
-	test("Infinite, and only Infinite, puts INFINITE in the header", async () => {
+	test("the header never names a mode: Infinite is the tab tag and footer perm only (#3238)", async () => {
 		for (const [mode, shows] of [
-			["infinite", true],
+			["infinite", false],
 			["guarded", false],
 			["plan", false],
 			["ask", false],
@@ -312,12 +312,12 @@ describe("header chip (#3174)", () => {
 		}
 	});
 
-	test("80 columns: the chip fits beside the branch, on the text row (#3238)", async () => {
+	test("80 columns: Infinite leaves the header row to the branch alone (#3238)", async () => {
 		const { frame } = mount(header("infinite", 80), 80);
 		await tick();
 		const lines = frame().split("\n");
-		expect(lines[1]).toContain("INFINITE");
 		expect(lines[1]).toContain("main");
+		expect(lines[1]).not.toContain("INFINITE");
 	});
 });
 
