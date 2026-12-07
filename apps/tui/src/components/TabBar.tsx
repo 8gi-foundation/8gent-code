@@ -428,8 +428,14 @@ export function TabBar({
 			const badge = tab.badge && tab.badge > 0 ? ` (${tab.badge})` : "";
 			const grouped = groups.some((g) => g.tabIds.includes(tab.id)) ? " +" : "";
 			const perm = permFor?.(tab.id);
+			// The focused Infinite tab is already named by the header chip and the footer
+			// perm segment, so its tag would be a third copy. Background tabs keep the tag:
+			// it is the only place their mode shows.
+			const repeatsHeader = tab.active && perm?.mode === "infinite";
 			const tag =
-				perm && (!compact || tab.active) ? permTabTag(perm, width >= TAB_TAG_WIDE_COLS) : "";
+				perm && !repeatsHeader && (!compact || tab.active)
+					? permTabTag(perm, width >= TAB_TAG_WIDE_COLS)
+					: "";
 			const frame = lampFrames[tab.id] ?? restFrame("idle");
 			const shape = compact
 				? tab.active

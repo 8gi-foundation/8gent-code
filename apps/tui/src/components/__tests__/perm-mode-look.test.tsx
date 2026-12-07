@@ -256,6 +256,18 @@ describe("tab tags (#3174)", () => {
 		expect(row).not.toContain("Engineer ·");
 	});
 
+	test("the focused Infinite tab carries no tag: the header chip and footer already name it", async () => {
+		const focused = TABS.map((t) => ({ ...t, active: t.id === "d" }));
+		const { frame } = mount(
+			<TabBar tabs={focused} onSwitch={() => {}} animate={false} permFor={(id) => MODES[id]} />,
+			160,
+		);
+		await tick();
+		const row = frame().split("\n")[0] ?? "";
+		expect(row).toContain("4] Research");
+		expect(row).not.toContain("Research · Infinite");
+	});
+
 	test("below 120 columns: one glyph (P, G, ∞)", async () => {
 		const { frame } = mount(
 			<TabBar tabs={TABS} onSwitch={() => {}} animate={false} permFor={(id) => MODES[id]} />,
