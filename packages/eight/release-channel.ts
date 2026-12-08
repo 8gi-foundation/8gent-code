@@ -72,7 +72,9 @@ export function parseManifest(text: string, platform: string): Manifest {
 		throw new Error(`manifest is not JSON: ${(err as Error).message}`);
 	}
 	const m = raw as { version?: unknown; artifacts?: unknown };
-	if (typeof m.version !== "string" || !/^\d+\.\d+\.\d+/.test(m.version)) {
+	// a channel may write "v0.10.7" while its pointer writes "0.10.7" - prime's does, and both are consistent channels
+	const normalised = typeof m.version === "string" ? m.version.replace(/^v/, "") : m.version;
+	if (typeof normalised !== "string" || !/^\d+\.\d+\.\d+/.test(normalised)) {
 		throw new Error(`manifest has no usable version: ${JSON.stringify(m.version)}`);
 	}
 	if (!Array.isArray(m.artifacts) || m.artifacts.length === 0) {
@@ -97,7 +99,7 @@ export function parseManifest(text: string, platform: string): Manifest {
 	if (!hit) {
 		throw new Error(`manifest has no artifact for ${platform} (has: ${artifacts.map((a) => a.platform).join(", ")})`);
 	}
-	return { version: m.version, artifacts };
+	return { version: normalised, artifacts };
 }
 
 /** Constant-ish comparison is overkill for a public hash, but the parse above already pins the shape. */

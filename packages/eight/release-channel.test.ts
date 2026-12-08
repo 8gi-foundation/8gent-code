@@ -121,6 +121,16 @@ describe("resolution, and the mirror behaviour that replaces a vendor", () => {
 		expect(e.message).toContain("Nothing was installed");
 	});
 
+	test("a manifest that writes v0.10.7 against a pointer of 0.10.7 resolves - prime's channel does exactly this", async () => {
+		const primeShaped = JSON.stringify({ version: "v0.10.7", artifacts: [{ platform: "linux-x64", file: "p.tar.gz", sha256: SHA }] });
+		const f = tableFetch({
+			"https://ours.example/stable": { status: 200, body: "0.10.7\n" },
+			"https://ours.example/stable.json": { status: 200, body: primeShaped },
+		});
+		const r = await resolveChannel({ bases: ["https://ours.example"], platform: "linux-x64", fetchImpl: f });
+		expect(r.version).toBe("0.10.7");
+	});
+
 	test("a pointer that disagrees with the manifest is a failure, not a preference", async () => {
 		const f = tableFetch({
 			"https://ours.example/stable": { status: 200, body: "0.20.50" },
