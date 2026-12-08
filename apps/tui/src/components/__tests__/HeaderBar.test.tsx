@@ -222,9 +222,17 @@ describe("HeaderBar", () => {
 		expect(headerChips({ micOn: false, approvalPending: false, permMode: "guarded" })).toEqual([]);
 		expect(headerChips({ micOn: true, approvalPending: true, permMode: "infinite" })).toEqual([
 			"ASK",
-			"INFINITE",
 			"● MIC",
 		]);
+	});
+
+	test("Infinite is named once in the chrome: the header never repeats it as a chip (#3174)", () => {
+		expect(headerChips({ micOn: false, approvalPending: false, permMode: "infinite" })).toEqual([]);
+		expect(statusClusterWidth({ ...live, permMode: "infinite" })).toBe(0);
+		const out = stripVTControlCharacters(
+			renderToString(<HeaderBar {...live} permMode="infinite" width={160} />, { columns: 160 }),
+		);
+		expect(out).not.toContain("INFINITE");
 	});
 
 	for (const width of [80, 120, 160]) {
@@ -234,7 +242,7 @@ describe("HeaderBar", () => {
 				"\n",
 			);
 			expect(lines.length).toBe(3);
-			for (const chip of ["ASK", "INFINITE", "● MIC"]) {
+			for (const chip of ["ASK", "● MIC"]) {
 				expect(lines[1]).toContain(chip);
 				expect(lines[0]).not.toContain(chip);
 				expect(lines[2]).not.toContain(chip);

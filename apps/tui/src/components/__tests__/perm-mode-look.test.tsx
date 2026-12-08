@@ -1,6 +1,6 @@
 /**
  * Permission modes, the rest of the look (#3174): the footer toast, tab tags,
- * the INFINITE header chip, the approval card reason and "held by parent".
+ * the approval card reason and "held by parent". Infinite is not a header chip (the footer and the tab name it).
  *
  * Every frame here is a REAL Ink render into an in-memory TTY of a fixed
  * width, read back as the text a person would see (ANSI stripped), so each
@@ -297,26 +297,21 @@ describe("header chip (#3174)", () => {
 		/>
 	);
 
-	test("Infinite, and only Infinite, puts INFINITE in the header", async () => {
-		for (const [mode, shows] of [
-			["infinite", true],
-			["guarded", false],
-			["plan", false],
-			["ask", false],
-		] as const) {
+	test("Infinite is named once: the header never shows INFINITE (the footer and tab name it)", async () => {
+		for (const mode of ["infinite", "guarded", "plan", "ask"] as const) {
 			const { frame } = mount(header(mode, 160), 160);
 			await tick();
-			expect(frame().includes("INFINITE")).toBe(shows);
+			expect(frame().includes("INFINITE")).toBe(false);
 			instance?.unmount();
 			instance = null;
 		}
 	});
 
-	test("80 columns: the chip fits beside the branch, on the text row (#3238)", async () => {
+	test("80 columns: Infinite leaves the header row to the branch alone (#3238)", async () => {
 		const { frame } = mount(header("infinite", 80), 80);
 		await tick();
 		const lines = frame().split("\n");
-		expect(lines[1]).toContain("INFINITE");
+		expect(lines[1]).not.toContain("INFINITE");
 		expect(lines[1]).toContain("main");
 	});
 });
