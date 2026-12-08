@@ -230,6 +230,23 @@ export async function runUpdateCommand(args: string[], deps: UpdateCliDeps): Pro
 	const arch = deps.arch ?? process.arch;
 	const fetchImpl = deps.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
 	const releasesUrl = env.EIGHT_RELEASES_URL || undefined;
+	// What do we have? Read it from disk before asking anyone else. The marker is prime's 52-byte idea (PR #53); when it
+	// is absent or corrupt this says so instead of restating the version baked into the binary.
+	try {
+		const { readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const { parseMarker, describeInstalled } = await import("./install-marker.ts");
+		const markerPath = join(env.EIGHT_HOME ?? deps.homeDir ?? process.env.HOME ?? ".", ".8gent", "install.json");
+		let text = "";
+		try {
+			text = readFileSync(markerPath, "utf8");
+		} catch {
+			text = "";
+		}
+		log(`  installed: ${describeInstalled(parseMarker(text))}`);
+	} catch {
+		/* the marker is a convenience; it must never stop an update */
+	}
 	log(`8gent v${deps.currentVersion}, ${describeChannel(detected)}.`);
 
 	const platformEarly = platform;
