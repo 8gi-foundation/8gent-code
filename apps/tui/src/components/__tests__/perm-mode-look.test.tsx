@@ -266,6 +266,25 @@ describe("tab tags (#3174)", () => {
 		expect(row).toContain("1] Orchestrator G   2] Engineer   3] QA P   4] Research ∞");
 	});
 
+	test("the focused Infinite tab carries no tag: the header and footer already name it", async () => {
+		const focused = [
+			tab("a", "Orchestrator", false),
+			tab("b", "Engineer", false),
+			tab("c", "QA", false),
+			tab("d", "Research", true),
+		];
+		const { frame } = mount(
+			<TabBar tabs={focused} onSwitch={() => {}} animate={false} permFor={(id) => MODES[id]} />,
+			160,
+		);
+		await tick();
+		const row = frame().split("\n")[0] ?? "";
+		expect(row).toContain("4] Research");
+		expect(row).not.toContain("Research · Infinite");
+		// Other tabs keep their tags: only the focused Infinite tag repeats the header and footer.
+		expect(row).toContain("1] Orchestrator · Guarded");
+	});
+
 	test("the underline covers the title only, never the tag", () => {
 		const line = layoutTabs([
 			{ num: "1] ", title: "Orchestrator", active: true, tag: " · Guarded" },
