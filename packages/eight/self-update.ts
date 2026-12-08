@@ -872,8 +872,20 @@ export function describeResult(r: SelfUpdateResult): string {
 			return `Not updating: the newest ${r.channel === "npm" ? "npm" : "release"} version is v${r.to}, lower than this v${r.from}. 8gent never installs an older version over a newer one.`;
 		case "source":
 			return r.message;
-		case "failed":
-			return `Update failed: ${r.message}`;
+		case "failed": {
+			// A message that already names an action is NOT a dead end - e.g. the npm channel's
+			// "npm exited 243. Try: npm install -g ... --prefix ...". Replacing that with a generic URL would be a
+			// regression, so only a message with no action becomes the plain line.
+			const reason = String(r.message ?? "").trim();
+			if (/\bTry:|--prefix\b/.test(reason)) return `Update failed: ${reason}`;
+			// One plain line: name every source, say nothing was installed, end with one action. The old line -
+			// "Update failed: GitHub releases answered 404" - named one vendor and told nobody what to do next.
+			const { updateFailureLine } = require("./update-failure.ts") as typeof import("./update-failure.ts");
+			const source = /npm/i.test(reason) ? "npm registry" : /github|releases?/i.test(reason) ? "GitHub releases" : r.channel;
+			return updateFailureLine([{ source, why: reason }], {
+				reinstallUrl: (process.env.EIGHT_REINSTALL_URL ?? "").trim() || undefined,
+			});
+		}
 	}
 }
 
