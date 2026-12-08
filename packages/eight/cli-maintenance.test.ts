@@ -168,7 +168,12 @@ describe("8gent update", () => {
 		const f = fakeFetch({ [RELEASES]: { status: 503, body: "down" } });
 		const { deps, lines } = binaryDeps(f);
 		expect(await runUpdateCommand([], deps)).toBe(1);
-		expect(lines.at(-1)).toContain("Update failed: GitHub releases answered 503");
+		// the contract, not the old punctuation: failed, names the source, carries the status, says nothing was installed
+		const last = String(lines.at(-1));
+		expect(last).toContain("Update failed:");
+		expect(last).toContain("GitHub releases");
+		expect(last).toContain("503");
+		expect(last).toContain("Nothing was installed");
 	});
 
 	test("EIGHT_RELEASES_URL that is not https is refused before any request", async () => {
