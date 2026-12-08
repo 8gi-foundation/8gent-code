@@ -21,6 +21,7 @@ import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { updateFailureLine } from "./update-failure.ts";
 
 export const NPM_PACKAGE = "@8gi-foundation/8gent-code";
 export const GITHUB_REPO = "8gi-foundation/8gent-code";
@@ -957,9 +958,6 @@ export function describeResult(r: SelfUpdateResult): string {
 			if (/\bTry:|--prefix\b/.test(reason)) return `Update failed: ${reason}`;
 			// One plain line: name every source, say nothing was installed, end with one action. The old line -
 			// "Update failed: GitHub releases answered 404" - named one vendor and told nobody what to do next.
-			const { updateFailureLine } = require("./update-failure.ts") as typeof import(
-				"./update-failure.ts",
-			);
 			const reinstallUrl = (process.env.EIGHT_REINSTALL_URL ?? "").trim() || undefined;
 			// When the caller knows every source it tried, name all of them - the channel and the mirror, not just
 			// whichever failed last.
