@@ -234,9 +234,9 @@ export async function runUpdateCommand(args: string[], deps: UpdateCliDeps): Pro
 	// is absent or corrupt this says so instead of restating the version baked into the binary.
 	try {
 		const { readFileSync } = await import("node:fs");
-		const { join } = await import("node:path");
 		const { parseMarker, describeInstalled } = await import("./install-marker.ts");
-		const markerPath = join(env.EIGHT_HOME ?? deps.homeDir ?? process.env.HOME ?? ".", ".8gent", "install.json");
+		const { installMarkerPath } = await import("./channel-update.ts");
+		const markerPath = installMarkerPath(env, deps.homeDir);
 		let text = "";
 		try {
 			text = readFileSync(markerPath, "utf8");
@@ -310,6 +310,7 @@ export async function runUpdateCommand(args: string[], deps: UpdateCliDeps): Pro
 	const result = await (deps.selfUpdate ?? runSelfUpdate)({
 		currentVersion: deps.currentVersion,
 		channel,
+		env,
 		execPath: deps.execPath,
 		platform,
 		arch,

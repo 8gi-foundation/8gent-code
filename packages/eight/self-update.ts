@@ -425,6 +425,8 @@ export function verifyMinisign(message: Uint8Array, sigFile: string, publicKey: 
 export interface SelfUpdateOptions {
 	currentVersion: string;
 	channel: InstallChannel;
+	/** Environment for the channel switch (EIGHT_DOWNLOAD_BASE); process.env when absent. */
+	env?: Record<string, string | undefined>;
 	/** The running executable (process.execPath); replaced on the binary channel. */
 	execPath: string;
 	platform?: string;
@@ -449,7 +451,13 @@ export type SelfUpdateResult =
 	| { status: "current"; version: string; channel: InstallChannel }
 	| { status: "refused-downgrade"; from: string; to: string; channel: InstallChannel }
 	| { status: "source"; message: string }
-	| { status: "failed"; message: string; channel: InstallChannel };
+	| {
+			status: "failed";
+			message: string;
+			channel: InstallChannel;
+			/** every source that was tried, when the caller knows them - so the one line names all of them */
+			attempts?: { source: string; why: string }[];
+	  };
 
 /**
  * The npm global prefix this 8gent was installed into, read from its own path
@@ -832,9 +840,78 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 		const names = binaryAssetNames(platform, arch);
 		if (names.length === 0)
 			return { status: "failed", channel: ch, message: `no 8gent binary for ${platform}/${arch}` };
-		const rel = await latestBinaryRelease(o.fetchImpl, names[0], o.releasesUrl);
-		if (!rel)
-			return { status: "failed", channel: ch, message: `no release carries ${names[0]} yet` };
+
+		// Our channel first, GitHub as the mirror. The channel is a set of static files on a host we control, so a
+		// vendor flag costs one mirror instead of every installed copy's ability to update - including its ability to
+		// take a security fix. It is switched on by EIGHT_DOWNLOAD_BASE because the default base is not pointed at our
+		// box yet, and an updater that waits on a dead host on every run helps nobody.
+		const attempts: { source: string; why: string }[] = [];
+		const {
+			channelAttempts,
+			channelBasesFor,
+			channelPlatformKey,
+			installMarkerPath,
+			markerForUpdate,
+			stageFromChannel,
+			writeInstallMarker,
+		} = await import("./channel-update.ts");
+		const bases = channelBasesFor(o.env ?? process.env);
+		const key = bases.length > 0 ? channelPlatformKey(platform, arch) : null;
+		if (bases.length > 0 && key) {
+			try {
+				const res = await stageFromChannel({
+					bases,
+					platform: key,
+					currentVersion: o.currentVersion,
+					destDir: resolve(o.execPath, ".."),
+					fetchImpl: o.fetchImpl,
+					fetchBytes: async (url: string) => {
+						const r = await o.fetchImpl(url, { headers: { "user-agent": "8gent-self-update" } });
+						return { ok: r.ok, status: r.status, arrayBuffer: () => r.arrayBuffer() };
+					},
+					writeFile: (p, bytes) => writeFileSync(p, bytes, { mode: 0o755 }),
+				});
+				if (res.status === "current")
+					return { status: "current", version: res.version, channel: ch };
+				const cd = decideUpdate(o.currentVersion, res.version);
+				if (cd.action !== "update") {
+					rmSync(res.stagedPath, { force: true });
+					if (cd.action === "current")
+						return { status: "current", version: cd.version, channel: ch };
+					return { status: "refused-downgrade", from: cd.from, to: cd.to, channel: ch };
+				}
+				o.log(`Latest version: v${res.version} (release channel).`);
+				swapInto(res.stagedPath, o.execPath, platform);
+				try {
+					writeInstallMarker(
+						installMarkerPath(o.env ?? process.env),
+						markerForUpdate(o.currentVersion, res.version),
+					);
+				} catch {
+					/* the marker is a convenience; it must never break an update that already succeeded */
+				}
+				return { status: "updated", from: o.currentVersion, to: res.version, channel: ch };
+			} catch (err) {
+				attempts.push(...channelAttempts(err, bases));
+			}
+		}
+
+		let rel: ReleaseBinary | null = null;
+		let githubProblem = "";
+		try {
+			rel = await latestBinaryRelease(o.fetchImpl, names[0], o.releasesUrl);
+		} catch (err) {
+			githubProblem = err instanceof Error ? err.message : String(err);
+		}
+		if (!rel) {
+			if (githubProblem) attempts.push({ source: "GitHub releases", why: githubProblem });
+			return {
+				status: "failed",
+				channel: ch,
+				message: githubProblem || `no release carries ${names[0]} yet`,
+				attempts,
+			};
+		}
 		if (rel.skippedNewer)
 			o.log(
 				`v${rel.skippedNewer} is published but has no ${names[0]} yet; using v${rel.version}, the newest release that does.`,
@@ -880,11 +957,20 @@ export function describeResult(r: SelfUpdateResult): string {
 			if (/\bTry:|--prefix\b/.test(reason)) return `Update failed: ${reason}`;
 			// One plain line: name every source, say nothing was installed, end with one action. The old line -
 			// "Update failed: GitHub releases answered 404" - named one vendor and told nobody what to do next.
-			const { updateFailureLine } = require("./update-failure.ts") as typeof import("./update-failure.ts");
-			const source = /npm/i.test(reason) ? "npm registry" : /github|releases?/i.test(reason) ? "GitHub releases" : r.channel;
-			return updateFailureLine([{ source, why: reason }], {
-				reinstallUrl: (process.env.EIGHT_REINSTALL_URL ?? "").trim() || undefined,
-			});
+			const { updateFailureLine } = require("./update-failure.ts") as typeof import(
+				"./update-failure.ts",
+			);
+			const reinstallUrl = (process.env.EIGHT_REINSTALL_URL ?? "").trim() || undefined;
+			// When the caller knows every source it tried, name all of them - the channel and the mirror, not just
+			// whichever failed last.
+			if (r.attempts && r.attempts.length > 0)
+				return updateFailureLine(r.attempts, { reinstallUrl });
+			const source = /npm/i.test(reason)
+				? "npm registry"
+				: /github|releases?/i.test(reason)
+					? "GitHub releases"
+					: r.channel;
+			return updateFailureLine([{ source, why: reason }], { reinstallUrl });
 		}
 	}
 }
