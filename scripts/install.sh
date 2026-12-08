@@ -12,9 +12,19 @@
 # newest published release from github.com/<repo>/releases/latest instead and
 # checks each file it needs exists there. EIGHT_VERSION skips the list entirely.
 #
+# Our own server comes first: it serves the release as static files
+# (EIGHT_DOWNLOAD_BASE, default https://downloads.8gi.org/8gent), so a fresh
+# install does not need GitHub at all. It names the version in <base>/stable,
+# lists the artifacts with their SHA256 in <base>/stable.json and serves them
+# under <base>/releases/v<version>/. When that server cannot deliver a
+# verified artifact, the GitHub path below takes over. A SHA256 that does not
+# match is the one failure that never falls back: an artifact that does not
+# match its manifest is never installed.
+#
 # Trust chain, in order; any failure stops the install with nothing changed:
 #   1. Only https, only github.com release downloads, and redirects only to
-#      GitHub's download hosts (curl: --proto =https, every hop checked).
+#      GitHub's download hosts (curl: --proto =https, every hop checked). The
+#      own server is ours (https, or http://127.0.0.1 for tests).
 #   2. SHA256SUMS is signed with the release signing key embedded below
 #      (minisign). Once a key is embedded the signature is REQUIRED: it is
 #      checked with `minisign` from PATH, or else with minisign 0.12 downloaded
@@ -26,11 +36,16 @@
 #   4. The binary's SHA256 must match SHA256SUMS, and its own --version must
 #      name the release, before it replaces anything.
 #
+# From our own server the manifest's SHA256 is the anchor (the server is
+# ours), and SHA256SUMS is checked too when the channel has one. The release
+# signature and the GitHub attestation cover the GitHub path only.
+#
 # Settings (environment variables, all optional):
 #   EIGHT_VERSION           install this version (0.20.0 or v0.20.0) instead of the newest; no API call
 #   EIGHT_INSTALL_DIR       where the binary goes (default: $HOME/.local/bin)
 #   EIGHT_REPO              GitHub owner/repo (default: 8gi-foundation/8gent-code)
 #   EIGHT_RELEASES_URL      the releases list (https, or http://127.0.0.1 for tests)
+#   EIGHT_DOWNLOAD_BASE     our own download server (default: https://downloads.8gi.org/8gent)
 #   EIGHT_ALLOW_UNVERIFIED  1 = continue when a release key exists but no minisign can run
 #   EIGHT_INSTALL_DEBUG     1 = print what was detected (OS, libc, asset, install dir) and carry on
 #   EIGHT_ANDROID_FORCE     1 = on Android/Termux, use the glibc binary path instead of npm (glibc-runner setups). If the plain binary cannot start, it runs through glibc-runner (grun) when present, else proot-distro ubuntu (asks before installing it; default No, refused when unattended)
@@ -57,6 +72,9 @@ MINISIGN_VERSION="0.12"
 MINISIGN_LINUX_SHA256="9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73"
 MINISIGN_MACOS_SHA256="89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63"
 
+# Our own download server, asked before GitHub.
+EIGHT_DOWNLOAD_BASE_DEFAULT="https://downloads.8gi.org/8gent"
+
 say() { printf '%s\n' "$*"; }
 warn() { printf '8gent install: warning: %s\n' "$*" >&2; }
 die() {
@@ -69,9 +87,14 @@ host_of() { printf '%s' "$1" | sed -E 's#^[a-zA-Z]+://([^/:?#]+).*#\1#'; }
 is_local_url() { case "$1" in http://127.0.0.1:* | http://127.0.0.1/*) return 0 ;; *) return 1 ;; esac; }
 
 # url_allowed URL KIND: KIND is "list", "asset", "verifier" (the pinned
-# minisign download), "hop" (a redirect target) or "verifier-hop".
+# minisign download), "hop" (a redirect target), "verifier-hop" or "channel"
+# (our own server, and "channel-hop" for its redirect targets).
 url_allowed() {
 	case "$2" in
+		channel | channel-hop)
+			channel_allowed "$1"
+			return
+			;;
 		verifier)
 			if [ "$LOCAL" = 1 ] && is_local_url "$1"; then return 0; fi
 			case "$1" in "https://github.com/jedisct1/minisign/releases/download/"*) return 0 ;; *) return 1 ;; esac
@@ -104,13 +127,26 @@ url_allowed_remote() {
 	return 1
 }
 
+# fetch_die MSG: a URL the installer may not use. On the GitHub path that
+# stops the install; on the channel path it only means the channel cannot be
+# used, and the installer falls back to GitHub.
+fetch_die() {
+	if [ "${FETCH_STRICT:-1}" = 1 ]; then
+		die "$1"
+	fi
+	FETCH_STATUS="refused"
+}
+
 # fetch URL OUTFILE KIND: download, checking the URL and every redirect hop.
 # Redirects are never followed by the tool itself: each hop is checked here.
 fetch() {
 	url="$1"
-	url_allowed "$url" "$3" || die "refusing to download from ${url}"
+	url_allowed "$url" "$3" || { fetch_die "refusing to download from ${url}"; return 1; }
 	hopkind=hop
-	[ "$3" = verifier ] && hopkind=verifier-hop
+	case "$3" in
+		verifier) hopkind=verifier-hop ;;
+		channel) hopkind=channel-hop ;;
+	esac
 	if is_local_url "$url"; then proto="=http,https"; else proto="=https"; fi
 	hops=0
 	while :; do
@@ -140,8 +176,8 @@ fetch() {
 			200) return 0 ;;
 			301 | 302 | 303 | 307 | 308)
 				hops=$((hops + 1))
-				[ "$hops" -le 5 ] || die "too many redirects for $1"
-				url_allowed "$next" "$hopkind" || die "refusing a redirect to ${next}"
+				[ "$hops" -le 5 ] || { fetch_die "too many redirects for $1"; return 1; }
+				url_allowed "$next" "$hopkind" || { fetch_die "refusing a redirect to ${next}"; return 1; }
 				url="$next"
 				if is_local_url "$url"; then proto="=http,https"; else proto="=https"; fi
 				;;
@@ -522,8 +558,155 @@ url_for() {
 		grep -F "/releases/download/$2/$3" | grep -E "/$3\$" | head -n 1
 }
 
+# --- our own server (the release channel) -----------------------------------
+# The channel serves a release as static files:
+#   <base>/stable                       the current version, one line
+#   <base>/stable.json                  the manifest: the version and, per
+#                                       platform, the artifact's file name
+#                                       and SHA256
+#   <base>/releases/v<version>/<file>   the artifact
+#   <base>/releases/v<version>/SHA256SUMS   the checksums, when they are there
+# GitHub stays the backup: when the channel cannot deliver a verified
+# artifact the installer falls back to the GitHub path. A SHA256 that does not
+# match is the one failure that never falls back: an artifact that does not
+# match its manifest is never installed.
+
+# channel_base_url: where our own server lives. A local test run uses the
+# channel only when EIGHT_DOWNLOAD_BASE says where it is, so the tests never
+# reach the network.
+channel_base_url() {
+	if [ -n "${EIGHT_DOWNLOAD_BASE:-}" ]; then
+		printf '%s' "${EIGHT_DOWNLOAD_BASE%/}"
+		return 0
+	fi
+	if [ "$LOCAL" = 1 ]; then
+		return 1
+	fi
+	printf '%s' "$EIGHT_DOWNLOAD_BASE_DEFAULT"
+}
+
+# channel_allowed URL: our own server answers over https; a local test
+# server may answer on 127.0.0.1.
+channel_allowed() {
+	case "$1" in
+		https://*) return 0 ;;
+		http://127.0.0.1:* | http://127.0.0.1/*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+# fetch_channel URL OUTFILE: like fetch, but the channel never stops the
+# install: a URL it may not use is a channel that cannot be used, not a failed
+# install.
+fetch_channel() {
+	FETCH_STRICT=0
+	if fetch "$1" "$2" channel; then
+		FETCH_STRICT=1
+		return 0
+	fi
+	FETCH_STRICT=1
+	return 1
+}
+
+# manifest_version FILE: the version the manifest names, or nothing.
+manifest_version() {
+	tr -d '\r\n' <"$1" |
+		grep -oE '"version"[ 	]*:[ 	]*"[^"]*"' | head -n 1 |
+		sed 's/^"version"[ 	]*:[ 	]*"//; s/"$//'
+}
+
+# manifest_artifact FILE PLATFORM: set MAN_FILE (the artifact's file name)
+# and MAN_SHA (its SHA256) from the manifest FILE. Returns 1 when the
+# manifest does not carry that platform, or carries something unusable.
+manifest_artifact() {
+	MAN_FILE=""
+	MAN_SHA=""
+	flat="$(tr -d '\r\n' <"$1")"
+	entry="$(printf '%s' "$flat" | grep -oE '\{[^{}]*\}' | grep -E "\"platform\"[ 	]*:[ 	]*\"$2\"" | head -n 1)"
+	if [ -z "$entry" ]; then
+		# A manifest may also map the platform to its entry: "linux-x64": {...}
+		entry="$(printf '%s' "$flat" | grep -oE "\"$2\"[ 	]*:[ 	]*\{[^{}]*\}" | head -n 1)"
+	fi
+	[ -n "$entry" ] || return 1
+	MAN_FILE="$(printf '%s' "$entry" | sed -n 's/.*"file"[ 	]*:[ 	]*"\([^"]*\)".*/\1/p')"
+	MAN_SHA="$(printf '%s' "$entry" | sed -n 's/.*"sha256"[ 	]*:[ 	]*"\([^"]*\)".*/\1/p' | tr 'A-F' 'a-f')"
+	[ -n "$MAN_FILE" ] && [ -n "$MAN_SHA" ] || return 1
+	# A file name is a name, never a path.
+	case "$MAN_FILE" in
+		*[!A-Za-z0-9._-]* | .*) return 1 ;;
+	esac
+	printf '%s' "$MAN_SHA" | grep -Eq '^[0-9a-fA-F]{64}$' || return 1
+	return 0
+}
+
+# channel_try: our own server first. On success sets CHANNEL_VERSION and
+# leaves the verified artifact in TMP, and returns 0.
+# Returns 1 when the channel cannot deliver a verified artifact, so the
+# installer falls back to GitHub. A SHA256 that does not match dies: an
+# artifact that does not match its manifest is never installed, and is never
+# quietly replaced by another download.
+channel_try() {
+	CHANNEL_VERSION=""
+	CHANNEL_BASE="$(channel_base_url)" || return 1
+	[ -n "$CHANNEL_BASE" ] || return 1
+	if ! channel_allowed "${CHANNEL_BASE}/"; then
+		warn "EIGHT_DOWNLOAD_BASE must be https (or http://127.0.0.1 for tests); using the GitHub releases instead"
+		return 1
+	fi
+	if ! channel_download; then
+		say "8gent install: ${CHANNEL_BASE} did not answer with a usable release; using the GitHub releases instead."
+		return 1
+	fi
+	return 0
+}
+
+# channel_download: read the channel and leave the verified artifact in TMP.
+# Returns 1 when the channel cannot deliver one.
+channel_download() {
+	# The version our own server serves.
+	if [ -n "$WANT" ]; then
+		chver="$WANT"
+	else
+		fetch_channel "${CHANNEL_BASE}/stable" "$TMP/channel-stable" || return 1
+		chver="$(tr -d '\r\n' <"$TMP/channel-stable" | head -n 1 | tr -d '[:space:]')"
+	fi
+	valid_semver "$chver" || return 1
+	# The manifest: the artifacts and their SHA256.
+	fetch_channel "${CHANNEL_BASE}/stable.json" "$TMP/channel-manifest.json" || return 1
+	chman="$TMP/channel-manifest.json"
+	chver_manifest="$(manifest_version "$chman")"
+	if [ -n "$WANT" ] && [ "$chver_manifest" != "$WANT" ]; then
+		# A pinned version has its own manifest.
+		if fetch_channel "${CHANNEL_BASE}/releases/v${WANT}/release.json" "$TMP/channel-release.json"; then
+			chman="$TMP/channel-release.json"
+			chver_manifest="$(manifest_version "$chman")"
+		else
+			chver_manifest=""
+		fi
+	fi
+	[ "$chver_manifest" = "$chver" ] || return 1
+	manifest_artifact "$chman" "$PLATFORM" || return 1
+	# The artifact itself.
+	fetch_channel "${CHANNEL_BASE}/releases/v${chver}/${MAN_FILE}" "$TMP/$ASSET" || return 1
+	chgot="$(sha256_of "$TMP/$ASSET")"
+	if [ "$chgot" != "$MAN_SHA" ]; then
+		die "checksum mismatch for ${MAN_FILE} from ${CHANNEL_BASE} (expected ${MAN_SHA}, got ${chgot}); nothing installed"
+	fi
+	# The checksums, when the channel has them, must agree with the manifest.
+	if fetch_channel "${CHANNEL_BASE}/releases/v${chver}/SHA256SUMS" "$TMP/channel-SHA256SUMS"; then
+		chexpected="$(awk -v f="$MAN_FILE" '$2 == f || $2 == "*" f {print $1}' "$TMP/channel-SHA256SUMS" | head -n 1 | tr 'A-F' 'a-f')"
+		if [ -n "$chexpected" ] && [ "$chexpected" != "$chgot" ]; then
+			die "checksum mismatch for ${MAN_FILE}: ${CHANNEL_BASE}/releases/v${chver}/SHA256SUMS says ${chexpected}, the manifest says ${MAN_SHA}; nothing installed"
+		fi
+	fi
+	CHANNEL_VERSION="$chver"
+	say "8gent v${chver} is on ${CHANNEL_BASE}; its SHA256 matches the manifest."
+	return 0
+}
+
 main() {
 	set -eu
+	FETCH_STRICT=1
 	REPO="${EIGHT_REPO:-8gi-foundation/8gent-code}"
 	RELEASES_URL="${EIGHT_RELEASES_URL:-https://api.github.com/repos/${REPO}/releases?per_page=100}"
 	INSTALL_DIR="${EIGHT_INSTALL_DIR:-${HOME}/.local/bin}"
@@ -589,6 +772,8 @@ main() {
 		libc=musl
 	fi
 	ASSET="8gent-${os}-${arch}"
+	# The platform name our own server knows this machine by.
+	PLATFORM="${os}-${arch}"
 	# Bionic cannot run the glibc binary: Termux installs the release's npm package.
 	# (proot-distro userlands answer as glibc Linux and never reach this.)
 	NPM_PATH=0
@@ -608,6 +793,7 @@ main() {
 		say "  install dir     : ${INSTALL_DIR}"
 		say "  fetch tools     : curl=$(command -v curl >/dev/null 2>&1 && echo yes || echo no) wget=$(command -v wget >/dev/null 2>&1 && echo yes || echo no)"
 		say "  releases url    : $(printf '%s' "$RELEASES_URL" | sed -E 's#^([a-zA-Z]+://)[^/@]*@#\1#; s#\?.*$#?...#')"
+		say "  download base   : $(channel_base_url 2>/dev/null || echo 'off (EIGHT_DOWNLOAD_BASE unset)')"
 	fi
 
 	# Termux's default is the npm package. With EIGHT_ANDROID_FORCE=1 the plain binary is
@@ -632,11 +818,26 @@ main() {
 	trap 'rm -rf "$TMP"' EXIT
 	trap 'exit 130' INT TERM
 
+	# Our own server first: it serves the release as static files, so a fresh
+	# install does not need the GitHub API at all. When it cannot deliver a
+	# verified artifact, the GitHub path below takes over.
+	CHANNEL_OK=0
+	CHANNEL_BASE=""
+	CHANNEL_VERSION=""
+	if [ "$NPM_PATH" = 0 ]; then
+		if channel_try; then
+			CHANNEL_OK=1
+		fi
+	fi
+
 	# Which release. EIGHT_VERSION needs no list at all. Otherwise the API list
 	# (newest vX.Y.Z carrying this asset); when the API is rate limited or down,
 	# the releases page names the newest published release instead.
 	NOAPI=0
-	if [ -n "$WANT" ]; then
+	if [ "$CHANNEL_OK" = 1 ]; then
+		# Our own server named the version and holds the artifact.
+		VERSION="$CHANNEL_VERSION"
+	elif [ -n "$WANT" ]; then
 		valid_semver "$WANT" || die "EIGHT_VERSION must look like 0.20.0 or v0.20.0, got: $(printf '%s' "${EIGHT_VERSION}" | head -c 80)"
 		NOAPI=1
 		VERSION="$WANT"
@@ -656,20 +857,22 @@ main() {
 	fi
 	TAG="v${VERSION}"
 
-	if [ "$NPM_PATH" = 1 ]; then
-		# Termux installs the release's npm package, not the binary.
-		ASSET="8gi-foundation-8gent-code-${VERSION}.tgz"
-	fi
-	if ! release_asset "$ASSET"; then
-		if [ -n "$WANT" ]; then
-			die "release v${WANT} has no ${ASSET} (see https://github.com/${REPO}/releases)"
-		elif [ "$NOAPI" = 1 ]; then
-			die "the newest release v${VERSION} has no ${ASSET}; set EIGHT_VERSION=X.Y.Z to install a release that has one (see https://github.com/${REPO}/releases)"
-		else
-			die "release v${VERSION} has no ${ASSET} (see https://github.com/${REPO}/releases)"
+	if [ "$CHANNEL_OK" != 1 ]; then
+		if [ "$NPM_PATH" = 1 ]; then
+			# Termux installs the release's npm package, not the binary.
+			ASSET="8gi-foundation-8gent-code-${VERSION}.tgz"
 		fi
+		if ! release_asset "$ASSET"; then
+			if [ -n "$WANT" ]; then
+				die "release v${WANT} has no ${ASSET} (see https://github.com/${REPO}/releases)"
+			elif [ "$NOAPI" = 1 ]; then
+				die "the newest release v${VERSION} has no ${ASSET}; set EIGHT_VERSION=X.Y.Z to install a release that has one (see https://github.com/${REPO}/releases)"
+			else
+				die "release v${VERSION} has no ${ASSET} (see https://github.com/${REPO}/releases)"
+			fi
+		fi
+		URL="$AURL"
 	fi
-	URL="$AURL"
 
 	TARGET="${INSTALL_DIR}/8gent"
 	CURRENT="$(installed_version "$TARGET")"
@@ -683,38 +886,40 @@ main() {
 		exit 0
 	fi
 
-	release_asset SHA256SUMS || die "release v${VERSION} has no SHA256SUMS; refusing an unverified binary"
-	SUMS_URL="$AURL"
-	fetch "$SUMS_URL" "$TMP/SHA256SUMS" asset || die "could not download SHA256SUMS for v${VERSION}"
+	if [ "$CHANNEL_OK" != 1 ]; then
+		release_asset SHA256SUMS || die "release v${VERSION} has no SHA256SUMS; refusing an unverified binary"
+		SUMS_URL="$AURL"
+		fetch "$SUMS_URL" "$TMP/SHA256SUMS" asset || die "could not download SHA256SUMS for v${VERSION}"
 
-	if [ -n "$KEY" ]; then
-		release_asset SHA256SUMS.minisig || die "release v${VERSION} has no SHA256SUMS.minisig; refusing unsigned checksums"
-		SIG_URL="$AURL"
-		fetch "$SIG_URL" "$TMP/SHA256SUMS.minisig" asset || die "could not download SHA256SUMS.minisig for v${VERSION}"
-		find_minisign
-		if [ -n "$MS_BIN" ]; then
-			"$MS_BIN" -q -V -m "$TMP/SHA256SUMS" -x "$TMP/SHA256SUMS.minisig" -P "$KEY" >/dev/null 2>&1 ||
-				die "SHA256SUMS for v${VERSION} does not carry a valid release signature; nothing installed"
-			say "Release signature on SHA256SUMS: verified."
-		elif [ "${EIGHT_ALLOW_UNVERIFIED:-}" = 1 ]; then
-			warn "the release signature was NOT checked (no minisign for this machine), as EIGHT_ALLOW_UNVERIFIED=1 asked."
+		if [ -n "$KEY" ]; then
+			release_asset SHA256SUMS.minisig || die "release v${VERSION} has no SHA256SUMS.minisig; refusing unsigned checksums"
+			SIG_URL="$AURL"
+			fetch "$SIG_URL" "$TMP/SHA256SUMS.minisig" asset || die "could not download SHA256SUMS.minisig for v${VERSION}"
+			find_minisign
+			if [ -n "$MS_BIN" ]; then
+				"$MS_BIN" -q -V -m "$TMP/SHA256SUMS" -x "$TMP/SHA256SUMS.minisig" -P "$KEY" >/dev/null 2>&1 ||
+					die "SHA256SUMS for v${VERSION} does not carry a valid release signature; nothing installed"
+				say "Release signature on SHA256SUMS: verified."
+			elif [ "${EIGHT_ALLOW_UNVERIFIED:-}" = 1 ]; then
+				warn "the release signature was NOT checked (no minisign for this machine), as EIGHT_ALLOW_UNVERIFIED=1 asked."
+			else
+				die "cannot check the release signature: install minisign (https://jedisct1.github.io/minisign/) and run this again, or set EIGHT_ALLOW_UNVERIFIED=1 to skip it"
+			fi
 		else
-			die "cannot check the release signature: install minisign (https://jedisct1.github.io/minisign/) and run this again, or set EIGHT_ALLOW_UNVERIFIED=1 to skip it"
+			if [ "$NPM_PATH" = 1 ]; then
+				warn "this release has no signing key yet; only the SHA256 checksum of the package is checked (no GitHub attestation covers the npm package)."
+			else
+				warn "this release has no signing key yet; only the SHA256 checksum (and the GitHub attestation, if gh is signed in) is checked."
+			fi
 		fi
-	else
-		if [ "$NPM_PATH" = 1 ]; then
-			warn "this release has no signing key yet; only the SHA256 checksum of the package is checked (no GitHub attestation covers the npm package)."
-		else
-			warn "this release has no signing key yet; only the SHA256 checksum (and the GitHub attestation, if gh is signed in) is checked."
-		fi
+
+		say "Downloading 8gent v${VERSION} (${ASSET})..."
+		fetch "$URL" "$TMP/$ASSET" asset || die "download failed: ${URL}"
+		expected="$(awk -v f="$ASSET" '$2 == f || $2 == "*" f {print $1}' "$TMP/SHA256SUMS" | head -n 1)"
+		[ -n "$expected" ] || die "SHA256SUMS for v${VERSION} does not list ${ASSET}; refusing an unverified binary"
+		actual="$(sha256_of "$TMP/$ASSET")"
+		[ "$expected" = "$actual" ] || die "checksum mismatch for ${ASSET} (expected ${expected}, got ${actual}); nothing installed"
 	fi
-
-	say "Downloading 8gent v${VERSION} (${ASSET})..."
-	fetch "$URL" "$TMP/$ASSET" asset || die "download failed: ${URL}"
-	expected="$(awk -v f="$ASSET" '$2 == f || $2 == "*" f {print $1}' "$TMP/SHA256SUMS" | head -n 1)"
-	[ -n "$expected" ] || die "SHA256SUMS for v${VERSION} does not list ${ASSET}; refusing an unverified binary"
-	actual="$(sha256_of "$TMP/$ASSET")"
-	[ "$expected" = "$actual" ] || die "checksum mismatch for ${ASSET} (expected ${expected}, got ${actual}); nothing installed"
 
 	if [ "$NPM_PATH" = 1 ]; then
 		ensure_node
@@ -724,7 +929,9 @@ main() {
 		return 0
 	fi
 
-	if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+	# The GitHub build attestation covers the GitHub path only: an artifact
+	# from our own server is verified against the channel manifest.
+	if [ "$CHANNEL_OK" != 1 ] && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
 		# No --source-ref: gh before 2.64 does not have it. Ask for JSON and check
 		# the verified source ref here instead, so the check is no weaker.
 		if ! gh attestation verify "$TMP/$ASSET" --repo "$REPO" \
