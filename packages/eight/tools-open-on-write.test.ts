@@ -177,6 +177,10 @@ describe("decideOpenOnWrite", () => {
 describe("the agent pool builds sub-agents that never open files", () => {
 	test("pool agents get openOnWrite: false", async () => {
 		const configs: Array<Record<string, unknown>> = [];
+		// bun's mock.module is process-wide and outlives this file. Keep a plain copy
+		// of the real exports and put them back when the test ends, so files that run
+		// later in the same process (packages/daemon) get the real Agent.
+		const eightBefore = { ...((await import("../eight")) as Record<string, unknown>) };
 		mock.module("../eight", () => ({
 			Agent: class {
 				constructor(config: Record<string, unknown>) {
@@ -187,10 +191,14 @@ describe("the agent pool builds sub-agents that never open files", () => {
 				}
 			},
 		}));
-		const { AgentPool } = await import("../orchestration");
-		const pool = new AgentPool(1);
-		await pool.spawnAgent("x", { workingDirectory: workdir() });
-		for (let i = 0; i < 100 && configs.length === 0; i++) await Bun.sleep(10);
-		expect(configs[0]?.openOnWrite).toBe(false);
+		try {
+			const { AgentPool } = await import("../orchestration");
+			const pool = new AgentPool(1);
+			await pool.spawnAgent("x", { workingDirectory: workdir() });
+			for (let i = 0; i < 100 && configs.length === 0; i++) await Bun.sleep(10);
+			expect(configs[0]?.openOnWrite).toBe(false);
+		} finally {
+			mock.module("../eight", () => eightBefore);
+		}
 	});
 });
