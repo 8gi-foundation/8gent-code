@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { classifyModules, declaredNative, KNOWN_NATIVE, nativeCheck, type Probe ,
+import { classifyModules, declaredNative, KNOWN_NATIVE, nativeCheck, type Probe, type ModuleStatus,
 	dualRuntimeProbe,
 	DUAL_RUNTIME} from "./native-loadable";
 

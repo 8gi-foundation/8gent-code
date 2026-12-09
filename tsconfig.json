@@ -26,6 +26,7 @@
 		"lib": ["dom", "dom.iterable", "esnext"],
 		"allowJs": true,
 		"noEmit": true,
+		"allowImportingTsExtensions": true,
 		"incremental": true,
 		"isolatedModules": true,
 		"jsx": "react-jsx",
