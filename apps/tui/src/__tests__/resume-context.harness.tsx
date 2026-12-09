@@ -12,7 +12,9 @@ import { frameOf } from "./cast.js";
 
 const MODE = process.env.MODE ?? "boot";
 const ID = "resumeprobe1";
-const WHEN = "2024-03-01T10:00:00.000Z";
+// 200 days back: the picker shows the age in days, and a date pinned to a
+// year drifts past three digits (the column is four wide) as the years pass.
+const WHEN = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000).toISOString();
 
 function seed(): void {
 	const dir = `${process.env.EIGHT_DATA_DIR}/sessions`;

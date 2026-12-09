@@ -19,6 +19,7 @@ import {
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realEightBarrel } from "../../tests/eight-barrel";
 import { Agent } from "../eight/agent";
 import type { AgentConfig as EightConfig } from "../eight/types";
 import { PlanValidateLoop } from "../workflow/plan-validate";
@@ -43,14 +44,12 @@ let hostedBefore: string | undefined;
 // test file in the same `bun test` run (child-finishes-own-note.test.ts) has swapped
 // "../eight" for a fake, the spawn paths here would build that fake instead of the
 // real Agent whose chat() is spied below. Pin "../eight" to the real Agent for this
-// file, and put back whatever was there so the other file is unaffected.
-let eightBefore: Record<string, unknown>;
-beforeAll(async () => {
-	eightBefore = (await import("../eight")) as Record<string, unknown>;
-	mock.module("../eight", () => ({ ...eightBefore, Agent }));
+// file, and put the real barrel back so the other file is unaffected.
+beforeAll(() => {
+	mock.module("../eight", () => ({ ...realEightBarrel, Agent }));
 });
 afterAll(() => {
-	mock.module("../eight", () => eightBefore);
+	mock.module("../eight", () => realEightBarrel);
 });
 
 beforeEach(() => {

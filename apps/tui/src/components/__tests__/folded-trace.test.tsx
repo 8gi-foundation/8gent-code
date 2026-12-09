@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { render, renderToString } from "ink";
 import type { Message } from "../../app.js";
 import { blockedSentence, showStepsWhileWorking } from "../../lib/folded-trace.js";
@@ -124,7 +125,9 @@ function show(
  * comparing the new renderer with itself.
  */
 async function baseMessageList(): Promise<typeof MessageList> {
-	const here = dirname(new URL(import.meta.url).pathname);
+	// A URL's pathname is not a Windows path ("/D:/a/..."), so it cannot be the
+	// cwd of the git calls below.
+	const here = dirname(fileURLToPath(import.meta.url));
 	const sh = (args: string[]) => spawnSync("git", args, { cwd: here, encoding: "utf8" });
 	const top = sh(["rev-parse", "--show-toplevel"]).stdout.trim();
 	let base = "";
@@ -136,13 +139,15 @@ async function baseMessageList(): Promise<typeof MessageList> {
 			break;
 		}
 	}
-	if (!base) throw new Error("no merge-base with public/main or origin/main: fetch main to run this test");
+	if (!base)
+		throw new Error("no merge-base with public/main or origin/main: fetch main to run this test");
 	const src = sh(["show", `${base}:apps/tui/src/components/message-list.tsx`]);
 	if (src.status !== 0) throw new Error("cannot read message-list.tsx at the merge-base");
 	const file = join(top, "apps/tui/src/components", `message-list.base-${process.pid}.tmp.tsx`);
 	writeFileSync(file, src.stdout);
 	try {
-		return (await import(file)).MessageList;
+		// A Windows path is not an import specifier either; the file URL is.
+		return (await import(pathToFileURL(file).href)).MessageList;
 	} finally {
 		if (existsSync(file)) unlinkSync(file);
 	}

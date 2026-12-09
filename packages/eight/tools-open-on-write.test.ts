@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "b
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { realEightBarrel } from "../../tests/eight-barrel";
 import { cleanupTempDirs, tempDir } from "../../tests/temp-dirs";
 
 // Remove the temp dirs tempDir() has recorded, this file's included (#3285).
@@ -24,7 +25,9 @@ afterAll(cleanupTempDirs);
 // and no window can appear, on the old code or the new.
 const stubBin = tempDir("open-stub-");
 const openLog = path.join(stubBin, "opened.log");
-fs.writeFileSync(path.join(stubBin, "open"), `#!/bin/sh\necho "$1" >> "${openLog}"\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(stubBin, "open"), `#!/bin/sh\necho "$1" >> "${openLog}"\n`, {
+	mode: 0o755,
+});
 process.env.PATH = `${stubBin}${path.delimiter}${process.env.PATH ?? ""}`;
 // Marp decks otherwise render a narrated deck.mp4 on write.
 process.env.EIGHT_DECK_VIDEO = "0";
@@ -32,11 +35,15 @@ process.env.EIGHT_DECK_VIDEO = "0";
 /** The paths the stub `open` received (it runs detached, so allow it a moment). */
 async function openedPaths(expectAtLeast = 0): Promise<string[]> {
 	for (let i = 0; i < 40; i++) {
-		const lines = fs.existsSync(openLog) ? fs.readFileSync(openLog, "utf-8").split("\n").filter(Boolean) : [];
+		const lines = fs.existsSync(openLog)
+			? fs.readFileSync(openLog, "utf-8").split("\n").filter(Boolean)
+			: [];
 		if (lines.length >= expectAtLeast && (expectAtLeast > 0 || i >= 10)) return lines;
 		await Bun.sleep(25);
 	}
-	return fs.existsSync(openLog) ? fs.readFileSync(openLog, "utf-8").split("\n").filter(Boolean) : [];
+	return fs.existsSync(openLog)
+		? fs.readFileSync(openLog, "utf-8").split("\n").filter(Boolean)
+		: [];
 }
 
 const { ToolExecutor } = await import("./tools");
@@ -139,7 +146,10 @@ describe("write_file opens only deliverables (#3107)", () => {
 		await new ToolExecutor(workdir()).execute("write_file", { path: "a.pdf", content: "%PDF" });
 		setStdoutTTY(true);
 		process.env.EIGHT_NO_OPEN = "1";
-		const out = await new ToolExecutor(workdir()).execute("write_file", { path: "a.png", content: "x" });
+		const out = await new ToolExecutor(workdir()).execute("write_file", {
+			path: "a.png",
+			content: "x",
+		});
 		expect(out).toStartWith("File written: ");
 		expect(await openedPaths()).toEqual([]);
 	});
@@ -158,12 +168,29 @@ describe("decideOpenOnWrite", () => {
 	test("each rule on its own", () => {
 		expect(decideOpenOnWrite(base).open).toBe(true);
 		expect(decideOpenOnWrite({ ...base, platform: "linux" }).open).toBe(false);
-		expect(decideOpenOnWrite({ ...base, env: { EIGHT_NO_OPEN: "1" } }).reason).toBe("EIGHT_NO_OPEN=1");
+		expect(decideOpenOnWrite({ ...base, env: { EIGHT_NO_OPEN: "1" } }).reason).toBe(
+			"EIGHT_NO_OPEN=1",
+		);
 		expect(decideOpenOnWrite({ ...base, isTTY: false }).open).toBe(false);
 		expect(decideOpenOnWrite({ ...base, openOnWrite: false }).reason).toBe("spawned sub-agent");
 		expect(decideOpenOnWrite({ ...base, absolutePath: "/w/x.json" }).open).toBe(false);
-		expect(decideOpenOnWrite({ ...base, openedThisTurn: new Set(["/w/out.pdf"]) }).open).toBe(false);
-		for (const ext of [".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".mp4", ".mov", ".pptx", ".docx", ".PDF"]) {
+		expect(decideOpenOnWrite({ ...base, openedThisTurn: new Set(["/w/out.pdf"]) }).open).toBe(
+			false,
+		);
+		for (const ext of [
+			".html",
+			".htm",
+			".png",
+			".jpg",
+			".jpeg",
+			".gif",
+			".svg",
+			".mp4",
+			".mov",
+			".pptx",
+			".docx",
+			".PDF",
+		]) {
 			expect(decideOpenOnWrite({ ...base, absolutePath: `/w/f${ext}` }).open).toBe(true);
 		}
 	});
@@ -174,7 +201,14 @@ describe("decideOpenOnWrite", () => {
 	});
 });
 
+// bun's mock.module is process-wide and outlives this file. Put the real barrel
+// back afterwards, or every file that runs later in the same `bun test` run builds
+// this stub instead of the real Agent (and its children then have no chat()).
 describe("the agent pool builds sub-agents that never open files", () => {
+	afterAll(() => {
+		mock.module("../eight", () => realEightBarrel);
+	});
+
 	test("pool agents get openOnWrite: false", async () => {
 		const configs: Array<Record<string, unknown>> = [];
 		mock.module("../eight", () => ({

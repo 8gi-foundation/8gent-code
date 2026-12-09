@@ -7,15 +7,27 @@
  * signals each matching PID directly; nothing is ever spawned through a shell.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
-import { type ChildProcess, spawn } from "node:child_process";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { quitByName } from "./process-manager";
 
 const dir = mkdtempSync(join(tmpdir(), "quit-by-name-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/**
+ * True when the OS lists a process under exactly this name: the same listing the
+ * product matches against, so the test waits for what the product will see.
+ */
+const isListed = (name: string): boolean =>
+	execFileSync("ps", ["-axo", "pid=,comm="], { encoding: "utf-8" })
+		.split("\n")
+		.some((line) => {
+			const m = line.match(/^\s*\d+\s+(.+?)\s*$/);
+			return m !== null && basename(m[1]) === name;
+		});
 
 describe("quitByName never reaches a shell", () => {
 	const cases: [string, (marker: string) => string][] = [
@@ -68,18 +80,34 @@ describe("quitByName quits the exact running process", () => {
 			const bin = join(dir, name);
 			symlinkSync("/bin/sleep", bin);
 			child = spawn(bin, ["30"], { stdio: "ignore" });
-			const exited = new Promise<NodeJS.Signals | null>((resolve) =>
-				child?.on("exit", (_code, signal) => resolve(signal)),
-			);
-			// Wait until ps can see it.
-			await new Promise((r) => setTimeout(r, 200));
+			const pid = child.pid as number;
+			// Wait until ps can see it: the fork and the exec take a moment, and a
+			// loaded runner is slower still. A real wait, the condition is the OS.
+			for (let i = 0; i < 100 && !isListed(name); i++) await Bun.sleep(100);
+			expect(isListed(name)).toBe(true);
 
 			// A prefix of the name is not a match: exact names only.
 			expect(quitByName(name.slice(0, -1)).ok).toBe(false);
 
-			const result = quitByName(name, "graceful");
-			expect(result).toEqual({ ok: true });
-			expect(await exited).toBe("SIGTERM");
+			// What the product sends is the contract, so read the signal it sends
+			// instead of the one the child reports: a reaped child reports no
+			// signal at all, which says nothing about what was sent.
+			const sent: { pid: number; signal: string }[] = [];
+			const kill = process.kill.bind(process);
+			const spy = spyOn(process, "kill").mockImplementation(((p: number, sig?: string | number) => {
+				sent.push({ pid: p, signal: String(sig) });
+				return kill(p, sig as never);
+			}) as typeof process.kill);
+			try {
+				expect(quitByName(name, "graceful")).toEqual({ ok: true });
+			} finally {
+				spy.mockRestore();
+			}
+			expect(sent).toContainEqual({ pid, signal: "SIGTERM" });
+
+			// And the process is really gone: the app quit.
+			for (let i = 0; i < 100 && isListed(name); i++) await Bun.sleep(50);
+			expect(isListed(name)).toBe(false);
 		},
 	);
 });

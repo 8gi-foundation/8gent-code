@@ -108,7 +108,14 @@ describe("layer 1: classifyAction refuses every non-regular mode", () => {
 		const d = gitlink(linkFixture());
 		expect(d).toContain("new file mode 160000");
 		expect(tier(d).tier).toBe("blocked");
-		expect(tier(d.replace("new file mode 160000\n", "")).reason).toContain("submodule");
+		// The added line carries the commit SHA, and the SHA is random: a run of
+		// digits at its end reads as a phone number, so the payload scan refuses
+		// the diff as personal data before the gitlink rule is reached (about one
+		// run in 26). The SHA is not what this test is about, so it goes.
+		const withoutMode = d
+			.replace("new file mode 160000\n", "")
+			.replace(/Subproject commit [0-9a-f]+/, "Subproject commit <sha>");
+		expect(tier(withoutMode).reason).toContain("submodule");
 	});
 
 	test("a binary patch is blocked, in both forms git emits", () => {

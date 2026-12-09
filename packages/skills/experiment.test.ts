@@ -223,12 +223,14 @@ describe("validateSpec", () => {
 describe("compoundSkillWithExperiment", () => {
 	beforeEach(() => {
 		mkdirSync(LEARNED_SKILLS_DIR, { recursive: true });
-		process.env.SKILLS_EXPERIMENTS = undefined;
+		// biome-ignore lint/performance/noDelete: an unset variable, not the string "undefined"
+		delete process.env.SKILLS_EXPERIMENTS;
 	});
 
 	afterEach(() => {
 		cleanupAllTestSlugs();
-		process.env.SKILLS_EXPERIMENTS = undefined;
+		// biome-ignore lint/performance/noDelete: an unset variable, not the string "undefined"
+		delete process.env.SKILLS_EXPERIMENTS;
 	});
 
 	it("skips the experiment when SKILLS_EXPERIMENTS is not set (default)", async () => {

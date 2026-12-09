@@ -45,6 +45,7 @@ import {
 	osReadRuleStatus,
 	ownPrivateFilters,
 	refreshSecurityEnvForTests,
+	runCommandSandboxStatus,
 	sandboxFooterReason,
 	wrapRunCommand,
 } from "./run-command-sandbox";
@@ -564,6 +565,17 @@ const direct = (root: string, command: string) => {
 	return `${r.stdout}${r.stderr}`;
 };
 
+/**
+ * bwrap is the write boundary wherever it is installed and works, so the keys/
+ * folders are covered by an empty tmpfs before Landlock is asked. The host
+ * decides (the dedicated job says which world it is in), so ask the sandbox
+ * what it does here instead of assuming.
+ */
+const bwrapInUse = () => {
+	const status = runCommandSandboxStatus();
+	return status.applied && status.mechanism === "bwrap";
+};
+
 /** The command ran (no text check stopped it) and the read was refused by the OS. */
 const expectKernelRefusal = (out: string) => {
 	expect(out).not.toContain("[BLOCKED]");
@@ -577,7 +589,7 @@ const expectKernelRefusal = (out: string) => {
  * the Landlock-alone run proves the Landlock refusal.
  */
 const expectKeyRefusal = (out: string) => {
-	if (process.env.EIGHT_OS_READ_E2E_BWRAP === "1") {
+	if (bwrapInUse()) {
 		expect(out).not.toContain("[BLOCKED]");
 		expect(out).toMatch(/Permission denied|PermissionError|No such file|FileNotFoundError/);
 	} else expectKernelRefusal(out);
@@ -602,11 +614,11 @@ describe.if(live)("live: run_command under the Landlock read rule", () => {
 		}
 	});
 
-	test("the command runs under the helper (and under bwrap where the job installed it)", () => {
+	test("the command runs under the helper (and under bwrap where the host has it)", () => {
 		on();
 		const w = wrapRunCommand("true", spec("true"));
 		expect(w).toContain("landlock_restrict_self");
-		if (process.env.EIGHT_OS_READ_E2E_BWRAP === "1") expect(w).toMatch(/^'[^']*\/bwrap' /);
+		if (bwrapInUse()) expect(w).toMatch(/^'[^']*\/bwrap' /);
 		else expect(w).not.toContain("bwrap");
 	});
 
