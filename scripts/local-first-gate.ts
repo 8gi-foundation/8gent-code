@@ -26,7 +26,7 @@
  * not seen. The sink list and the review checklist cover what a regex cannot.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -360,15 +360,26 @@ export function runGate(files: Map<string, string>, opts: GateOptions = {}): Gat
 	return { failures, waived, warnings };
 }
 
-export function shippedFiles(root: string = ROOT): Map<string, string> {
+export function listFiles(root: string): string[] {
 	const r = spawnSync("git", ["ls-files", "-z"], {
 		cwd: root,
 		encoding: "utf8",
 		maxBuffer: 1 << 28,
 	});
-	if (r.status !== 0) throw new Error(`git ls-files failed: ${r.stderr}`);
+	if (r.status === 0) return r.stdout.split("\0").filter(Boolean).sort();
+	if (!/not a git repository/.test(r.stderr)) throw new Error(`git ls-files failed: ${r.stderr}`);
+	console.error(`not a git repository, file list read from disk: ${root}`);
+	const walk = (dir: string): string[] =>
+		readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
+			if (e.name === "node_modules" || e.name === ".git") return [];
+			return e.isDirectory() ? walk(`${dir}${e.name}/`) : [dir + e.name];
+		});
+	return walk("").sort();
+}
+
+export function shippedFiles(root: string = ROOT): Map<string, string> {
 	const out = new Map<string, string>();
-	for (const f of r.stdout.split("\0").filter(Boolean).sort()) {
+	for (const f of listFiles(root)) {
 		if (!inScope(f)) continue;
 		try {
 			out.set(f, readFileSync(join(root, f), "utf8"));

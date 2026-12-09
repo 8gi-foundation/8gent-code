@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { listFiles } from "../../scripts/model-literals";
 import { safeSpawn } from "./safe-spawn";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -111,11 +111,8 @@ function findUnguardedSpawns(files: string[], read: (f: string) => string): stri
 }
 
 describe("repo scan: no bare spawn without an error handler", () => {
-	const files = execFileSync("git", ["ls-files", "apps", "packages", "bin"], {
-		cwd: ROOT,
-		encoding: "utf8",
-	})
-		.split("\n")
+	const files = listFiles(ROOT)
+		.filter((f) => /^(apps|packages|bin)\//.test(f))
 		.filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\.|__tests__|node_modules/.test(f));
 
 	test("no unguarded spawn( / execFile( outside the allowlist", () => {
