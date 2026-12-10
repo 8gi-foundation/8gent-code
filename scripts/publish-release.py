@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""publish-release.py - write the five files a release channel is, and verify them by re-reading.
+"""publish-release.py - write the files a release channel is, and verify them by re-reading.
 
     python3 scripts/publish-release.py --version 0.20.49 --artifacts dist/ --out public/
 
@@ -9,10 +9,22 @@ Produces, under <out>:
     stable.json                              version + per-platform file/sha256/size
     releases/v0.20.49/<artifact>             the bytes
     releases/v0.20.49/SHA256SUMS             the standard format, so `sha256sum -c` works
-    releases/v0.20.49/SHA256SUMS.minisig     the detached signature, if a key is supplied
+    releases/v0.20.49/SHA256SUMS.minisig     the detached signature, when a key is used
+    releases/v0.20.49/release.json           the same manifest, for a pinned EIGHT_VERSION
+    install.sh                               the installer, at the channel root
+    install.ps1                              the installer, at the channel root
 
 Then it **re-reads what it wrote** and checks every hash again. Trusting the upload is how a release ships broken: the
 interesting failure is a truncated or re-encoded object, and only a read-back sees it.
+
+Signing fails closed, the way scripts/release-sign.sh does: a public key with no secret key, or a secret key with no
+public key, is refused (exit 3) instead of shipping a release the clients would refuse. With neither, the release ships
+unsigned, with a notice. When it does sign, it verifies its own signature against the public key before anything is
+uploaded.
+
+The two keys are different halves and are named for what they are: `--secret-key-file` is the path to the minisign
+SECRET key file, `--public-key-file` (default scripts/release-signing.pub) is the public key the clients embed.
+`EIGHT_SIGNING_KEY` is the public key in the installers, so it is never read here.
 
 Uploading is deliberately not built in. Point `--upload-cmd` at rclone/aws/s3cmd, or rsync the directory; the script's job is
 to make the files right and prove they are, not to know your bucket.
@@ -38,6 +50,9 @@ PLATFORMS = {
 }
 NAME = re.compile(r"8gent-(?P<platform>[a-z0-9]+-[a-z0-9_]+)\.(tar\.gz|zip|exe)$")
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+
 
 def sha256_of(path: str) -> str:
     h = hashlib.sha256()
@@ -47,18 +62,180 @@ def sha256_of(path: str) -> str:
     return h.hexdigest()
 
 
+def read_public_key(path: str) -> str:
+    """The base64 release public key in PATH, or "" when the file carries none.
+
+    scripts/release-signing.pub holds '#' comments above the key; a minisign .pub file
+    holds an 'untrusted comment:' line above it. Both are read the same way, and both
+    are read the way scripts/release-sign.sh reads them.
+    """
+    if not path or not os.path.isfile(path):
+        return ""
+    parts = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            s = line.strip()
+            if not s or s.startswith("#") or s.startswith("untrusted comment:"):
+                continue
+            parts.append(s)
+    return "".join("".join(parts).split())
+
+
+def check_tree(out: str, version: str, repo_root: str, signed: bool) -> list[str]:
+    """Re-read the channel on disk and report every problem. An empty list means it is right."""
+    problems: list[str] = []
+    rel_dir = os.path.join(out, "releases", f"v{version}")
+
+    stable = os.path.join(out, "stable")
+    if not os.path.exists(stable):
+        problems.append("stable is missing")
+    else:
+        with open(stable, encoding="utf-8") as f:
+            pointer = f.read().strip()
+        if pointer != version:
+            problems.append(f"stable says {pointer!r}, expected {version!r}")
+
+    rows: list | None = None
+    for name, path in (
+        ("stable.json", os.path.join(out, "stable.json")),
+        ("release.json", os.path.join(rel_dir, "release.json")),
+    ):
+        if not os.path.exists(path):
+            problems.append(f"{name} is missing")
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                manifest = json.load(f)
+        except (OSError, ValueError) as err:
+            problems.append(f"{name} does not parse: {err}")
+            continue
+        if manifest.get("version") != version:
+            problems.append(f"{name} says {manifest.get('version')!r}, expected {version!r}")
+        entries = manifest.get("artifacts")
+        if not isinstance(entries, list) or not entries:
+            problems.append(f"{name} lists no artifacts")
+            continue
+        if rows is None:
+            rows = entries
+        elif entries != rows:
+            problems.append(f"{name} does not list the same artifacts as stable.json")
+        for row in entries:
+            file = row.get("file", "")
+            if not file:
+                problems.append(f"{name} has an artifact without a file name")
+                continue
+            artifact = os.path.join(rel_dir, file)
+            if not os.path.exists(artifact):
+                problems.append(f"{file} missing from the release directory")
+                continue
+            actual = sha256_of(artifact)
+            if actual != row.get("sha256"):
+                problems.append(
+                    f"{file} re-read hash {actual[:16]}… != manifest {str(row.get('sha256'))[:16]}…"
+                )
+            if os.path.getsize(artifact) != row.get("size"):
+                problems.append(
+                    f"{file} size {os.path.getsize(artifact)} != manifest {row.get('size')}"
+                )
+
+    sums_path = os.path.join(rel_dir, "SHA256SUMS")
+    if not os.path.exists(sums_path):
+        problems.append("SHA256SUMS is missing")
+    else:
+        listed: dict[str, str] = {}
+        with open(sums_path, encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2:
+                    listed[parts[1].lstrip("*")] = parts[0]
+        for row in rows or []:
+            file = row.get("file", "")
+            if file not in listed:
+                problems.append(f"SHA256SUMS does not list {file}")
+            elif listed[file] != row.get("sha256"):
+                problems.append(
+                    f"SHA256SUMS says {listed[file][:16]}… for {file}, the manifest says {str(row.get('sha256'))[:16]}…"
+                )
+
+    if signed:
+        sig = os.path.join(rel_dir, "SHA256SUMS.minisig")
+        if not os.path.exists(sig) or os.path.getsize(sig) == 0:
+            problems.append("SHA256SUMS.minisig is missing or empty")
+
+    for name in ("install.sh", "install.ps1"):
+        served = os.path.join(out, name)
+        source = os.path.join(repo_root, "scripts", name)
+        if not os.path.exists(served):
+            problems.append(f"{name} is missing from the channel root")
+            continue
+        if not os.path.exists(source):
+            problems.append(f"scripts/{name} is missing from the repository")
+            continue
+        if sha256_of(served) != sha256_of(source):
+            problems.append(f"{name} at the channel root is not the one from scripts/{name}")
+
+    return problems
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Write a release channel and prove it by re-reading it.")
     ap.add_argument("--version", required=True)
     ap.add_argument("--artifacts", required=True, help="directory holding the built artifacts")
     ap.add_argument("--out", required=True, help="directory to write the channel into")
-    ap.add_argument("--signing-key", default=os.environ.get("EIGHT_SIGNING_KEY", ""))
+    ap.add_argument(
+        "--repo-root",
+        default=REPO_ROOT,
+        help="the repository holding scripts/install.sh (default: the repository this script lives in)",
+    )
+    ap.add_argument(
+        "--secret-key-file",
+        default=os.environ.get("EIGHT_SECRET_KEY_FILE", ""),
+        help="path to the minisign SECRET key file (never the public key)",
+    )
+    ap.add_argument(
+        "--public-key-file",
+        default="scripts/release-signing.pub",
+        help="path to the minisign public key file, relative to --repo-root (default: scripts/release-signing.pub)",
+    )
     ap.add_argument("--upload-cmd", default="", help="shell command to sync <out> to the bucket; skipped if empty")
     a = ap.parse_args()
 
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", a.version):
         print(f"  REFUSING: version is not semver: {a.version!r}")
         return 2
+
+    repo_root = os.path.abspath(a.repo_root)
+    public_key_path = a.public_key_file
+    if not os.path.isabs(public_key_path):
+        public_key_path = os.path.join(repo_root, public_key_path)
+    public_key = read_public_key(public_key_path)
+
+    secret_key_file = os.path.abspath(a.secret_key_file) if a.secret_key_file else ""
+    secret_available = False
+    if secret_key_file:
+        if not os.path.isfile(secret_key_file):
+            print(f"  REFUSING: the secret key file {a.secret_key_file} does not exist")
+            return 3
+        if os.path.getsize(secret_key_file) == 0:
+            print(f"  note: the secret key file {a.secret_key_file} is empty; treating it as no key")
+        else:
+            secret_available = True
+
+    # Fail closed, the way scripts/release-sign.sh does: a public key with no secret key
+    # means the clients would refuse the unsigned checksums; a secret key with no public
+    # key means nothing could ever verify the signature.
+    if public_key and not secret_available:
+        print(
+            f"  REFUSING: {a.public_key_file} holds a release key but no secret key was given; "
+            "the clients would refuse this release's unsigned SHA256SUMS"
+        )
+        return 3
+    if secret_available and not public_key:
+        print(
+            f"  REFUSING: a secret key was given but {a.public_key_file} is empty; "
+            "add the public key there first"
+        )
+        return 3
 
     found = {}
     for entry in sorted(os.listdir(a.artifacts)):
@@ -89,50 +266,92 @@ def main() -> int:
         sums.append(f"{digest}  {entry}")
         print(f"  {plat:<14} {entry:<32} {size:>10} bytes  {digest[:16]}…")
 
+    manifest = {"version": a.version, "artifacts": artifacts}
     with open(os.path.join(a.out, "stable"), "w", encoding="utf-8") as f:
         f.write(f"{a.version}\n")
     with open(os.path.join(a.out, "stable.json"), "w", encoding="utf-8") as f:
-        json.dump({"version": a.version, "artifacts": artifacts}, f, indent=2)
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+    # The manifest of this version alone, for an installer that pins EIGHT_VERSION.
+    with open(os.path.join(rel_dir, "release.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
         f.write("\n")
     with open(os.path.join(rel_dir, "SHA256SUMS"), "w", encoding="utf-8") as f:
         f.write("\n".join(sums) + "\n")
 
+    # The installers at the channel root: the release note's reinstall line is
+    # <base>/install.sh, inside the 8gent folder, not the bucket root.
+    for name in ("install.sh", "install.ps1"):
+        source = os.path.join(repo_root, "scripts", name)
+        if not os.path.isfile(source):
+            print(f"  REFUSING: {source} is missing, so the channel would not serve an installer")
+            return 3
+        shutil.copyfile(source, os.path.join(a.out, name))
+
     signed = False
-    if a.signing_key:
+    if secret_available:
         sig = os.path.join(rel_dir, "SHA256SUMS.minisig")
+        minisign = os.environ.get("MINISIGN", "minisign")
         try:
             subprocess.run(
-                ["minisign", "-S", "-s", a.signing_key, "-m", os.path.join(rel_dir, "SHA256SUMS"), "-x", sig],
+                [
+                    minisign,
+                    "-S",
+                    "-s",
+                    secret_key_file,
+                    "-m",
+                    os.path.join(rel_dir, "SHA256SUMS"),
+                    "-x",
+                    sig,
+                    "-t",
+                    f"8gent v{a.version} SHA256SUMS",
+                ],
                 check=True,
                 capture_output=True,
+                stdin=subprocess.DEVNULL,
             )
-            signed = True
-            print(f"  signed SHA256SUMS with {a.signing_key}")
         except (OSError, subprocess.CalledProcessError) as err:
             print(f"  REFUSING: signing failed: {err}")
             return 3
+        if not os.path.exists(sig) or os.path.getsize(sig) == 0:
+            print("  REFUSING: minisign wrote no signature")
+            return 3
+        # The signature is checked against the very key the clients embed, before
+        # anything is uploaded: a signature nobody can verify is not a signature.
+        try:
+            subprocess.run(
+                [
+                    minisign,
+                    "-V",
+                    "-q",
+                    "-m",
+                    os.path.join(rel_dir, "SHA256SUMS"),
+                    "-x",
+                    sig,
+                    "-P",
+                    public_key,
+                ],
+                check=True,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError) as err:
+            print(
+                f"  REFUSING: the signature does not verify against {a.public_key_file}: {err}; "
+                "nothing was uploaded"
+            )
+            return 3
+        signed = True
+        print(f"  signed SHA256SUMS with {a.secret_key_file}; the signature verifies against {a.public_key_file}")
     else:
-        print("  note: no signing key, so SHA256SUMS is unsigned - the updater will refuse a signed-only policy")
+        print(
+            f"  note: no release signing key yet ({a.public_key_file} is empty and no secret key was "
+            "given); SHA256SUMS is unsigned - the channel is checked by digest only"
+        )
 
     # ---- read back what was written; trusting the write is how a broken release ships
     print("  verifying by re-reading what was written:")
-    problems = []
-    pointer = open(os.path.join(a.out, "stable"), encoding="utf-8").read().strip()
-    if pointer != a.version:
-        problems.append(f"stable says {pointer!r}, expected {a.version!r}")
-    manifest = json.load(open(os.path.join(a.out, "stable.json"), encoding="utf-8"))
-    if manifest["version"] != a.version:
-        problems.append(f"stable.json says {manifest['version']!r}, expected {a.version!r}")
-    for row in manifest["artifacts"]:
-        path = os.path.join(rel_dir, row["file"])
-        if not os.path.exists(path):
-            problems.append(f"{row['file']} missing from the release directory")
-            continue
-        actual = sha256_of(path)
-        if actual != row["sha256"]:
-            problems.append(f"{row['file']} re-read hash {actual[:16]}… != manifest {row['sha256'][:16]}…")
-        if os.path.getsize(path) != row["size"]:
-            problems.append(f"{row['file']} size {os.path.getsize(path)} != manifest {row['size']}")
+    problems = check_tree(a.out, a.version, repo_root, signed)
     if problems:
         print(f"  FAILED: {len(problems)} problem(s) on read-back")
         for p in problems:
@@ -142,9 +361,12 @@ def main() -> int:
     print(f"  ok: {len(artifacts)} artifact(s), pointer {a.version}, signed={signed}")
     print(f"  channel root: {a.out}")
     print("  files to upload:")
-    for rel in ["stable", "stable.json", f"releases/v{a.version}/SHA256SUMS"] + [
-        f"releases/v{a.version}/{row['file']}" for row in artifacts
-    ] + ([f"releases/v{a.version}/SHA256SUMS.minisig"] if signed else []):
+    for rel in (
+        ["stable", "stable.json", "install.sh", "install.ps1"]
+        + [f"releases/v{a.version}/release.json", f"releases/v{a.version}/SHA256SUMS"]
+        + [f"releases/v{a.version}/{row['file']}" for row in artifacts]
+        + ([f"releases/v{a.version}/SHA256SUMS.minisig"] if signed else [])
+    ):
         print(f"    {rel}")
 
     if a.upload_cmd:
