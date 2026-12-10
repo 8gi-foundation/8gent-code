@@ -28,7 +28,7 @@ async function main() {
 	await tick(300);
 	rec.take("turn running: Enter steers");
 	m = await app.submit("STEER_NOW also count the lines");
-	await waitFor(() => app.since(m).includes("Steering: it reaches the model"), "steer line");
+	await waitFor(() => app.since(m).includes("Sent. It lands after the current tool call."), "steer line");
 	app.emit({ phase: "steer", ok: true });
 	rec.take("steer accepted");
 
@@ -74,7 +74,7 @@ async function main() {
 	await waitFor(() => app.since(m).includes("Enter steers."), "turn 3 running");
 	await tick(200);
 	m = await app.submit("BRING_ME_BACK");
-	await waitFor(() => app.since(m).includes("Steering: it reaches the model"), "steer 2 line");
+	await waitFor(() => app.since(m).includes("Sent. It lands after the current tool call."), "steer 2 line");
 	m = app.mark();
 	app.feed("AND_ME_TOO");
 	await waitFor(() => app.since(m).includes("AND_ME_TOO"), "typed alt-enter text");

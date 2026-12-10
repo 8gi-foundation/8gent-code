@@ -7,7 +7,7 @@ import { bootApp, finish, tick, waitFor } from "./app-driver.js";
  */
 import { frameOf } from "./cast.js";
 
-const STEERING = "Steering: it reaches the model";
+const STEERING = "Sent. It lands after the current tool call.";
 
 async function main() {
 	const scenario = process.env.IDLE_SCENARIO ?? "error";

@@ -8189,7 +8189,7 @@ export function App({
 						pending.push(bubbleContent);
 						pendingSteersRef.current.set(tabId, pending);
 					}
-					addSystemMessage("Steering: it reaches the model after the current tool call.");
+					addSystemMessage("Sent. It lands after the current tool call.");
 					return;
 				}
 			}
