@@ -32,6 +32,8 @@ function hostAsset(): string {
 }
 
 const ASSET = hostAsset();
+/** The platform name our own server knows this machine by ("linux-x64"). */
+const PLATFORM = ASSET.replace(/^8gent-/, "");
 const fakeBinary = (version: string) => `#!/bin/sh\necho "8gent Code v${version}"\n`;
 
 /** path -> body, or a redirect */
@@ -212,6 +214,90 @@ describe("install.sh: choosing a release", () => {
 		const r = await install(publish([{ tag: "v0.19.0", assets: {} }]));
 		expect(r.code).not.toBe(0);
 		expect(r.out).toContain(`no release carries a ${ASSET} binary`);
+	});
+});
+
+describe("install.sh: our own server first", () => {
+	/**
+	 * The channel's static files: <base>/stable names the version,
+	 * <base>/stable.json lists the artifacts with their SHA256, and the
+	 * artifact itself lives under <base>/releases/v<version>/.
+	 */
+	function channel(
+		version: string,
+		body: string,
+		opts: { sha?: string; sums?: boolean; file?: string } = {},
+	) {
+		const file = opts.file ?? ASSET;
+		const sha = opts.sha ?? createHash("sha256").update(body).digest("hex");
+		routes.set("/channel/stable", { body: `${version}\n` });
+		routes.set("/channel/stable.json", {
+			body: JSON.stringify({
+				version,
+				artifacts: [
+					// Another platform first: only this machine's entry may be used.
+					{ platform: "windows-x64", file: "8gent-windows-x64", sha256: "0".repeat(64) },
+					{ platform: PLATFORM, file, sha256: sha },
+				],
+			}),
+		});
+		routes.set(`/channel/releases/v${version}/${file}`, { body });
+		if (opts.sums !== false) {
+			routes.set(`/channel/releases/v${version}/SHA256SUMS`, { body: `${sha}  ${file}\n` });
+		}
+	}
+
+	test("our own server is used and GitHub is never contacted", async () => {
+		const url = publish([{ tag: "v0.19.0", assets: { [ASSET]: fakeBinary("0.19.0") } }]);
+		// The GitHub list is broken, so an install that reached for it would fail.
+		routes.get("/releases.json")!.failTimes = 99;
+		seenAuth = [];
+		channel("0.20.0", fakeBinary("0.20.0"));
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_RETRY_DELAY: "0",
+		});
+		expect(r.code).toBe(0);
+		expect(r.out).toContain("SHA256 matches the manifest");
+		expect(r.out).toContain("Installed 8gent v0.20.0");
+		expect(installed()).toBe("8gent Code v0.20.0");
+		// GitHub was never asked for the release list.
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("our own server is dead and the GitHub fallback still installs", async () => {
+		const url = publish([{ tag: "v0.20.0", assets: { [ASSET]: fakeBinary("0.20.0") } }]);
+		// A server that is not there: the port is closed.
+		const dead = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+		const deadPort = dead.port;
+		dead.stop(true);
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `http://127.0.0.1:${deadPort}/channel`,
+		});
+		expect(r.code).toBe(0);
+		expect(r.out).toContain("using the GitHub releases instead");
+		expect(installed()).toBe("8gent Code v0.20.0");
+	});
+
+	test("a SHA256 that does not match the manifest stops the install and installs nothing", async () => {
+		// GitHub carries a working release: a fallback would have installed it.
+		const url = publish([{ tag: "v0.19.0", assets: { [ASSET]: fakeBinary("0.19.0") } }]);
+		seenAuth = [];
+		channel("0.20.0", fakeBinary("0.20.0"), { sha: "0".repeat(64) });
+		const r = await install(url, { EIGHT_DOWNLOAD_BASE: `${base}/channel` });
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("checksum mismatch");
+		expect(installed()).toBeNull();
+		// No silent fallback to another file.
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("the artifact's name comes from the manifest, not from a guess", async () => {
+		const url = publish([{ tag: "v0.19.0", assets: { [ASSET]: fakeBinary("0.19.0") } }]);
+		channel("0.20.0", fakeBinary("0.20.0"), { file: "8gent-artifact-from-the-manifest" });
+		const r = await install(url, { EIGHT_DOWNLOAD_BASE: `${base}/channel` });
+		expect(r.code).toBe(0);
+		expect(installed()).toBe("8gent Code v0.20.0");
 	});
 });
 
