@@ -48,7 +48,12 @@ PLATFORMS = {
     "darwin-arm64": "darwin-arm64",
     "windows-x64": "windows-x64",
 }
-NAME = re.compile(r"8gent-(?P<platform>[a-z0-9]+-[a-z0-9_]+)\.(tar\.gz|zip|exe)$")
+# The names a release actually produces (scripts/build-binaries.ts, and the asset
+# list in .github/workflows/release-binaries.yml): raw binaries such as
+# 8gent-linux-x64, and 8gent-windows-x64.exe. The channel installer downloads the
+# artifact and runs it, so a tarball or a zip cannot be served as a platform's
+# artifact: it would be published, and then fail to install.
+NAME = re.compile(r"^8gent-(?P<platform>[a-z0-9]+(?:-[a-z0-9_]+)+)(?P<ext>\.exe)?$")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -238,17 +243,30 @@ def main() -> int:
         return 3
 
     found = {}
+    others = []
     for entry in sorted(os.listdir(a.artifacts)):
         m = NAME.match(entry)
         if not m:
+            others.append(entry)
             continue
         plat = m.group("platform")
         if plat not in PLATFORMS:
             print(f"  note: {entry} matches the pattern but {plat} is not a known platform - skipped")
             continue
         found[plat] = entry
+    if others:
+        # A file that is not published is named. A dropped artifact is a release
+        # that is missing a platform, and a silent drop is how that happens.
+        print(
+            f"  note: {len(others)} file(s) in the artifacts directory are not channel artifacts "
+            f"and are not published: {', '.join(others)}"
+        )
     if not found:
-        print(f"  REFUSING: no artifacts matching 8gent-<platform>.tar.gz|zip in {a.artifacts}")
+        print(
+            f"  REFUSING: no installable artifact in {a.artifacts} - the channel serves the artifact "
+            f"itself, so it needs 8gent-<platform> or 8gent-<platform>.exe for one of: "
+            f"{', '.join(sorted(PLATFORMS))}"
+        )
         return 2
 
     rel_dir = os.path.join(a.out, "releases", f"v{a.version}")
