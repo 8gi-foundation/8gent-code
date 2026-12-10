@@ -11,7 +11,12 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type BytesFetch, type FetchResult, fetchVerifiedArtifact } from "./channel-fetch.ts";
+import {
+	type BytesFetch,
+	type ChannelSigner,
+	type FetchResult,
+	fetchVerifiedArtifact,
+} from "./channel-fetch.ts";
 import { type Marker, formatMarker } from "./install-marker.ts";
 import { ChannelExhausted, type FetchLike } from "./release-channel.ts";
 
@@ -36,6 +41,9 @@ export function channelPlatformKey(platform: string, arch: string): string | nul
 /**
  * Resolve the channel and stage the artifact. Nothing is written before the hash matches: there is no path from a bad
  * hash to a file on disk, because the swap happens right after this returns.
+ *
+ * `signing` carries the release key and its verifier. It is injected rather than imported: `self-update.ts` owns both,
+ * and importing them here would close the cycle `self-update -> channel-update -> channel-fetch -> self-update`.
  */
 export async function stageFromChannel(o: {
 	bases: string[];
@@ -45,8 +53,17 @@ export async function stageFromChannel(o: {
 	fetchImpl: FetchLike;
 	fetchBytes: BytesFetch;
 	writeFile: (path: string, bytes: Uint8Array) => void;
+	signing?: ChannelSigner;
 }): Promise<FetchResult> {
 	return fetchVerifiedArtifact(o);
+}
+
+/**
+ * The line a person is told when the channel cannot deliver a release and the mirror takes over - the same words the
+ * shell installer uses, so both surfaces read the same.
+ */
+export function describeChannelUnavailable(base: string): string {
+	return `8gent install: ${base} did not answer with a usable release; using the GitHub releases instead.`;
 }
 
 /** Every base that failed, and why - so the one line names all of them, not just the last. */

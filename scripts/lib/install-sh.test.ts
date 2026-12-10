@@ -226,10 +226,23 @@ describe("install.sh: our own server first", () => {
 	function channel(
 		version: string,
 		body: string,
-		opts: { sha?: string; sums?: boolean; file?: string } = {},
+		opts: {
+			sha?: string;
+			sums?: boolean;
+			sig?: boolean;
+			sumsSha?: string;
+			sumsFile?: string;
+			file?: string;
+		} = {},
 	) {
 		const file = opts.file ?? ASSET;
-		const sha = opts.sha ?? createHash("sha256").update(body).digest("hex");
+		const digest = createHash("sha256").update(body).digest("hex");
+		// The manifest, the signed sums and the artifact are three statements
+		// about the same bytes, and the cases worth testing are the ones where
+		// they disagree - so each one gets its own knob.
+		const sha = opts.sha ?? digest;
+		const sumsSha = opts.sumsSha ?? digest;
+		const sumsFile = opts.sumsFile ?? file;
 		routes.set("/channel/stable", { body: `${version}\n` });
 		routes.set("/channel/stable.json", {
 			body: JSON.stringify({
@@ -243,7 +256,12 @@ describe("install.sh: our own server first", () => {
 		});
 		routes.set(`/channel/releases/v${version}/${file}`, { body });
 		if (opts.sums !== false) {
-			routes.set(`/channel/releases/v${version}/SHA256SUMS`, { body: `${sha}  ${file}\n` });
+			routes.set(`/channel/releases/v${version}/SHA256SUMS`, { body: `${sumsSha}  ${sumsFile}\n` });
+		}
+		if (opts.sig) {
+			routes.set(`/channel/releases/v${version}/SHA256SUMS.minisig`, {
+				body: `untrusted comment: test signature\ntrusted comment: test\n${sumsSha}\n`,
+			});
 		}
 	}
 
@@ -298,6 +316,194 @@ describe("install.sh: our own server first", () => {
 		const r = await install(url, { EIGHT_DOWNLOAD_BASE: `${base}/channel` });
 		expect(r.code).toBe(0);
 		expect(installed()).toBe("8gent Code v0.20.0");
+	});
+
+	/**
+	 * A release key embedded in the installer changes what the channel path has
+	 * to prove. The manifest is served by the same host as the artifact, so a
+	 * digest that matches the manifest proves only that the host meant to serve
+	 * those bytes - not who published them. The signed SHA256SUMS are the only
+	 * thing that says who published them, so once a key is embedded the channel
+	 * path checks the signature exactly as the GitHub path does.
+	 */
+	const KEY = "RWTESTKEY";
+	/** A channel that carries a signed release. */
+	const signed = (version: string, body: string, opts: Parameters<typeof channel>[2] = {}) =>
+		channel(version, body, { sig: true, ...opts });
+	/** A GitHub release that would install, if anything ever fell back to it. */
+	const github = (signed = false) =>
+		publish([
+			{
+				tag: "v0.19.0",
+				assets: { [ASSET]: fakeBinary("0.19.0") },
+				...(signed ? { minisig: true } : {}),
+			},
+		]);
+
+	test("a signed release installs, and the signature is verified", async () => {
+		const url = github();
+		const log = join(root, "minisign.log");
+		tool("minisign", `echo "$@" >> "${log}"; exit 0`);
+		signed("0.20.0", fakeBinary("0.20.0"));
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).toBe(0);
+		expect(r.out).toContain("its SHA256 matches the manifest; the release signature verifies.");
+		// One line. The channel path does not also print the GitHub path's
+		// "Release signature on SHA256SUMS: verified." - the contract is one
+		// line, and it says only what was checked.
+		expect(r.out).not.toContain("Release signature on SHA256SUMS: verified.");
+		expect(installed()).toBe("8gent Code v0.20.0");
+		// The verifier was given the checksum file, the signature and our key.
+		const logged = readFileSync(log, "utf8");
+		expect(logged).toContain("-P RWTESTKEY");
+		expect(logged).toContain("channel-SHA256SUMS");
+		expect(logged).toContain("channel-SHA256SUMS.minisig");
+	});
+
+	test("a live channel with no SHA256SUMS is refused, not treated as an outage", async () => {
+		const url = github();
+		seenAuth = [];
+		tool("minisign", "exit 0");
+		channel("0.20.0", fakeBinary("0.20.0"), { sums: false });
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("has no SHA256SUMS for v0.20.0");
+		expect(r.out).toContain("refusing an unverified binary");
+		expect(installed()).toBeNull();
+		// No fallback: the channel's pointer named 0.20.0, and GitHub has 0.19.0.
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("a release with no signature is refused, and GitHub is not used", async () => {
+		const url = github();
+		seenAuth = [];
+		tool("minisign", "exit 0");
+		channel("0.20.0", fakeBinary("0.20.0"));
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("refusing unsigned checksums");
+		expect(installed()).toBeNull();
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("an invalid signature is refused, and there is no fallback", async () => {
+		const url = github();
+		seenAuth = [];
+		tool("minisign", "exit 1");
+		signed("0.20.0", fakeBinary("0.20.0"));
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("does not carry a valid release signature");
+		expect(installed()).toBeNull();
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("the signed digest must be the artifact's", async () => {
+		const url = github();
+		seenAuth = [];
+		tool("minisign", "exit 0");
+		// The signed sums list a digest that is not the artifact's.
+		signed("0.20.0", fakeBinary("0.20.0"), { sumsSha: "0".repeat(64) });
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("the signed SHA256SUMS says");
+		expect(r.out).toContain("the artifact is");
+		expect(r.out).toContain("nothing installed");
+		expect(installed()).toBeNull();
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("the signed digest must also be the manifest's", async () => {
+		const url = github();
+		seenAuth = [];
+		tool("minisign", "exit 0");
+		// The manifest disagrees with the signed sums, while the artifact
+		// matches the signed sums: the manifest is the tampered side.
+		signed("0.20.0", fakeBinary("0.20.0"), { sha: "0".repeat(64) });
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("the signed SHA256SUMS says");
+		expect(r.out).toContain("the manifest says");
+		expect(installed()).toBeNull();
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("the signed sums must list this machine's file", async () => {
+		const url = github();
+		seenAuth = [];
+		tool("minisign", "exit 0");
+		// The manifest names this machine's file; the signed sums list another.
+		signed("0.20.0", fakeBinary("0.20.0"), { sumsFile: "8gent-some-other-file" });
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("does not list");
+		expect(installed()).toBeNull();
+		expect(seenAuth.length).toBe(0);
+	});
+
+	test("without a release key the release still installs, and says it is not signed", async () => {
+		const url = github();
+		channel("0.20.0", fakeBinary("0.20.0"));
+		const r = await install(url, { EIGHT_DOWNLOAD_BASE: `${base}/channel` });
+		expect(r.code).toBe(0);
+		expect(r.out).toContain("this release is not signed");
+		expect(r.out).toContain("its SHA256 matches the manifest.");
+		expect(installed()).toBe("8gent Code v0.20.0");
+	});
+
+	test("our own server being down is still a fallback, even with a release key", async () => {
+		// The mirror has to carry a signature too, once a key is embedded:
+		// the key does not relax the mirror's own rules.
+		const url = github(true);
+		tool("minisign", "exit 0");
+		const dead = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+		const deadPort = dead.port;
+		dead.stop(true);
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `http://127.0.0.1:${deadPort}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+		});
+		expect(r.code).toBe(0);
+		expect(r.out).toContain("using the GitHub releases instead");
+		expect(installed()).toBe("8gent Code v0.19.0");
+	});
+
+	test("with a key and no verifier: refused unless EIGHT_ALLOW_UNVERIFIED=1", async () => {
+		const url = github();
+		const env = {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_TEST_SIGNING_KEY: KEY,
+			EIGHT_TEST_NO_VERIFIER: "1",
+		};
+		signed("0.20.0", fakeBinary("0.20.0"));
+		const strict = await install(url, env);
+		expect(strict.code).not.toBe(0);
+		expect(strict.out).toContain("EIGHT_ALLOW_UNVERIFIED=1");
+		expect(installed()).toBeNull();
+		const optOut = await install(url, { ...env, EIGHT_ALLOW_UNVERIFIED: "1" });
+		expect(optOut.code).toBe(0);
+		expect(optOut.out).toContain("was NOT checked");
 	});
 });
 

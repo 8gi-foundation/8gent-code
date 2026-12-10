@@ -22,6 +22,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { updateFailureLine } from "./update-failure.ts";
+import { describeVerifiedRelease, type FetchResult } from "./channel-fetch.ts";
+import { ChannelExhausted } from "./release-channel.ts";
 
 export const NPM_PACKAGE = "@8gi-foundation/8gent-code";
 export const GITHUB_REPO = "8gi-foundation/8gent-code";
@@ -458,6 +460,12 @@ export type SelfUpdateResult =
 			channel: InstallChannel;
 			/** every source that was tried, when the caller knows them - so the one line names all of them */
 			attempts?: { source: string; why: string }[];
+			/**
+			 * true when the release channel refused the release (it answered, and what it answered cannot be
+			 * trusted). The message is then the whole line: it names what did not match and says that nothing was
+			 * installed, and wrapping it in the generic failure line would hide the reason.
+			 */
+			refusal?: boolean;
 	  };
 
 /**
@@ -851,6 +859,7 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 			channelAttempts,
 			channelBasesFor,
 			channelPlatformKey,
+			describeChannelUnavailable,
 			installMarkerPath,
 			markerForUpdate,
 			stageFromChannel,
@@ -859,8 +868,20 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 		const bases = channelBasesFor(o.env ?? process.env);
 		const key = bases.length > 0 ? channelPlatformKey(platform, arch) : null;
 		if (bases.length > 0 && key) {
+			// The release key and the verifier that checks a signature with it. Both live here, and both are
+			// handed to the channel path instead of being imported by it: self-update -> channel-update ->
+			// channel-fetch -> self-update is a cycle the coupling rules forbid.
+			const releaseKey = (o.signingKey ?? RELEASE_SIGNING_KEY).trim();
+			const signing = releaseKey
+				? {
+						key: releaseKey,
+						verify: (message: Uint8Array, sigFile: string) =>
+							verifyMinisign(message, sigFile, releaseKey),
+					}
+				: undefined;
+			let staged: FetchResult | null = null;
 			try {
-				const res = await stageFromChannel({
+				staged = await stageFromChannel({
 					bases,
 					platform: key,
 					currentVersion: o.currentVersion,
@@ -871,29 +892,49 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 						return { ok: r.ok, status: r.status, arrayBuffer: () => r.arrayBuffer() };
 					},
 					writeFile: (p, bytes) => writeFileSync(p, bytes, { mode: 0o755 }),
+					signing,
 				});
-				if (res.status === "current")
-					return { status: "current", version: res.version, channel: ch };
-				const cd = decideUpdate(o.currentVersion, res.version);
+			} catch (err) {
+				if (err instanceof ChannelExhausted) {
+					// The channel cannot deliver the release at all: the mirror takes over.
+					attempts.push(...channelAttempts(err, bases));
+					o.log(describeChannelUnavailable(bases[0]));
+				} else {
+					// A refusal, not an outage: the channel answered, and the release it named cannot be
+					// authenticated. The mirror must not take over - the channel's pointer named a version, and
+					// the mirror would install a different one without saying so. So the update stops here and
+					// nothing is installed.
+					return {
+						status: "failed",
+						channel: ch,
+						message: err instanceof Error ? err.message : String(err),
+						refusal: true,
+					};
+				}
+			}
+			if (staged) {
+				if (staged.status === "current")
+					return { status: "current", version: staged.version, channel: ch };
+				const cd = decideUpdate(o.currentVersion, staged.version);
 				if (cd.action !== "update") {
-					rmSync(res.stagedPath, { force: true });
+					rmSync(staged.stagedPath, { force: true });
 					if (cd.action === "current")
 						return { status: "current", version: cd.version, channel: ch };
 					return { status: "refused-downgrade", from: cd.from, to: cd.to, channel: ch };
 				}
-				o.log(`Latest version: v${res.version} (release channel).`);
-				swapInto(res.stagedPath, o.execPath, platform);
+				for (const warning of staged.warnings) o.log(warning);
+				o.log(describeVerifiedRelease(staged));
+				o.log(`Latest version: v${staged.version} (release channel).`);
+				swapInto(staged.stagedPath, o.execPath, platform);
 				try {
 					writeInstallMarker(
 						installMarkerPath(o.env ?? process.env),
-						markerForUpdate(o.currentVersion, res.version),
+						markerForUpdate(o.currentVersion, staged.version),
 					);
 				} catch {
 					/* the marker is a convenience; it must never break an update that already succeeded */
 				}
-				return { status: "updated", from: o.currentVersion, to: res.version, channel: ch };
-			} catch (err) {
-				attempts.push(...channelAttempts(err, bases));
+				return { status: "updated", from: o.currentVersion, to: staged.version, channel: ch };
 			}
 		}
 
@@ -951,10 +992,13 @@ export function describeResult(r: SelfUpdateResult): string {
 		case "source":
 			return r.message;
 		case "failed": {
+			const reason = String(r.message ?? "").trim();
+			// A refusal is the whole line already: it names what did not match and says that nothing was
+			// installed. The generic line would name a source that was never at fault and hide the reason.
+			if (r.refusal) return reason;
 			// A message that already names an action is NOT a dead end - e.g. the npm channel's
 			// "npm exited 243. Try: npm install -g ... --prefix ...". Replacing that with a generic URL would be a
 			// regression, so only a message with no action becomes the plain line.
-			const reason = String(r.message ?? "").trim();
 			if (/\bTry:|--prefix\b/.test(reason)) return `Update failed: ${reason}`;
 			// One plain line: name every source, say nothing was installed, end with one action. The old line -
 			// "Update failed: GitHub releases answered 404" - named one vendor and told nobody what to do next.

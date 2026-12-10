@@ -12,9 +12,10 @@
 # install does not need GitHub at all. It names the version in <base>/stable,
 # lists the artifacts with their SHA256 in <base>/stable.json and serves them
 # under <base>/releases/v<version>/. When that server cannot deliver a
-# verified artifact, the GitHub path below takes over. A SHA256 that does not
-# match is the one failure that never falls back: an artifact that does not
-# match its manifest is never installed.
+# release at all, the GitHub path below takes over. A release that cannot be
+# authenticated, and a SHA256 that does not match, are the failures that
+# never fall back: an artifact that does not match its signed checksum is
+# never installed.
 #
 # Trust chain, in order; any failure stops the install with nothing changed:
 #   1. Only https, only github.com release downloads, and every redirect hop
@@ -31,9 +32,14 @@
 #   4. The exe's SHA256 must match SHA256SUMS, and its own --version must name
 #      the release, before it replaces anything.
 #
-# From our own server the manifest's SHA256 is the anchor (the server is
-# ours), and SHA256SUMS is checked too when the channel has one. The release
-# signature and the GitHub attestation cover the GitHub path only.
+# From our own server the release is authenticated the same way: once a key
+# is embedded, SHA256SUMS and SHA256SUMS.minisig must both be there, the
+# signature must verify, and the digest the signed sums carry must be the
+# digest of the bytes that were downloaded and the digest the manifest names.
+# A release that cannot be authenticated stops the install: nothing is
+# installed, and the GitHub fallback is not used either. Without a key only
+# the SHA256 checksum is checked, and the install says so. The GitHub
+# attestation covers the GitHub path only.
 #
 # Settings (environment variables, all optional):
 #   EIGHT_VERSION           install this version (0.20.0 or v0.20.0) instead of the newest
@@ -80,9 +86,16 @@ function Install-Eight {
 	$downloadBase = ''
 	if ($env:EIGHT_DOWNLOAD_BASE) { $downloadBase = $env:EIGHT_DOWNLOAD_BASE.TrimEnd('/') }
 	elseif (-not $local) { $downloadBase = 'https://downloads.8gi.org/8gent' }
-	# A local test server may supply its own key; a real install trusts only the embedded one.
-	$key = $EightSigningKey
-	if ($local -and $env:EIGHT_TEST_SIGNING_KEY) { $key = $env:EIGHT_TEST_SIGNING_KEY }
+	# The release key for a source. A remote source trusts only the embedded
+	# key: a test key in the environment must never be able to downgrade a
+	# real install. A local source - a test server on this machine - may be
+	# given a test key instead, and without one it has no key at all.
+	$key = if ($local) { $env:EIGHT_TEST_SIGNING_KEY } else { $EightSigningKey }
+	if (-not $key) { $key = '' }
+	# The channel's own source gets its own key: our own server is remote in a
+	# real install, so it trusts only the embedded one.
+	$channelKey = if ($downloadBase -match '^http://127\.0\.0\.1[:/]') { $env:EIGHT_TEST_SIGNING_KEY } else { $EightSigningKey }
+	if (-not $channelKey) { $channelKey = '' }
 
 	function Test-EightUrl([string]$url, [string]$kind) {
 		$isLocal = ($url -match '^http://127\.0\.0\.1[:/]')
@@ -148,20 +161,34 @@ function Install-Eight {
 		throw "Too many redirects for $url"
 	}
 
+	# The HTTP status of a failed download, or 0 when the host never answered.
+	# The channel uses it to tell a missing file (a refusal) from an outage
+	# (the GitHub fallback takes over).
+	function Get-EightHttpStatus([string]$message) {
+		if ($message -match '\(HTTP (\d+)\)') { return [int]$Matches[1] }
+		return 0
+	}
+
 	# Our own server: it serves the release as static files.
 	#   <base>/stable                       the current version, one line
 	#   <base>/stable.json                  the manifest: the version and, per
 	#                                       platform, the artifact's file name
 	#                                       and SHA256
 	#   <base>/releases/v<version>/<file>   the artifact
-	#   <base>/releases/v<version>/SHA256SUMS   the checksums, when they are there
+	#   <base>/releases/v<version>/SHA256SUMS   the checksums
+	#   <base>/releases/v<version>/SHA256SUMS.minisig   the signature over them
 	# GitHub stays the backup. Returns:
-	#   @{ Status = 'ok'; Version; File; Path }   the artifact, verified against
-	#       the manifest
+	#   @{ Status = 'ok'; Version; File; Path; Signed }   the artifact, verified
+	#       against the manifest (and against the signed sums, when the release
+	#       is signed)
 	#   @{ Status = 'unavailable' }              the channel cannot deliver one:
 	#       the installer falls back to GitHub
 	#   @{ Status = 'mismatch'; Message }        the artifact does not match its
 	#       manifest: the install stops there, it never falls back
+	#   @{ Status = 'refuse'; Message }          the release cannot be
+	#       authenticated (no signature, a signature that does not verify, a
+	#       signed sum that does not match): the install stops there, it never
+	#       falls back either
 	function Get-EightChannel([string]$base, [string]$platform, [string]$want) {
 		$unavailable = @{ Status = 'unavailable' }
 		if (-not (Test-EightUrl "$base/" 'channel')) { return $unavailable }
@@ -200,23 +227,81 @@ function Install-Eight {
 		if (-not $file -or $file -match '[/\\]' -or $file -match '^\.') { return $unavailable }
 		if ($sha -notmatch '^[0-9a-f]{64}$') { return $unavailable }
 		$out = Join-Path $tmp $file
-		try { Get-EightFile "$base/releases/v$version/$file" $out 'channel' } catch { return $unavailable }
-		$actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()
-		if ($actual -ne $sha) {
-			return @{ Status = 'mismatch'; Message = "Checksum mismatch for $file from $base (expected $sha, got $actual). Nothing installed." }
-		}
-		# The checksums, when the channel has them, must agree with the manifest.
-		$sumsFile = Join-Path $tmp 'channel-SHA256SUMS'
-		try {
-			Get-EightFile "$base/releases/v$version/SHA256SUMS" $sumsFile 'channel'
+		$signed = $false
+		if ($channelKey) {
+			# A signed release: the signed sums are the authority. They are
+			# read - and their signature checked - before the artifact is
+			# fetched: a release the channel cannot prove is refused before a
+			# single byte of it is downloaded. The manifest is checked against
+			# them, never the other way round, and nothing is installed when
+			# they do not agree.
+			$sumsFile = Join-Path $tmp 'channel-SHA256SUMS'
+			try { Get-EightFile "$base/releases/v$version/SHA256SUMS" $sumsFile 'channel' } catch {
+				# The host answered and did not deliver the file: that is a
+				# refusal. A host that never answered is an outage, and an
+				# outage falls back to GitHub.
+				$status = Get-EightHttpStatus $_.Exception.Message
+				if ($status -eq 404 -or $status -eq 403) {
+					return @{ Status = 'refuse'; Message = "the release channel at $base has no SHA256SUMS for v$version; refusing an unverified binary; nothing installed" }
+				}
+				return $unavailable
+			}
+			$sigFile = Join-Path $tmp 'channel-SHA256SUMS.minisig'
+			try { Get-EightFile "$base/releases/v$version/SHA256SUMS.minisig" $sigFile 'channel' } catch {
+				$status = Get-EightHttpStatus $_.Exception.Message
+				if ($status -eq 404 -or $status -eq 403) {
+					return @{ Status = 'refuse'; Message = "the release channel at $base has no SHA256SUMS.minisig for v$version; refusing unsigned checksums; nothing installed" }
+				}
+				return $unavailable
+			}
+			$verdict = Test-EightReleaseSignature $sumsFile $sigFile $channelKey
+			if ($verdict.Status -eq 'invalid') {
+				return @{ Status = 'refuse'; Message = "SHA256SUMS for v$version from $base does not carry a valid release signature; nothing installed" }
+			}
+			if ($verdict.Status -eq 'no-verifier') {
+				return @{ Status = 'refuse'; Message = 'Cannot check the release signature: install minisign and run this again, or set EIGHT_ALLOW_UNVERIFIED=1 to skip it.' }
+			}
+			$signed = ($verdict.Status -eq 'ok')
+			# The signed sums must list our file, and the digest they carry must
+			# be the digest of the bytes we downloaded.
+			$sums = @{}
 			foreach ($line in Get-Content -LiteralPath $sumsFile) {
-				if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
-					if ($Matches[2].Trim() -eq $file -and $Matches[1].ToLower() -ne $actual) {
-						return @{ Status = 'mismatch'; Message = "Checksum mismatch for ${file}: $base/releases/v$version/SHA256SUMS says $($Matches[1]), the manifest says $sha. Nothing installed." }
+				if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') { $sums[$Matches[2].Trim()] = $Matches[1].ToLower() }
+			}
+			if (-not $sums.ContainsKey($file)) {
+				return @{ Status = 'refuse'; Message = "the signed SHA256SUMS for v$version does not list $file; refusing an unverified binary; nothing installed" }
+			}
+			$signedSha = $sums[$file]
+			# The release is proved; only now is the artifact fetched.
+			try { Get-EightFile "$base/releases/v$version/$file" $out 'channel' } catch { return $unavailable }
+			$actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()
+			if ($signedSha -ne $actual) {
+				return @{ Status = 'refuse'; Message = "checksum mismatch for ${file}: the signed SHA256SUMS says $signedSha, the artifact is $actual; nothing installed" }
+			}
+			if ($signedSha -ne $sha) {
+				return @{ Status = 'refuse'; Message = "checksum mismatch for ${file}: the signed SHA256SUMS says $signedSha, the manifest says $sha; nothing installed" }
+			}
+		} else {
+			try { Get-EightFile "$base/releases/v$version/$file" $out 'channel' } catch { return $unavailable }
+			$actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()
+			if ($actual -ne $sha) {
+				return @{ Status = 'mismatch'; Message = "checksum mismatch for $file from $base (expected $sha, got $actual); nothing installed" }
+			}
+			# The checksums, when the channel has them, must agree with the manifest.
+			$sumsFile = Join-Path $tmp 'channel-SHA256SUMS'
+			try {
+				Get-EightFile "$base/releases/v$version/SHA256SUMS" $sumsFile 'channel'
+				foreach ($line in Get-Content -LiteralPath $sumsFile) {
+					if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+						if ($Matches[2].Trim() -eq $file -and $Matches[1].ToLower() -ne $actual) {
+							return @{ Status = 'mismatch'; Message = "checksum mismatch for ${file}: $base/releases/v$version/SHA256SUMS says $($Matches[1]), the manifest says $sha; nothing installed" }
+						}
 					}
 				}
-			}
-		} catch { }
+			} catch { }
+			# The channel is not signed: say so, plainly.
+			Write-Warning 'this release is not signed: only the SHA256 checksum is checked. Install the release signing key to require a signature.'
+		}
 		# Windows starts an .exe: an artifact without that suffix is copied
 		# under one before it is run.
 		$run = $out
@@ -224,7 +309,7 @@ function Install-Eight {
 			$run = "$out.exe"
 			Copy-Item -LiteralPath $out -Destination $run
 		}
-		return @{ Status = 'ok'; Version = $version; File = $file; Path = $run }
+		return @{ Status = 'ok'; Version = $version; File = $file; Path = $run; Signed = $signed }
 	}
 
 	# Run a program with a time limit; returns @{ Code; Out }. Never throws on a non-zero exit.
@@ -251,6 +336,56 @@ function Install-Eight {
 		return @{ Code = $p.ExitCode; Out = $outTask.Result; Err = $errTask.Result }
 	}
 
+	# A minisign to check signatures with: the one on PATH, or else the pinned
+	# release, downloaded and checked against its pinned SHA256 before it runs.
+	# Empty when the pinned archive holds no binary for this machine. Throws
+	# when the download or the pinned checksum fails.
+	function Get-EightMinisign([string]$dir) {
+		$onPath = Get-Command minisign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+		if ($onPath) { return $onPath.Source }
+		# The pinned verifier: exact release, SHA256 checked before it runs.
+		$msZip = "minisign-$EightMinisignVersion-win64.zip"
+		$msUrl = "https://github.com/jedisct1/minisign/releases/download/$EightMinisignVersion/$msZip"
+		$msSha = $EightMinisignWinSha256
+		if ($local -and $env:EIGHT_TEST_MINISIGN_URL) {
+			$msUrl = $env:EIGHT_TEST_MINISIGN_URL
+			if ($env:EIGHT_TEST_MINISIGN_SHA256) { $msSha = $env:EIGHT_TEST_MINISIGN_SHA256 }
+		}
+		Write-Host "Fetching the pinned signature verifier (minisign $EightMinisignVersion)..."
+		$msFile = Join-Path $dir $msZip
+		Get-EightFile $msUrl $msFile 'verifier'
+		$gotSha = (Get-FileHash -LiteralPath $msFile -Algorithm SHA256).Hash.ToLower()
+		if ($gotSha -ne $msSha) { throw "The downloaded minisign does not match its pinned SHA256 (expected $msSha, got $gotSha). Nothing installed." }
+		$msDir = Join-Path $dir 'minisign'
+		Expand-Archive -LiteralPath $msFile -DestinationPath $msDir -Force
+		$msArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+		$msBin = Join-Path $msDir "minisign-win64\$msArch\minisign.exe"
+		if (-not (Test-Path -LiteralPath $msBin)) { return '' }
+		return $msBin
+	}
+
+	# Check the release signature over a SHA256SUMS file with the release key.
+	# Returns:
+	#   @{ Status = 'ok' }           the signature verifies
+	#   @{ Status = 'invalid' }      it does not verify: nothing may be installed
+	#   @{ Status = 'skipped' }      no verifier here, but EIGHT_ALLOW_UNVERIFIED=1
+	#                                asked to go on without one
+	#   @{ Status = 'no-verifier' }  nothing on this machine can check it
+	function Test-EightReleaseSignature([string]$sumsFile, [string]$sigFile, [string]$pubKey) {
+		$msBin = ''
+		try { $msBin = Get-EightMinisign $tmp } catch { $msBin = '' }
+		if ($msBin) {
+			$r = Invoke-EightProcess $msBin @('-q', '-V', '-m', $sumsFile, '-x', $sigFile, '-P', $pubKey) 60
+			if ($r.Code -ne 0) { return @{ Status = 'invalid' } }
+			return @{ Status = 'ok' }
+		}
+		if ($env:EIGHT_ALLOW_UNVERIFIED -eq '1') {
+			Write-Warning 'The release signature was NOT checked (no minisign for this machine), as EIGHT_ALLOW_UNVERIFIED=1 asked.'
+			return @{ Status = 'skipped' }
+		}
+		return @{ Status = 'no-verifier' }
+	}
+
 	function Get-EightVersion([string]$exe) {
 		if (-not (Test-Path -LiteralPath $exe)) { return $null }
 		$r = Invoke-EightProcess $exe @('--version') 15
@@ -272,10 +407,15 @@ function Install-Eight {
 		$channel = $null
 		if ($downloadBase) {
 			$res = Get-EightChannel $downloadBase 'windows-x64' $want
-			if ($res.Status -eq 'mismatch') { throw $res.Message }
+			if ($res.Status -eq 'mismatch' -or $res.Status -eq 'refuse') { throw $res.Message }
 			if ($res.Status -eq 'ok') {
 				$channel = $res
-				Write-Host "8gent v$($channel.Version) is on $downloadBase; its SHA256 matches the manifest."
+				# One line, and it says only what was checked: a signature that
+				# was not checked (EIGHT_ALLOW_UNVERIFIED=1) is not a signature
+				# that verifies.
+				$line = "8gent v$($channel.Version) is on $downloadBase; its SHA256 matches the manifest"
+				if ($channel.Signed) { $line += '; the release signature verifies.' } else { $line += '.' }
+				Write-Host $line
 			} else {
 				Write-Warning "8gent install: $downloadBase did not answer with a usable release; using the GitHub releases instead."
 			}
@@ -362,30 +502,7 @@ function Install-Eight {
 				if (-not $sigUrl) { throw "Release v$version has no SHA256SUMS.minisig; refusing unsigned checksums." }
 				$sigFile = Join-Path $tmp 'SHA256SUMS.minisig'
 				Get-EightFile $sigUrl $sigFile 'asset'
-				$msBin = $null
-				$onPath = Get-Command minisign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-				if ($onPath) {
-					$msBin = $onPath.Source
-				} else {
-					# The pinned verifier: exact release, SHA256 checked before it runs.
-					$msZip = "minisign-$EightMinisignVersion-win64.zip"
-					$msUrl = "https://github.com/jedisct1/minisign/releases/download/$EightMinisignVersion/$msZip"
-					$msSha = $EightMinisignWinSha256
-					if ($local -and $env:EIGHT_TEST_MINISIGN_URL) {
-						$msUrl = $env:EIGHT_TEST_MINISIGN_URL
-						if ($env:EIGHT_TEST_MINISIGN_SHA256) { $msSha = $env:EIGHT_TEST_MINISIGN_SHA256 }
-					}
-					Write-Host "Fetching the pinned signature verifier (minisign $EightMinisignVersion)..."
-					$msFile = Join-Path $tmp $msZip
-					Get-EightFile $msUrl $msFile 'verifier'
-					$gotSha = (Get-FileHash -LiteralPath $msFile -Algorithm SHA256).Hash.ToLower()
-					if ($gotSha -ne $msSha) { throw "The downloaded minisign does not match its pinned SHA256 (expected $msSha, got $gotSha). Nothing installed." }
-					$msDir = Join-Path $tmp 'minisign'
-					Expand-Archive -LiteralPath $msFile -DestinationPath $msDir -Force
-					$msArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
-					$msBin = Join-Path $msDir "minisign-win64\$msArch\minisign.exe"
-					if (-not (Test-Path -LiteralPath $msBin)) { $msBin = $null }
-				}
+				$msBin = Get-EightMinisign $tmp
 				if ($msBin) {
 					$r = Invoke-EightProcess $msBin @('-q', '-V', '-m', $sumsFile, '-x', $sigFile, '-P', $key) 60
 					if ($r.Code -ne 0) { throw "SHA256SUMS for v$version does not carry a valid release signature. Nothing installed." }

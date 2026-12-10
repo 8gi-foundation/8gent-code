@@ -19,7 +19,10 @@
 # under <base>/releases/v<version>/. When that server cannot deliver a
 # verified artifact, the GitHub path below takes over. A SHA256 that does not
 # match is the one failure that never falls back: an artifact that does not
-# match its manifest is never installed.
+# match its manifest is never installed. Once a release key is embedded, a
+# release the channel cannot authenticate is refused the same way: the
+# channel's pointer named a version, and falling back would install a
+# different one.
 #
 # Trust chain, in order; any failure stops the install with nothing changed:
 #   1. Only https, only github.com release downloads, and redirects only to
@@ -30,15 +33,20 @@
 #      checked with `minisign` from PATH, or else with minisign 0.12 downloaded
 #      from github.com/jedisct1/minisign and pinned by the SHA256 below.
 #      EIGHT_ALLOW_UNVERIFIED=1 is the explicit opt-out when no verifier can run.
+#      This covers the GitHub path and our own server alike: both release
+#      paths authenticate the release the same way.
 #   3. The binary is checked against GitHub's build provenance attestation
 #      (signed by release-binaries.yml for this tag) with `gh attestation
 #      verify` when the GitHub CLI is installed and signed in.
 #   4. The binary's SHA256 must match SHA256SUMS, and its own --version must
 #      name the release, before it replaces anything.
 #
-# From our own server the manifest's SHA256 is the anchor (the server is
-# ours), and SHA256SUMS is checked too when the channel has one. The release
-# signature and the GitHub attestation cover the GitHub path only.
+# From our own server the manifest's SHA256 is the anchor while no release key
+# is embedded, and SHA256SUMS is checked too when the channel has one. Once a
+# key is embedded the channel path verifies the release signature exactly as
+# the GitHub path does: the manifest alone proves only that the host meant to
+# serve those bytes, not who published them. The GitHub build attestation
+# still covers the GitHub path only.
 #
 # Settings (environment variables, all optional):
 #   EIGHT_VERSION           install this version (0.20.0 or v0.20.0) instead of the newest; no API call
@@ -494,14 +502,18 @@ release_candidates() {
 # Set MS_BIN to a minisign that can run here: the one on PATH, or the pinned
 # 0.12 release downloaded and checked against its embedded SHA256. Empty when
 # neither is possible (no pinned build for this platform, or no unzip/tar).
+# The argument says whether the source being served is a local one: the test
+# knobs below only apply to a local source, so a real install never reaches
+# for a test server's verifier.
 find_minisign() {
+	source_local="${1:-$LOCAL}"
 	MS_BIN=""
 	if command -v minisign >/dev/null 2>&1; then
 		MS_BIN="minisign"
 		return 0
 	fi
 	# Test servers only: behave as a machine with no usable verifier.
-	if [ "$LOCAL" = 1 ] && [ -n "${EIGHT_TEST_NO_VERIFIER:-}" ]; then return 0; fi
+	if [ "$source_local" = 1 ] && [ -n "${EIGHT_TEST_NO_VERIFIER:-}" ]; then return 0; fi
 	case "${os}-${arch}" in
 		linux-x64) a="minisign-${MINISIGN_VERSION}-linux.tar.gz" sha="$MINISIGN_LINUX_SHA256" inner="minisign-linux/x86_64/minisign" ;;
 		linux-arm64) a="minisign-${MINISIGN_VERSION}-linux.tar.gz" sha="$MINISIGN_LINUX_SHA256" inner="minisign-linux/aarch64/minisign" ;;
@@ -509,7 +521,7 @@ find_minisign() {
 		*) return 0 ;;
 	esac
 	murl="https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/${a}"
-	if [ "$LOCAL" = 1 ] && [ -n "${EIGHT_TEST_MINISIGN_URL:-}" ]; then
+	if [ "$source_local" = 1 ] && [ -n "${EIGHT_TEST_MINISIGN_URL:-}" ]; then
 		murl="$EIGHT_TEST_MINISIGN_URL"
 		sha="${EIGHT_TEST_MINISIGN_SHA256:-$sha}"
 	fi
@@ -649,6 +661,16 @@ channel_try() {
 	CHANNEL_VERSION=""
 	CHANNEL_BASE="$(channel_base_url)" || return 1
 	[ -n "$CHANNEL_BASE" ] || return 1
+	# The channel's own source, and the key it trusts. Our own server is
+	# remote in a real install, so it trusts only the embedded key; a local
+	# test server may be given a test key instead, and without one the
+	# channel's release is not signed.
+	CHANNEL_LOCAL=0
+	case "$CHANNEL_BASE" in
+		http://127.0.0.1:* | http://127.0.0.1/*) CHANNEL_LOCAL=1 ;;
+	esac
+	CHANNEL_KEY="$EIGHT_SIGNING_KEY"
+	if [ "$CHANNEL_LOCAL" = 1 ]; then CHANNEL_KEY="${EIGHT_TEST_SIGNING_KEY:-}"; fi
 	if ! channel_allowed "${CHANNEL_BASE}/"; then
 		warn "EIGHT_DOWNLOAD_BASE must be https (or http://127.0.0.1 for tests); using the GitHub releases instead"
 		return 1
@@ -686,6 +708,26 @@ channel_download() {
 	fi
 	[ "$chver_manifest" = "$chver" ] || return 1
 	manifest_artifact "$chman" "$PLATFORM" || return 1
+	# With a release key embedded the channel must authenticate the release
+	# exactly as the GitHub path does. The manifest is served by the same host
+	# as the artifact, so a digest that matches the manifest proves only that
+	# the host meant to serve those bytes - not who published them. The signed
+	# SHA256SUMS are the only thing that says who published them.
+	if [ -n "$CHANNEL_KEY" ]; then
+		CHANNEL_SIGNED=0
+		channel_signed_release "$chver" || return 1
+		CHANNEL_VERSION="$chver"
+		# One line, and it says only what was checked: a signature that was
+		# not checked (EIGHT_ALLOW_UNVERIFIED=1) is not a signature that
+		# verifies.
+		if [ "$CHANNEL_SIGNED" = 1 ]; then
+			say "8gent v${chver} is on ${CHANNEL_BASE}; its SHA256 matches the manifest; the release signature verifies."
+		else
+			say "8gent v${chver} is on ${CHANNEL_BASE}; its SHA256 matches the manifest."
+		fi
+		return 0
+	fi
+
 	# The artifact itself.
 	fetch_channel "${CHANNEL_BASE}/releases/v${chver}/${MAN_FILE}" "$TMP/$ASSET" || return 1
 	chgot="$(sha256_of "$TMP/$ASSET")"
@@ -699,8 +741,63 @@ channel_download() {
 			die "checksum mismatch for ${MAN_FILE}: ${CHANNEL_BASE}/releases/v${chver}/SHA256SUMS says ${chexpected}, the manifest says ${MAN_SHA}; nothing installed"
 		fi
 	fi
+	warn "this release is not signed: only the SHA256 checksum is checked. Install the release signing key to require a signature."
 	CHANNEL_VERSION="$chver"
 	say "8gent v${chver} is on ${CHANNEL_BASE}; its SHA256 matches the manifest."
+	return 0
+}
+
+# channel_signed_release VERSION: the channel's release must be authenticated
+# by the release key embedded in this script.
+#
+# Returns 1 when the channel cannot deliver the release at all - the mirror
+# takes over then. Dies when the channel answers but the release cannot be
+# authenticated: nothing is installed, and there is no fallback. The reason
+# for the difference: a host that cannot be reached is an outage, while a host
+# that answers 404 for the checksums or the signature is serving a release it
+# cannot prove. And the channel's pointer named a version, so falling back
+# would install a different one without saying so.
+channel_signed_release() {
+	chver="$1"
+	if ! fetch_channel "${CHANNEL_BASE}/releases/v${chver}/SHA256SUMS" "$TMP/channel-SHA256SUMS"; then
+		case "${FETCH_STATUS:-}" in
+			404 | 403)
+				die "the release channel at ${CHANNEL_BASE} has no SHA256SUMS for v${chver}; refusing an unverified binary; nothing installed"
+				;;
+			*)
+				return 1
+				;;
+		esac
+	fi
+	if ! fetch_channel "${CHANNEL_BASE}/releases/v${chver}/SHA256SUMS.minisig" "$TMP/channel-SHA256SUMS.minisig"; then
+		case "${FETCH_STATUS:-}" in
+			404 | 403)
+				die "the release channel at ${CHANNEL_BASE} has no SHA256SUMS.minisig for v${chver}; refusing unsigned checksums; nothing installed"
+				;;
+			*)
+				return 1
+				;;
+		esac
+	fi
+	# The signature over the checksums, with the key clients trust.
+	find_minisign "$CHANNEL_LOCAL"
+	if [ -n "$MS_BIN" ]; then
+		"$MS_BIN" -q -V -m "$TMP/channel-SHA256SUMS" -x "$TMP/channel-SHA256SUMS.minisig" -P "$CHANNEL_KEY" >/dev/null 2>&1 ||
+			die "SHA256SUMS for v${chver} from ${CHANNEL_BASE} does not carry a valid release signature; nothing installed"
+		CHANNEL_SIGNED=1
+	elif [ "${EIGHT_ALLOW_UNVERIFIED:-}" = 1 ]; then
+		warn "The release signature was NOT checked (no minisign for this machine), as EIGHT_ALLOW_UNVERIFIED=1 asked."
+	else
+		die "Cannot check the release signature: install minisign and run this again, or set EIGHT_ALLOW_UNVERIFIED=1 to skip it."
+	fi
+	# The signed digest is the authority: the artifact we downloaded must be
+	# it, and the manifest must agree with it.
+	chexpected="$(awk -v f="$MAN_FILE" '$2 == f || $2 == "*" f {print $1}' "$TMP/channel-SHA256SUMS" | head -n 1 | tr 'A-F' 'a-f')"
+	[ -n "$chexpected" ] || die "the signed SHA256SUMS for v${chver} does not list ${MAN_FILE}; refusing an unverified binary; nothing installed"
+	fetch_channel "${CHANNEL_BASE}/releases/v${chver}/${MAN_FILE}" "$TMP/$ASSET" || return 1
+	chgot="$(sha256_of "$TMP/$ASSET")"
+	[ "$chexpected" = "$chgot" ] || die "checksum mismatch for ${MAN_FILE}: the signed SHA256SUMS says ${chexpected}, the artifact is ${chgot}; nothing installed"
+	[ "$chexpected" = "$MAN_SHA" ] || die "checksum mismatch for ${MAN_FILE}: the signed SHA256SUMS says ${chexpected}, the manifest says ${MAN_SHA}; nothing installed"
 	return 0
 }
 
@@ -725,9 +822,12 @@ main() {
 	else
 		SITE="https://github.com/${REPO}/releases"
 	fi
-	# A local test server may supply its own key; a real install trusts only the embedded one.
+	# The release key for a source. A remote source trusts only the embedded
+	# key: a test key in the environment must never be able to downgrade a
+	# real install. A local source - a test server on this machine - may be
+	# given a test key instead, and without one it has no key at all.
 	KEY="$EIGHT_SIGNING_KEY"
-	if [ "$LOCAL" = 1 ] && [ -n "${EIGHT_TEST_SIGNING_KEY:-}" ]; then KEY="$EIGHT_TEST_SIGNING_KEY"; fi
+	if [ "$LOCAL" = 1 ]; then KEY="${EIGHT_TEST_SIGNING_KEY:-}"; fi
 
 	DRY_RUN=0
 	for a in "$@"; do
@@ -895,7 +995,7 @@ main() {
 			release_asset SHA256SUMS.minisig || die "release v${VERSION} has no SHA256SUMS.minisig; refusing unsigned checksums"
 			SIG_URL="$AURL"
 			fetch "$SIG_URL" "$TMP/SHA256SUMS.minisig" asset || die "could not download SHA256SUMS.minisig for v${VERSION}"
-			find_minisign
+			find_minisign "$LOCAL"
 			if [ -n "$MS_BIN" ]; then
 				"$MS_BIN" -q -V -m "$TMP/SHA256SUMS" -x "$TMP/SHA256SUMS.minisig" -P "$KEY" >/dev/null 2>&1 ||
 					die "SHA256SUMS for v${VERSION} does not carry a valid release signature; nothing installed"
