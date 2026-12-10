@@ -20,6 +20,7 @@ test.skipIf(!existsSync(join(ROOT, ".git")))(
 			mkdirSync(tree);
 			git("archive", "-o", tar, "HEAD");
 			execFileSync("tar", ["-xf", tar, "-C", tree]);
+			expect(git("ls-files", "dist")).toBe(""); // the disk walk skips the top-level dist/
 			const tracked = git("ls-files", "-z").split("\0").filter(Boolean).sort();
 			for (const list of [literalList, gateList]) expect(list(tree)).toEqual(tracked);
 		} finally {

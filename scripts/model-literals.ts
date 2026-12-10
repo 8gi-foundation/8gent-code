@@ -79,6 +79,7 @@ export function listFiles(root: string): string[] {
 	const walk = (dir: string): string[] =>
 		readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
 			if (e.name === "node_modules" || e.name === ".git") return [];
+			if (dir === "" && e.name === "dist" && e.isDirectory()) return [];
 			return e.isDirectory() ? walk(`${dir}${e.name}/`) : [dir + e.name];
 		});
 	return walk("").sort();
