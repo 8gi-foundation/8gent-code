@@ -24,7 +24,7 @@ import { join } from "node:path";
 const SCRIPTS = join(import.meta.dir, "..");
 const PUBLISHER = join(SCRIPTS, "publish-release.py");
 const VERSION = "0.20.49";
-const ARTIFACT = "8gent-linux-x64.tar.gz";
+const ARTIFACT = "8gent-linux-x64";
 
 /** A valid release public key: 42 bytes, "Ed" first. */
 const PUBLIC_KEY = Buffer.concat([
@@ -160,6 +160,31 @@ describe("publish-release.py", () => {
 		expect(readFileSync(join(out, "install.ps1"), "utf8")).toBe(
 			readFileSync(join(repo, "scripts", "install.ps1"), "utf8"),
 		);
+	});
+
+	test("the artifact names a release actually produces are published, and the rest are named", () => {
+		// A release builds raw binaries (scripts/build-binaries.ts): 8gent-linux-x64,
+		// 8gent-windows-x64.exe. The channel installer downloads the artifact and runs
+		// it, so a tarball cannot be served as a platform's artifact - and a file that
+		// is not published has to be named, not dropped in silence.
+		writeFileSync(join(artifacts, "8gent-windows-x64.exe"), "MZ");
+		writeFileSync(join(artifacts, "8gent-linux-x64.tar.gz"), "not runnable");
+		writeFileSync(join(artifacts, "8gent-windows-x64-baseline.exe"), "MZ");
+		const r = run();
+		expect(r.code).toBe(0);
+		const manifest = JSON.parse(readFileSync(join(out, "stable.json"), "utf8"));
+		expect(manifest.artifacts.map((a: { platform: string }) => a.platform).sort()).toEqual([
+			"linux-x64",
+			"windows-x64",
+		]);
+		expect(manifest.artifacts.map((a: { file: string }) => a.file)).toContain("8gent-linux-x64");
+		// The tarball and the baseline build are not published, and both are named.
+		expect(r.out).toContain("8gent-linux-x64.tar.gz");
+		expect(r.out).toContain("windows-x64-baseline");
+		expect(r.out).toContain("not a known platform");
+		expect(() =>
+			readFileSync(join(out, "releases", `v${VERSION}`, "8gent-linux-x64.tar.gz")),
+		).toThrow();
 	});
 
 	test("the read-back catches a corrupted file", () => {
