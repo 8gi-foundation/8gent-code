@@ -34,6 +34,7 @@ process.env.EIGHT_SYSTEM_ONE = "0";
 type Run = (command: string, timeoutSec?: number) => Promise<string>;
 let native: Run;
 let text: Run;
+let restore = () => {};
 
 beforeAll(async () => {
 	const ai = await import("./tools");
@@ -53,12 +54,23 @@ beforeAll(async () => {
 		permissionManager: { checkPermission: () => string };
 		hookManager: { executeHooks: () => Promise<undefined> };
 	};
+	// Both managers are process-wide singletons: afterAll must leave them as they were.
+	const { permissionManager: pm, hookManager: hm } = inner;
+	const [ownCheck, check] = [Object.hasOwn(pm, "checkPermission"), pm.checkPermission];
+	const [ownHooks, hooks] = [Object.hasOwn(hm, "executeHooks"), hm.executeHooks];
+	restore = () => {
+		if (ownCheck) pm.checkPermission = check;
+		else delete (pm as { checkPermission?: unknown }).checkPermission;
+		if (ownHooks) hm.executeHooks = hooks;
+		else delete (hm as { executeHooks?: unknown }).executeHooks;
+	};
 	inner.permissionManager.checkPermission = () => "allowed";
 	inner.hookManager.executeHooks = async () => undefined;
 	text = (command, timeoutSec) => ex.runCommand(command, timeoutSec);
 });
 
 afterAll(() => {
+	restore();
 	for (const [k, v] of Object.entries(saved)) {
 		if (v === undefined) delete process.env[k];
 		else process.env[k] = v;
