@@ -135,7 +135,7 @@ describe("publish-release.py", () => {
 		// The real shape of the defect: a musl row that is a copy of the glibc build.
 		// It downloads, its checksum matches, its size matches, and it cannot start.
 		copyFileSync(join(artifacts, ARTIFACT), join(artifacts, "8gent-linux-musl-x64"));
-		const r = run();
+		const r = run({ publicKey: PUBLIC_KEY, secretKey: "secret", minisign: {} });
 		expect(r.code).toBe(2);
 		expect(r.out).toContain("REFUSING");
 		expect(r.out).toContain("linux-musl-x64 and linux-x64");
@@ -147,7 +147,7 @@ describe("publish-release.py", () => {
 
 	test("the same two platforms with their own bytes are published side by side", () => {
 		writeFileSync(join(artifacts, "8gent-linux-musl-x64"), "the musl bytes, a different interpreter\n");
-		const r = run();
+		const r = run({ publicKey: PUBLIC_KEY, secretKey: "secret", minisign: {} });
 		expect(r.code).toBe(0);
 		const manifest = JSON.parse(readFileSync(join(out, "stable.json"), "utf8"));
 		expect(manifest.artifacts.map((a: { platform: string }) => a.platform).sort()).toEqual([
@@ -159,9 +159,10 @@ describe("publish-release.py", () => {
 	});
 
 	test("writes the channel: pointer, manifest, artifact, sums, per-version manifest and the installers", () => {
-		const r = run();
+		const r = run({ publicKey: PUBLIC_KEY, secretKey: "secret", minisign: {} });
 		expect(r.code).toBe(0);
-		expect(r.out).toContain("unsigned");
+		expect(r.out).not.toContain("unsigned");
+		expect(existsSync(join(out, "releases", `v${VERSION}`, "SHA256SUMS.minisig"))).toBe(true);
 		expect(readFileSync(join(out, "stable"), "utf8")).toBe(`${VERSION}\n`);
 		const manifest = JSON.parse(readFileSync(join(out, "stable.json"), "utf8"));
 		expect(manifest.version).toBe(VERSION);
@@ -198,7 +199,7 @@ describe("publish-release.py", () => {
 		writeFileSync(join(artifacts, "8gent-windows-x64.exe"), "MZ");
 		writeFileSync(join(artifacts, "8gent-linux-x64.tar.gz"), "not runnable");
 		writeFileSync(join(artifacts, "8gent-windows-x64-baseline.exe"), "MZ");
-		const r = run();
+		const r = run({ publicKey: PUBLIC_KEY, secretKey: "secret", minisign: {} });
 		expect(r.code).toBe(0);
 		const manifest = JSON.parse(readFileSync(join(out, "stable.json"), "utf8"));
 		expect(manifest.artifacts.map((a: { platform: string }) => a.platform).sort()).toEqual([
@@ -233,12 +234,17 @@ describe("publish-release.py", () => {
 		expect(r.out).toContain("REFUSING");
 	});
 
-	test("neither key ships unsigned, with a notice", () => {
+	test("neither key: nothing is written, because every client would refuse what it advertised", () => {
+		// Was "ships unsigned, with a notice". The clients now refuse a channel release no
+		// pinned key can authenticate, so an unsigned publish would advertise a release that
+		// nothing installs - a dead channel with a green exit code.
 		const r = run();
-		expect(r.code).toBe(0);
-		expect(r.out).toContain("note:");
-		expect(r.out).toContain("unsigned");
-		expect(() => readFileSync(join(out, "releases", `v${VERSION}`, "SHA256SUMS.minisig"))).toThrow();
+		expect(r.code).toBe(3);
+		expect(r.out).toContain("REFUSING: no release signing key");
+		expect(r.out).toContain("nothing was written");
+		expect(existsSync(join(out, "stable"))).toBe(false);
+		expect(existsSync(join(out, "stable.json"))).toBe(false);
+		expect(existsSync(join(out, "releases"))).toBe(false);
 	});
 
 	test("a signature that does not verify refuses, and nothing is uploaded", () => {

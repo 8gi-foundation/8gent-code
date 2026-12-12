@@ -17,10 +17,11 @@ Produces, under <out>:
 Then it **re-reads what it wrote** and checks every hash again. Trusting the upload is how a release ships broken: the
 interesting failure is a truncated or re-encoded object, and only a read-back sees it.
 
-Signing fails closed, the way scripts/release-sign.sh does: a public key with no secret key, or a secret key with no
-public key, is refused (exit 3) instead of shipping a release the clients would refuse. With neither, the release ships
-unsigned, with a notice. When it does sign, it verifies its own signature against the public key before anything is
-uploaded.
+Signing is not optional, and all three key states fail closed (exit 3) rather than advertise a release the clients
+refuse: a public key with no secret key, a secret key with no public key, and no key at all. The third read "ship
+unsigned, with a notice" until the clients were changed to refuse any channel release they cannot authenticate
+(scripts/install.sh, scripts/install.ps1, packages/eight/channel-fetch.ts) - a publisher that advertised one would be
+serving an install that nothing installs. The signature is verified against the public key before anything is uploaded.
 
 The two keys are different halves and are named for what they are: `--secret-key-file` is the path to the minisign
 SECRET key file, `--public-key-file` (default scripts/release-signing.pub) is the public key the clients embed.
@@ -109,7 +110,7 @@ def git_commit() -> str:
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
 
 
-def check_tree(out: str, version: str, repo_root: str, signed: bool) -> list[str]:
+def check_tree(out: str, version: str, repo_root: str) -> list[str]:
     """Re-read the channel on disk and report every problem. An empty list means it is right."""
     problems: list[str] = []
     rel_dir = os.path.join(out, "releases", f"v{version}")
@@ -187,10 +188,9 @@ def check_tree(out: str, version: str, repo_root: str, signed: bool) -> list[str
                     f"SHA256SUMS says {listed[file][:16]}… for {file}, the manifest says {str(row.get('sha256'))[:16]}…"
                 )
 
-    if signed:
-        sig = os.path.join(rel_dir, "SHA256SUMS.minisig")
-        if not os.path.exists(sig) or os.path.getsize(sig) == 0:
-            problems.append("SHA256SUMS.minisig is missing or empty")
+    sig = os.path.join(rel_dir, "SHA256SUMS.minisig")
+    if not os.path.exists(sig) or os.path.getsize(sig) == 0:
+        problems.append("SHA256SUMS.minisig is missing or empty")
 
     for name in ("install.sh", "install.ps1"):
         served = os.path.join(out, name)
@@ -268,6 +268,15 @@ def main() -> int:
         print(
             f"  REFUSING: a secret key was given but {a.public_key_file} is empty; "
             "add the public key there first"
+        )
+        return 3
+
+    if not public_key and not secret_available:
+        print(
+            f"  REFUSING: no release signing key - {a.public_key_file} holds no key and no secret key was given. "
+            "The clients refuse a channel release they cannot authenticate, so publishing one would advertise a "
+            f"release that nothing installs. Make the key first, put its public half in {a.public_key_file}, and run "
+            "this again; nothing was written"
         )
         return 3
 
@@ -380,84 +389,77 @@ def main() -> int:
             return 3
         shutil.copyfile(source, os.path.join(a.out, name))
 
-    signed = False
-    if secret_available:
-        sig = os.path.join(rel_dir, "SHA256SUMS.minisig")
-        minisign = os.environ.get("MINISIGN", "minisign")
-        try:
-            subprocess.run(
-                [
-                    minisign,
-                    "-S",
-                    "-s",
-                    secret_key_file,
-                    "-m",
-                    os.path.join(rel_dir, "SHA256SUMS"),
-                    "-x",
-                    sig,
-                    "-t",
-                    f"8gent v{a.version} SHA256SUMS",
-                ],
-                check=True,
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-            )
-        except (OSError, subprocess.CalledProcessError) as err:
-            print(f"  REFUSING: signing failed: {err}")
-            return 3
-        if not os.path.exists(sig) or os.path.getsize(sig) == 0:
-            print("  REFUSING: minisign wrote no signature")
-            return 3
-        # The signature is checked against the very key the clients embed, before
-        # anything is uploaded: a signature nobody can verify is not a signature.
-        try:
-            subprocess.run(
-                [
-                    minisign,
-                    "-V",
-                    "-q",
-                    "-m",
-                    os.path.join(rel_dir, "SHA256SUMS"),
-                    "-x",
-                    sig,
-                    "-P",
-                    public_key,
-                ],
-                check=True,
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-            )
-        except (OSError, subprocess.CalledProcessError) as err:
-            print(
-                f"  REFUSING: the signature does not verify against {a.public_key_file}: {err}; "
-                "nothing was uploaded"
-            )
-            return 3
-        signed = True
-        print(f"  signed SHA256SUMS with {a.secret_key_file}; the signature verifies against {a.public_key_file}")
-    else:
-        print(
-            f"  note: no release signing key yet ({a.public_key_file} is empty and no secret key was "
-            "given); SHA256SUMS is unsigned - the channel is checked by digest only"
+    sig = os.path.join(rel_dir, "SHA256SUMS.minisig")
+    minisign = os.environ.get("MINISIGN", "minisign")
+    try:
+        subprocess.run(
+            [
+                minisign,
+                "-S",
+                "-s",
+                secret_key_file,
+                "-m",
+                os.path.join(rel_dir, "SHA256SUMS"),
+                "-x",
+                sig,
+                "-t",
+                f"8gent v{a.version} SHA256SUMS",
+            ],
+            check=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
         )
+    except (OSError, subprocess.CalledProcessError) as err:
+        print(f"  REFUSING: signing failed: {err}")
+        return 3
+    if not os.path.exists(sig) or os.path.getsize(sig) == 0:
+        print("  REFUSING: minisign wrote no signature")
+        return 3
+    # The signature is checked against the very key the clients embed, before
+    # anything is uploaded: a signature nobody can verify is not a signature.
+    try:
+        subprocess.run(
+            [
+                minisign,
+                "-V",
+                "-q",
+                "-m",
+                os.path.join(rel_dir, "SHA256SUMS"),
+                "-x",
+                sig,
+                "-P",
+                public_key,
+            ],
+            check=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError) as err:
+        print(
+            f"  REFUSING: the signature does not verify against {a.public_key_file}: {err}; "
+            "nothing was uploaded"
+        )
+        return 3
+    signed = True
+    print(f"  signed SHA256SUMS with {a.secret_key_file}; the signature verifies against {a.public_key_file}")
 
     # ---- read back what was written; trusting the write is how a broken release ships
     print("  verifying by re-reading what was written:")
-    problems = check_tree(a.out, a.version, repo_root, signed)
+    problems = check_tree(a.out, a.version, repo_root)
     if problems:
         print(f"  FAILED: {len(problems)} problem(s) on read-back")
         for p in problems:
             print(f"    {p}")
         return 1
 
-    print(f"  ok: {len(artifacts)} artifact(s), pointer {a.version}, signed={signed}")
+    print(f"  ok: {len(artifacts)} artifact(s), pointer {a.version}, signed")
     print(f"  channel root: {a.out}")
     print("  files to upload:")
     for rel in (
         ["stable", "stable.json", "install.sh", "install.ps1"]
         + [f"releases/v{a.version}/release.json", f"releases/v{a.version}/SHA256SUMS"]
         + [f"releases/v{a.version}/{row['file']}" for row in artifacts]
-        + ([f"releases/v{a.version}/SHA256SUMS.minisig"] if signed else [])
+        + [f"releases/v{a.version}/SHA256SUMS.minisig"]
     ):
         print(f"    {rel}")
 
