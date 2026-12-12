@@ -852,8 +852,7 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 
 		// Our channel first, GitHub as the mirror. The channel is a set of static files on a host we control, so a
 		// vendor flag costs one mirror instead of every installed copy's ability to update - including its ability to
-		// take a security fix. It is switched on by EIGHT_DOWNLOAD_BASE because the default base is not pointed at our
-		// box yet, and an updater that waits on a dead host on every run helps nobody.
+		// take a security fix. It is on by default: channelBasesFor names our base when EIGHT_DOWNLOAD_BASE is unset.
 		const attempts: { source: string; why: string }[] = [];
 		const {
 			channelAttempts,
