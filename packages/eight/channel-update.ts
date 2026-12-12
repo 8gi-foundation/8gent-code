@@ -1,9 +1,9 @@
 /**
  * The channel, as the updater sees it: which bases to try, which platform this machine is, and one staged file.
  *
- * The switch is `EIGHT_DOWNLOAD_BASE`, and it is explicit on purpose: the default base (downloads.8gi.org) is not pointed
- * at our box yet, and an updater that waits on a dead host on every run helps nobody. Once the box is pointed, the name
- * of the base is the only thing that changes - the path below is the same one.
+ * The channel is on by default: `defaultBases` names our own host, so an installed copy updates from us without anybody
+ * exporting anything. `EIGHT_DOWNLOAD_BASE` still replaces the whole list when it is set, which is how a mirror, or the
+ * dead-host red test, points the updater somewhere else.
  *
  * GitHub is not a base here. It stays the mirror: when the channel does not answer, the updater falls through to the
  * release API it always used, and when both are dead the person is told about both.
@@ -18,14 +18,17 @@ import {
 	fetchVerifiedArtifact,
 } from "./channel-fetch.ts";
 import { type Marker, formatMarker } from "./install-marker.ts";
-import { ChannelExhausted, type FetchLike } from "./release-channel.ts";
+import { ChannelExhausted, defaultBases, type FetchLike } from "./release-channel.ts";
 
 export type Attempt = { source: string; why: string };
 
-/** The bases to try, ours only. Empty means the channel is not switched on. */
+/**
+ * The bases to try. Ours by default, so a copy installed from our channel keeps updating from it without a variable;
+ * `EIGHT_DOWNLOAD_BASE` replaces the whole list when it is set.
+ */
 export function channelBasesFor(env: Record<string, string | undefined> = process.env): string[] {
 	const base = (env.EIGHT_DOWNLOAD_BASE ?? "").trim();
-	return base ? [base] : [];
+	return base ? [base] : defaultBases(env);
 }
 
 /** The channel's platform name for this machine, or null when the channel has no row for it. */

@@ -959,7 +959,8 @@ describe("binary channel", () => {
 		const r = await base(exe, f, { currentVersion: "0.25.0" });
 		expect(r.status).toBe("refused-downgrade");
 		expect(readFileSync(exe, "utf8")).toBe("DEV");
-		expect(f.calls).toEqual([RELEASES]);
+		// The channel is consulted first now, so the releases API is one of the sources asked, not the only one.
+		expect(f.calls).toContain(RELEASES);
 	});
 
 	test("an asset URL outside the repository's releases is refused", async () => {
@@ -1011,12 +1012,19 @@ describe("binary channel", () => {
 		}
 	});
 
-	test("every request asks fetch not to follow redirects itself", async () => {
+	test("every GitHub request asks fetch not to follow redirects itself", async () => {
 		const exe = join(dir, "8gent");
 		writeFileSync(exe, "OLD");
 		const f = fakeFetch(routes());
 		await base(exe, f);
-		expect(f.inits.every((i) => i?.redirect === "manual")).toBe(true);
+		// The channel's own fetches (release-channel.ts, channel-fetch.ts) pass no init, so fetch follows redirects
+		// for them and no hop is validated; this property is the GitHub path's, which checks every hop.
+		const github = f.inits.filter(
+			(_init, n) =>
+				f.calls[n].includes("github.com") || f.calls[n].includes("githubusercontent.com"),
+		);
+		expect(github.length).toBeGreaterThan(0);
+		expect(github.every((i) => i?.redirect === "manual")).toBe(true);
 	});
 
 	describe("signed SHA256SUMS", () => {
