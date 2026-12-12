@@ -917,6 +917,7 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 					},
 					writeFile: (p, bytes) => writeFileSync(p, bytes, { mode: 0o755 }),
 					signing,
+					allowUnsigned: (o.env ?? process.env).EIGHT_ALLOW_UNSIGNED_CHANNEL === "1",
 				});
 			} catch (err) {
 				if (err instanceof ChannelExhausted) {

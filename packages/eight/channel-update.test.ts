@@ -101,7 +101,7 @@ describe("the updater's channel branch", () => {
 		const res = await runSelfUpdate({
 			currentVersion: "0.20.48",
 			channel: "binary",
-			env: { EIGHT_DOWNLOAD_BASE: BASE, EIGHT_HOME: dir },
+			env: { EIGHT_DOWNLOAD_BASE: BASE, EIGHT_HOME: dir, EIGHT_ALLOW_UNSIGNED_CHANNEL: "1" },
 			execPath,
 			platform: "linux",
 			arch: "x64",
@@ -165,7 +165,7 @@ describe("the updater's channel branch", () => {
 		const res = await runSelfUpdate({
 			currentVersion: "0.20.48",
 			channel: "binary",
-			env: { EIGHT_DOWNLOAD_BASE: BASE, EIGHT_HOME: dir },
+			env: { EIGHT_DOWNLOAD_BASE: BASE, EIGHT_HOME: dir, EIGHT_ALLOW_UNSIGNED_CHANNEL: "1" },
 			execPath,
 			platform: "linux",
 			arch: "x64",
@@ -278,14 +278,18 @@ describe("the channel authenticates the release", () => {
 	/** One update against the channel, with the log lines kept. */
 	async function update(
 		fetchImpl: FetchLike,
-		o: { base?: string; signingKey?: string } = {},
+		o: { base?: string; signingKey?: string; allowUnsigned?: boolean } = {},
 	): Promise<{ res: SelfUpdateResult; logs: string[]; execPath: string }> {
 		const { dir, execPath } = tempInstall();
 		const logs: string[] = [];
 		const res = await runSelfUpdate({
 			currentVersion: "0.20.48",
 			channel: "binary",
-			env: { EIGHT_DOWNLOAD_BASE: o.base ?? BASE, EIGHT_HOME: dir },
+			env: {
+				EIGHT_DOWNLOAD_BASE: o.base ?? BASE,
+				EIGHT_HOME: dir,
+				...(o.allowUnsigned ? { EIGHT_ALLOW_UNSIGNED_CHANNEL: "1" } : {}),
+			},
 			execPath,
 			platform: "linux",
 			arch: "x64",
@@ -367,9 +371,24 @@ describe("the channel authenticates the release", () => {
 		expect(readFileSync(execPath, "utf8")).toBe("the old binary");
 	});
 
-	test("with no key the release installs, and the person is told it is not signed", async () => {
+	test("with no key the channel is refused: its checksums come from the host that serves the bytes", async () => {
 		const fetchImpl = fakeFetch(channelFiles());
-		const { res, logs, execPath } = await update(fetchImpl, { signingKey: "" });
+		const { res, execPath } = await update(fetchImpl, { signingKey: "" });
+		expect(res.status).toBe("failed");
+		const msg = res.status === "failed" ? res.message : "";
+		expect(msg).toContain("without a signature this build can check");
+		expect(msg).toContain("EIGHT_ALLOW_UNSIGNED_CHANNEL=1");
+		// The channel named a version, so the mirror must not install a different one silently.
+		expect(fetchImpl.calls.some((u) => u.includes("github.com"))).toBe(false);
+		expect(readFileSync(execPath, "utf8")).toBe("the old binary");
+	});
+
+	test("EIGHT_ALLOW_UNSIGNED_CHANNEL=1 installs it, and the person is told it is not signed", async () => {
+		const fetchImpl = fakeFetch(channelFiles());
+		const { res, logs, execPath } = await update(fetchImpl, {
+			signingKey: "",
+			allowUnsigned: true,
+		});
 		expect(res.status).toBe("updated");
 		expect(logs.join("\n")).toContain(
 			"this release is not signed: only the SHA256 checksum is checked. Install the release signing key to require a signature.",

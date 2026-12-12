@@ -140,6 +140,12 @@ async function install(
 			TMPDIR: root,
 			EIGHT_RELEASES_URL: releasesUrl,
 			EIGHT_INSTALL_DIR: installDir,
+			// The channel fixture publishes unsigned releases: the checksum-only path it exercises is now opt-in,
+			// so the channel cases say so once, here. A test that pins the new default passes the variable itself
+			// ("") and a test that proves the escape hatch passes "1".
+			...(env.EIGHT_DOWNLOAD_BASE !== undefined && env.EIGHT_ALLOW_UNSIGNED_CHANNEL === undefined
+				? { EIGHT_ALLOW_UNSIGNED_CHANNEL: "1" }
+				: {}),
 			...env,
 		},
 	});
@@ -462,10 +468,26 @@ describe("install.sh: our own server first", () => {
 		expect(seenAuth.length).toBe(0);
 	});
 
-	test("without a release key the release still installs, and says it is not signed", async () => {
+	test("without a release key the channel is refused: its checksums come from the host that serves the bytes", async () => {
 		const url = github();
 		channel("0.20.0", fakeBinary("0.20.0"));
-		const r = await install(url, { EIGHT_DOWNLOAD_BASE: `${base}/channel` });
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_ALLOW_UNSIGNED_CHANNEL: "",
+		});
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("publishes v0.20.0 without a signature this installer can check");
+		expect(r.out).toContain("EIGHT_ALLOW_UNSIGNED_CHANNEL=1");
+		expect(installed()).toBeNull();
+	});
+
+	test("EIGHT_ALLOW_UNSIGNED_CHANNEL=1 installs it, and says the release is not signed", async () => {
+		const url = github();
+		channel("0.20.0", fakeBinary("0.20.0"));
+		const r = await install(url, {
+			EIGHT_DOWNLOAD_BASE: `${base}/channel`,
+			EIGHT_ALLOW_UNSIGNED_CHANNEL: "1",
+		});
 		expect(r.code).toBe(0);
 		expect(r.out).toContain("this release is not signed");
 		expect(r.out).toContain("its SHA256 matches the manifest.");

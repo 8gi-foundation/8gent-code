@@ -37,9 +37,12 @@
 # signature must verify, and the digest the signed sums carry must be the
 # digest of the bytes that were downloaded and the digest the manifest names.
 # A release that cannot be authenticated stops the install: nothing is
-# installed, and the GitHub fallback is not used either. Without a key only
-# the SHA256 checksum is checked, and the install says so. The GitHub
-# attestation covers the GitHub path only.
+# installed, and the GitHub fallback is not used either. The channel's
+# manifest and checksums are served by the host that serves the bytes, so
+# without a key the channel is refused rather than trusted:
+# EIGHT_ALLOW_UNSIGNED_CHANNEL=1 is the named, loud exception, and the
+# install says so every time. The GitHub attestation covers the GitHub path
+# only.
 #
 # Settings (environment variables, all optional):
 #   EIGHT_VERSION           install this version (0.20.0 or v0.20.0) instead of the newest
@@ -49,6 +52,7 @@
 #   EIGHT_DOWNLOAD_BASE     our own download server (default: https://downloads.8gi.org/8gent)
 #   EIGHT_NO_MODIFY_PATH    1 = leave your PATH alone
 #   EIGHT_ALLOW_UNVERIFIED  1 = continue when a release key exists but no minisign can run
+#   EIGHT_ALLOW_UNSIGNED_CHANNEL 1 = accept a channel release with no signature (checksum only; loud, off by default)
 #
 # It never replaces a newer 8gent with an older one unless EIGHT_VERSION asks
 # for that version by name.
@@ -282,6 +286,11 @@ function Install-Eight {
 				return @{ Status = 'refuse'; Message = "checksum mismatch for ${file}: the signed SHA256SUMS says $signedSha, the manifest says $sha; nothing installed" }
 			}
 		} else {
+			# No key: the checksums and the bytes come from the same host, so there is nothing to authenticate them
+			# with. Refused, not warned about - unless the person asked for the checksum-only path by name.
+			if ($env:EIGHT_ALLOW_UNSIGNED_CHANNEL -ne '1') {
+				return @{ Status = 'refuse'; Message = "the release channel at $base publishes v$version without a signature this installer can check, and its checksums come from the same host as the artifact; refusing an unauthenticated release; nothing installed. Set EIGHT_ALLOW_UNSIGNED_CHANNEL=1 to accept the checksum only, or embed the release signing key (scripts/release-signing.pub)." }
+			}
 			try { Get-EightFile "$base/releases/v$version/$file" $out 'channel' } catch { return $unavailable }
 			$actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()
 			if ($actual -ne $sha) {

@@ -41,12 +41,15 @@
 #   4. The binary's SHA256 must match SHA256SUMS, and its own --version must
 #      name the release, before it replaces anything.
 #
-# From our own server the manifest's SHA256 is the anchor while no release key
-# is embedded, and SHA256SUMS is checked too when the channel has one. Once a
-# key is embedded the channel path verifies the release signature exactly as
-# the GitHub path does: the manifest alone proves only that the host meant to
-# serve those bytes, not who published them. The GitHub build attestation
-# still covers the GitHub path only.
+# From our own server a release must be signed. The manifest and the checksums
+# are served by the host that serves the bytes, so a manifest that matches the
+# artifact proves only that the host meant to serve those bytes - not who
+# published them. With a release key embedded the channel verifies the release
+# signature exactly as the GitHub path does; with no key embedded the channel
+# is refused rather than trusted, because checksums the host can replace
+# alongside the bytes authenticate nothing. EIGHT_ALLOW_UNSIGNED_CHANNEL=1 is
+# the named, loud exception. The GitHub build attestation still covers the
+# GitHub path only.
 #
 # Settings (environment variables, all optional):
 #   EIGHT_VERSION           install this version (0.20.0 or v0.20.0) instead of the newest; no API call
@@ -55,6 +58,7 @@
 #   EIGHT_RELEASES_URL      the releases list (https, or http://127.0.0.1 for tests)
 #   EIGHT_DOWNLOAD_BASE     our own download server (default: https://downloads.8gi.org/8gent)
 #   EIGHT_ALLOW_UNVERIFIED  1 = continue when a release key exists but no minisign can run
+#   EIGHT_ALLOW_UNSIGNED_CHANNEL 1 = accept a channel release with no signature (checksum only; loud, off by default)
 #   EIGHT_INSTALL_DEBUG     1 = print what was detected (OS, libc, asset, install dir) and carry on
 #   EIGHT_ANDROID_FORCE     1 = on Android/Termux, use the glibc binary path instead of npm (glibc-runner setups). If the plain binary cannot start, it runs through glibc-runner (grun) when present, else proot-distro ubuntu (asks before installing it; default No, refused when unattended)
 #
@@ -713,6 +717,13 @@ channel_download() {
 	# as the artifact, so a digest that matches the manifest proves only that
 	# the host meant to serve those bytes - not who published them. The signed
 	# SHA256SUMS are the only thing that says who published them.
+	# No embedded key: the channel's checksums and the channel's bytes come from the same host, so there is nothing
+	# to authenticate them with. Refused, not warned about - unless the person asked for the checksum-only path by
+	# name, in which case the warning below is printed every time.
+	if [ -z "$CHANNEL_KEY" ] && [ "${EIGHT_ALLOW_UNSIGNED_CHANNEL:-0}" != 1 ]; then
+		die "the release channel at ${CHANNEL_BASE} publishes v${chver} without a signature this installer can check, and its checksums come from the same host as the artifact; refusing an unauthenticated release; nothing installed. Set EIGHT_ALLOW_UNSIGNED_CHANNEL=1 to accept the checksum only, or embed the release signing key (scripts/release-signing.pub)."
+	fi
+
 	if [ -n "$CHANNEL_KEY" ]; then
 		CHANNEL_SIGNED=0
 		channel_signed_release "$chver" || return 1

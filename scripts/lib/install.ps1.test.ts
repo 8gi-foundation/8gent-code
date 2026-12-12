@@ -428,11 +428,23 @@ describe.skipIf(!ready)("scripts/install.ps1: the release channel authenticates 
 		expect(hits).not.toContain("/releases.json");
 	});
 
-	test("without a key the release installs, and says it is not signed", async () => {
+	test("without a key the channel is refused: its checksums come from the host that serves the bytes", async () => {
 		hits = [];
 		publishChannel({ version: "0.20.0" });
 		publishGithub("0.19.0");
-		const r = await runInstall({});
+		const r = await runInstall({ extra: { EIGHT_ALLOW_UNSIGNED_CHANNEL: "" } });
+		expect(r.code).not.toBe(0);
+		expect(r.all).toContain("publishes v0.20.0 without a signature this installer can check");
+		expect(r.all).toContain("EIGHT_ALLOW_UNSIGNED_CHANNEL=1");
+		expect(installedVersion()).toBeNull();
+		expect(hits).not.toContain("/releases.json");
+	});
+
+	test("EIGHT_ALLOW_UNSIGNED_CHANNEL=1 installs it, and says the release is not signed", async () => {
+		hits = [];
+		publishChannel({ version: "0.20.0" });
+		publishGithub("0.19.0");
+		const r = await runInstall({ extra: { EIGHT_ALLOW_UNSIGNED_CHANNEL: "1" } });
 		expect(r.code).toBe(0);
 		expect(r.all).toContain(
 			"this release is not signed: only the SHA256 checksum is checked. Install the release signing key to require a signature.",
