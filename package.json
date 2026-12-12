@@ -33,6 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "release": "python3 scripts/release.py",
     "start": "bun --config=bin/bunfig.empty.toml run packages/eight/index.ts",
     "agent": "bun --config=bin/bunfig.empty.toml run packages/eight/index.ts",
     "daemon": "bun --config=bin/bunfig.empty.toml run packages/daemon/index.ts",
