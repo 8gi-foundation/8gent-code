@@ -45,6 +45,10 @@ from datetime import datetime, timezone
 PLATFORMS = {
     "linux-x64": "linux-x64",
     "linux-arm64": "linux-arm64",
+    # A musl Linux is its own platform: the same artifact name on a glibc host is a
+    # binary that downloads and then cannot start.
+    "linux-musl-x64": "linux-musl-x64",
+    "linux-musl-arm64": "linux-musl-arm64",
     "darwin-x64": "darwin-x64",
     "darwin-arm64": "darwin-arm64",
     "windows-x64": "windows-x64",

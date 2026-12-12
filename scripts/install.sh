@@ -871,9 +871,17 @@ main() {
 	elif [ "$os" = linux ] && ldd --version 2>&1 | grep -qi musl; then
 		libc=musl
 	fi
-	ASSET="8gent-${os}-${arch}"
-	# The platform name our own server knows this machine by.
-	PLATFORM="${os}-${arch}"
+	# The asset and the platform name our server knows this machine by. A musl
+	# Linux is its own platform, not a fallback: the glibc build asks for an ELF
+	# interpreter musl hosts do not have, so serving it there is a download that
+	# cannot start. libc was detected above and, before this, was thrown away.
+	if [ "$libc" = musl ]; then
+		ASSET="8gent-linux-musl-${arch}"
+		PLATFORM="linux-musl-${arch}"
+	else
+		ASSET="8gent-${os}-${arch}"
+		PLATFORM="${os}-${arch}"
+	fi
 	# Bionic cannot run the glibc binary: Termux installs the release's npm package.
 	# (proot-distro userlands answer as glibc Linux and never reach this.)
 	NPM_PATH=0
