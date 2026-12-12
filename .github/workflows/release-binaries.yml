@@ -651,8 +651,8 @@ jobs:
           cat "$RUNNER_TEMP/sums/SHA256SUMS"
 
           # Sign the final SHA256SUMS with the release key the installers and
-          # self-update embed (scripts/release-signing.pub). No key configured
-          # yet: ships unsigned with a notice.
+          # self-update embed (scripts/release-signing.pub). No key: refused here,
+          # not published unsigned - no client installs a release it cannot verify.
           if [ -n "${MINISIGN_SECRET_KEY}" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq minisign
           fi
@@ -672,9 +672,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          # With a release key configured, the signature is a required asset too.
-          SIG=()
-          if grep -v '^#' scripts/release-signing.pub | grep -q '[^[:space:]]'; then SIG=('^SHA256SUMS\.minisig$'); fi
+          # The signing step above refuses without a key, so the signature is always
+          # present by the time this runs.
+          SIG=('^SHA256SUMS\.minisig$')
           bash scripts/release-guard.sh publish-complete "$TAG" "${SIG[@]}" \
             '^8gent-windows-x64\.exe$' \
             '^8gent-windows-x64-baseline\.exe$' \
