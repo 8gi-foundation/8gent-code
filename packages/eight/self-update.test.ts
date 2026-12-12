@@ -886,6 +886,14 @@ describe("binary channel", () => {
 		expect(binaryAssetName("win32", "arm64")).toBe("8gent-windows-x64.exe");
 		expect(binaryAssetName("darwin", "arm64")).toBe("8gent-darwin-arm64");
 		expect(binaryAssetName("linux", "x64")).toBe("8gent-linux-x64");
+		// A musl host asks for the musl build first and keeps the glibc name only as a
+		// fallback: the glibc binary names an interpreter musl hosts do not have.
+		expect(binaryAssetNames("linux", "x64", "musl")).toEqual([
+			"8gent-linux-musl-x64",
+			"8gent-linux-x64",
+		]);
+		expect(binaryAssetName("linux", "arm64", "musl")).toBe("8gent-linux-musl-arm64");
+		expect(binaryAssetNames("darwin", "arm64", "musl")).toEqual(["8gent-darwin-arm64"]);
 		expect(binaryAssetName("freebsd", "x64")).toBeNull();
 	});
 

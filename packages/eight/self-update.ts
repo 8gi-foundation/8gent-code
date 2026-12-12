@@ -199,18 +199,43 @@ export async function latestFromNpm(fetchImpl: FetchLike): Promise<string> {
  * scripts/build-binaries.ts names them). Windows tries the baseline build
  * (CPUs without AVX2) when the x64 build will not start, like install.ps1.
  */
-export function binaryAssetNames(platform: string, arch: string): string[] {
+/**
+ * glibc or musl, read from the loader this host actually has.
+ *
+ * A musl host carries the musl loader and no glibc one; a glibc host is the
+ * reverse. Anything unrecognised counts as glibc, because that is what every
+ * binary published before this check was - guessing musl would trade a working
+ * download for one that cannot start.
+ */
+export function detectLibc(arch: string = process.arch): "glibc" | "musl" {
+	if (process.platform !== "linux") return "glibc";
+	const a = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : arch;
+	return existsSync(`/lib/ld-musl-${a}.so.1`) ? "musl" : "glibc";
+}
+
+export function binaryAssetNames(
+	platform: string,
+	arch: string,
+	libc: "glibc" | "musl" = detectLibc(arch),
+): string[] {
 	const a = arch === "arm64" ? "arm64" : arch === "x64" ? "x64" : null;
 	if (!a) return [];
 	if (platform === "win32") return ["8gent-windows-x64.exe", "8gent-windows-x64-baseline.exe"];
 	if (platform === "darwin") return [`8gent-darwin-${a}`];
-	if (platform === "linux") return [`8gent-linux-${a}`];
+	// On a musl host the musl build comes first and the glibc name is the fallback,
+	// never the first guess: the glibc build asks for an interpreter musl lacks.
+	if (platform === "linux")
+		return libc === "musl" ? [`8gent-linux-musl-${a}`, `8gent-linux-${a}`] : [`8gent-linux-${a}`];
 	return [];
 }
 
 /** The primary asset name for this platform, or null. */
-export function binaryAssetName(platform: string, arch: string): string | null {
-	return binaryAssetNames(platform, arch)[0] ?? null;
+export function binaryAssetName(
+	platform: string,
+	arch: string,
+	libc: "glibc" | "musl" = detectLibc(arch),
+): string | null {
+	return binaryAssetNames(platform, arch, libc)[0] ?? null;
 }
 
 export interface ReleaseBinary {
