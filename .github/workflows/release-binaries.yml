@@ -405,6 +405,27 @@ jobs:
           chmod +x bins/8gent-linux-x64
           bash scripts/smoke-compiled.sh bins/8gent-linux-x64
 
+      # A musl build cannot start here: its interpreter is /lib/ld-musl-x86_64.so.1
+      # and this runner has none, so the artifact would be a confirmed red rather
+      # than an untested one. Alpine is the libc it was compiled for. libstdc++ is
+      # a measured requirement, not a precaution: stock Alpine fails relocating
+      # __once_proxy and __throw_system_error, exit 127 (measured on the real
+      # 169 MiB artifact, 2026-12-12). The three checks are the ones that need no
+      # native addon; the memory checks in smoke-compiled.sh need a musl
+      # better-sqlite3 and are deliberately not claimed here.
+      - name: Smoke-test the musl build on Alpine
+        timeout-minutes: 10
+        run: |
+          f=bins/8gent-linux-musl-x64
+          if [ ! -e "$f" ]; then echo "::error::no musl build was staged"; exit 1; fi
+          chmod +x "$f"
+          docker run --rm -v "$PWD/bins:/b:ro" -w /b alpine:3 sh -c '
+            apk add --no-cache libstdc++ >/dev/null
+            ./8gent-linux-musl-x64 --version | grep -q "8gent Code v"
+            printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"__smoke__\"}" | ./8gent-linux-musl-x64 rpc | grep -q "\"jsonrpc\":\"2.0\""
+            printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"1\"}}}" | ./8gent-linux-musl-x64 mcp-server | grep -q "\"serverInfo\""
+          '
+
   # The tarball in Termux's own userland (bionic libc, arm64): what `npm i -g`
   # hands a phone. Install scripts run, so a dependency that cannot install on
   # Android (#4658) or a render crash (#4660) is red here, before publication.
