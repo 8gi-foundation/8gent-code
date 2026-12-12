@@ -309,19 +309,46 @@ def main() -> int:
             "--allow-republish deliberately."
         )
         return 2
-    os.makedirs(rel_dir, exist_ok=True)
-
     artifacts = []
     sums = []
     for plat, entry in found.items():
         src = os.path.join(a.artifacts, entry)
-        dst = os.path.join(rel_dir, entry)
-        shutil.copyfile(src, dst)
-        digest = sha256_of(dst)
-        size = os.path.getsize(dst)
+        digest = sha256_of(src)
+        size = os.path.getsize(src)
         artifacts.append({"platform": plat, "file": entry, "sha256": digest, "size": size})
         sums.append(f"{digest}  {entry}")
-        print(f"  {plat:<14} {entry:<32} {size:>10} bytes  {digest[:16]}…")
+
+    # One platform cannot be another one's bytes. This is the cheapest lie a channel can
+    # tell: a musl row carrying the glibc build downloads, matches its checksum, matches
+    # its size, and then cannot start - integrity without correctness, the failure class
+    # this channel exists to remove. Measured on this tree (2026-12-12): the glibc and
+    # musl builds differ in their ELF interpreter, so identical bytes prove a missing
+    # build rather than coincidence. Checked before anything is copied, so a refusal
+    # leaves no half-published version directory behind.
+    by_digest = {}
+    for row in artifacts:
+        by_digest.setdefault(row["sha256"], []).append(row["platform"])
+    collisions = [(d, sorted(pl)) for d, pl in by_digest.items() if len(pl) > 1]
+    if collisions:
+        for digest, plats in collisions:
+            print(
+                f"  REFUSING: {' and '.join(plats)} are the same bytes ({digest[:16]}\u2026). "
+                f"One platform cannot be another: a musl row that carries the glibc build "
+                f"downloads, verifies, and then cannot start."
+            )
+        return 2
+
+    # Created only after the checks above: a refusal must leave nothing behind.
+    os.makedirs(rel_dir, exist_ok=True)
+    for row in artifacts:
+        src = os.path.join(a.artifacts, row["file"])
+        dst = os.path.join(rel_dir, row["file"])
+        shutil.copyfile(src, dst)
+        # Re-read what landed: trusting the write is how a truncated release ships.
+        if sha256_of(dst) != row["sha256"]:
+            print(f"  REFUSING: {row['file']} changed while being copied into {rel_dir}")
+            return 2
+        print(f"  {row['platform']:<14} {row['file']:<32} {row['size']:>10} bytes  {row['sha256'][:16]}\u2026")
 
     commit = a.commit or git_commit()
     manifest = {"version": a.version, "artifacts": artifacts}
