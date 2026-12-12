@@ -151,6 +151,16 @@ jobs:
       - name: The coupling rule must hold
         run: bun run check:coupling
 
+      # The doctrine says test what a consumer observes. `expect(readFileSync(...)).toContain(...)`
+      # observes the source of the thing: it passes when the file is right and the program is broken,
+      # and it fails when a local variable is renamed. The tree already carries 256 assertions that
+      # read a file - some because there is no runtime observable (the installer embeds the client's
+      # key, and that can only be read), some because reading was easier - so the baseline is the
+      # ratchet: every one is listed with why, and this control fails on an assertion that is not in
+      # it. Without a memory of what exists, a gate like this is red on the day it lands and ignored.
+      - name: The test doctrine must hold - no new assertion on a file's text
+        run: node scripts/check-test-doctrine.mjs
+
       # An emptied agent is a silently broken agent: the packager copies it,
       # the conformance check passes it, and the harness runs it. Twice in one
       # session the elephant agent was found with zero lines while every gate
