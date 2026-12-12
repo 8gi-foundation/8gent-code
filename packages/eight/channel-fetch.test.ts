@@ -73,6 +73,7 @@ describe("a newer version is staged, verified before it is written", () => {
 			destDir: "/tmp/stage", fetchImpl: textFetch(POINTER),
 			fetchBytes: byteFetch({ [`${BASE}/releases/v0.20.49/8gent-linux-x64.tar.gz`]: { status: 200, bytes: GOOD } }),
 			writeFile: (path, bytes) => written.push({ path, size: bytes.length }),
+			allowUnsigned: true,
 		});
 		expect(r.status).toBe("ready");
 		if (r.status !== "ready") return;
@@ -94,6 +95,7 @@ describe("a newer version is staged, verified before it is written", () => {
 				fetchImpl: textFetch({ [`${BASE}/stable`]: { status: 200, body: "0.20.49" }, [`${BASE}/stable.json`]: { status: 200, body: badManifest } }),
 				fetchBytes: byteFetch({ [`${BASE}/releases/v0.20.49/8gent-linux-x64.tar.gz`]: { status: 200, bytes: GOOD } }),
 				writeFile: (p) => written.push(p),
+				allowUnsigned: true,
 			}),
 		).rejects.toThrow(/checksum mismatch for .*; nothing installed/);
 		expect(written).toHaveLength(0);
@@ -107,6 +109,7 @@ describe("a channel that promises an artifact it will not serve", () => {
 			fetchImpl: textFetch(POINTER),
 			fetchBytes: byteFetch({}), // 404 everywhere
 			writeFile: () => undefined,
+			allowUnsigned: true,
 		}).catch((e) => e);
 		expect(err).toBeInstanceOf(ChannelExhausted);
 		expect((err as ChannelExhausted).message).toContain("8gent-linux-x64.tar.gz");
@@ -333,7 +336,31 @@ describe("an unsigned release (no key is embedded)", () => {
 		return t;
 	}
 
-	test("it installs, and the person is told the release is not signed", async () => {
+	test("an unsigned channel is refused before the artifact is fetched: its host cannot vouch for its own bytes", async () => {
+		const written: string[] = [];
+		let downloaded = 0;
+		const err = await fetchVerifiedArtifact({
+			bases: [BASE],
+			platform: "linux-x64",
+			currentVersion: "0.20.48",
+			destDir: "/tmp/stage",
+			fetchImpl: textFetch(routes()),
+			fetchBytes: async () => {
+				downloaded += 1;
+				throw new Error("the artifact must not be downloaded for an unauthenticated release");
+			},
+			writeFile: (p) => written.push(p),
+		}).catch((e) => e);
+		expect(err).not.toBeInstanceOf(ChannelExhausted);
+		expect((err as Error).message).toContain(
+			`${BASE} publishes v0.20.49 without a signature this build can check`,
+		);
+		expect((err as Error).message).toContain("EIGHT_ALLOW_UNSIGNED_CHANNEL=1");
+		expect(downloaded).toBe(0);
+		expect(written).toHaveLength(0);
+	});
+
+	test("EIGHT_ALLOW_UNSIGNED_CHANNEL=1 installs it, and says the release is not signed", async () => {
 		const written: string[] = [];
 		const r = await fetchVerifiedArtifact({
 			bases: [BASE],
@@ -343,6 +370,7 @@ describe("an unsigned release (no key is embedded)", () => {
 			fetchImpl: textFetch(routes()),
 			fetchBytes: byteFetch({ [ARTIFACT_URL]: { status: 200, bytes: GOOD } }),
 			writeFile: (p) => written.push(p),
+			allowUnsigned: true,
 		});
 		expect(r.status).toBe("ready");
 		if (r.status !== "ready") return;
@@ -367,6 +395,7 @@ describe("an unsigned release (no key is embedded)", () => {
 			fetchImpl: textFetch(routes(`${other}  ${FILE}\n`)),
 			fetchBytes: byteFetch({ [ARTIFACT_URL]: { status: 200, bytes: GOOD } }),
 			writeFile: (p) => written.push(p),
+			allowUnsigned: true,
 		}).catch((e) => e);
 		expect(err).not.toBeInstanceOf(ChannelExhausted);
 		expect((err as Error).message).toBe(

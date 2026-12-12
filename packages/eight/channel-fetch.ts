@@ -81,9 +81,18 @@ export type FetchOptions = {
 	stagedName?: (version: string, artifact: Artifact) => string;
 	/** the release key and its verifier; absent (or an empty key) means the release is not signed */
 	signing?: ChannelSigner;
+	/**
+	 * Proceed when the channel publishes no signature this build can check. Off by default: the manifest and the
+	 * checksums are served by the host that serves the bytes, so an unsigned channel authenticates nothing - a host
+	 * that can replace one can replace both. The caller sets this only from EIGHT_ALLOW_UNSIGNED_CHANNEL=1.
+	 */
+	allowUnsigned?: boolean;
 };
 
 const defaultStagedName = (version: string, artifact: Artifact): string => `${version}-${artifact.file}`;
+
+/** The one named way to accept an unsigned channel. The caller reads it; the refusal names it. */
+export const ALLOW_UNSIGNED_CHANNEL_ENV = "EIGHT_ALLOW_UNSIGNED_CHANNEL";
 
 /** What a person is told when the release is not signed: no key is embedded, so only the digest is checked. */
 export const UNSIGNED_RELEASE_WARNING =
@@ -232,6 +241,17 @@ export async function fetchVerifiedArtifact(o: FetchOptions): Promise<FetchResul
 	const signedDigest = signer
 		? await signedDigestFor(o, { base, version, file, signer })
 		: null;
+
+	// No key, no anchor: the manifest and the checksums are served by the host that serves the bytes, so a manifest
+	// that matches the artifact proves only that the host meant to serve those bytes. Refused here, before the
+	// artifact is fetched - an unauthenticated release is not downloaded at all.
+	if (!signer && !o.allowUnsigned) {
+		throw new Error(
+			`${base} publishes v${version} without a signature this build can check, and its checksums come from the ` +
+				`same host as the artifact; refusing an unauthenticated release; nothing installed. ` +
+				`Set ${ALLOW_UNSIGNED_CHANNEL_ENV}=1 to accept the checksum only, or install a build that embeds the release key.`,
+		);
+	}
 
 	const url = artifactUrl(base, version, resolved.artifact);
 	const bytes = await fetchArtifact(o, base, url);

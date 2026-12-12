@@ -57,6 +57,8 @@ export async function stageFromChannel(o: {
 	fetchBytes: BytesFetch;
 	writeFile: (path: string, bytes: Uint8Array) => void;
 	signing?: ChannelSigner;
+	/** the caller's EIGHT_ALLOW_UNSIGNED_CHANNEL=1: accept a channel release with no signature, loudly */
+	allowUnsigned?: boolean;
 }): Promise<FetchResult> {
 	return fetchVerifiedArtifact(o);
 }
