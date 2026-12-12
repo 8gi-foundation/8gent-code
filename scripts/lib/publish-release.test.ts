@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	copyFileSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -130,6 +131,33 @@ function run(opts: RunOptions = {}) {
 }
 
 describe("publish-release.py", () => {
+	test("two platforms carrying the same bytes are refused, and nothing is published", () => {
+		// The real shape of the defect: a musl row that is a copy of the glibc build.
+		// It downloads, its checksum matches, its size matches, and it cannot start.
+		copyFileSync(join(artifacts, ARTIFACT), join(artifacts, "8gent-linux-musl-x64"));
+		const r = run();
+		expect(r.code).toBe(2);
+		expect(r.out).toContain("REFUSING");
+		expect(r.out).toContain("linux-musl-x64 and linux-x64");
+		expect(r.out).toContain("cannot start");
+		// Nothing landed: no pointer, no version directory.
+		expect(existsSync(join(out, "stable"))).toBe(false);
+		expect(existsSync(join(out, "releases", `v${VERSION}`))).toBe(false);
+	});
+
+	test("the same two platforms with their own bytes are published side by side", () => {
+		writeFileSync(join(artifacts, "8gent-linux-musl-x64"), "the musl bytes, a different interpreter\n");
+		const r = run();
+		expect(r.code).toBe(0);
+		const manifest = JSON.parse(readFileSync(join(out, "stable.json"), "utf8"));
+		expect(manifest.artifacts.map((a: { platform: string }) => a.platform).sort()).toEqual([
+			"linux-musl-x64",
+			"linux-x64",
+		]);
+		const hashes = manifest.artifacts.map((a: { sha256: string }) => a.sha256);
+		expect(new Set(hashes).size).toBe(2);
+	});
+
 	test("writes the channel: pointer, manifest, artifact, sums, per-version manifest and the installers", () => {
 		const r = run();
 		expect(r.code).toBe(0);
