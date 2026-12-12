@@ -686,6 +686,78 @@ jobs:
             '\.tgz$' \
             '^SHA256SUMS$'
 
+  # The channel on our own host: downloads.8gi.org/8gent. One command publishes it
+  # and then reads it back over HTTPS, so a release is not announced until the host
+  # actually serves it - the failure that started this (a channel nobody could
+  # install from) is exit 4 here, named per file.
+  #
+  # The switch is the repository variable EIGHT_CHANNEL_BASE. Unset, this job is
+  # skipped on purpose: the site does not exist yet, and a step that publishes to a
+  # host that answers 503 would be red every release for a reason that is not a
+  # defect. Set, this job is the last gate of the release and its exit code is the
+  # release's. EIGHT_CHANNEL_UPLOAD_CMD is the command that syncs the channel tree
+  # to the bucket (rclone/aws/s3cmd - whichever the bucket needs).
+  channel:
+    name: Publish to the 8gent channel
+    needs: release
+    if: vars.EIGHT_CHANNEL_BASE != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (channel)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - name: Download artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: 8gent-binaries
+          path: artifacts
+
+      # The channel serves the artifact a client runs, not a tarball: the publisher
+      # refuses a wrapped binary by name, and skips what is not a platform.
+      - name: Stage the artifacts the channel serves
+        run: |
+          mkdir -p "$RUNNER_TEMP/channel-artifacts"
+          for f in artifacts/8gent-*; do
+            case "$(basename "$f")" in
+              *-baseline.exe|8gent-setup-*|*.tgz|*.zip|*.sha256) continue ;;
+            esac
+            cp "$f" "$RUNNER_TEMP/channel-artifacts/"
+          done
+          ls -l "$RUNNER_TEMP/channel-artifacts"
+
+      - name: Install minisign
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+
+      # The secret key is written with umask 077 into RUNNER_TEMP and never into the
+      # checkout, so the working tree stays clean and the recorded commit describes
+      # the bytes. release.py refuses a dirty tree for the same reason.
+      - name: Publish and verify the channel
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          BASE: ${{ vars.EIGHT_CHANNEL_BASE }}
+          UPLOAD_CMD: ${{ vars.EIGHT_CHANNEL_UPLOAD_CMD }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MINISIGN_SECRET_KEY}" ]; then
+            echo "::error::MINISIGN_SECRET_KEY is not set: nothing can be signed, so nothing is published. See scripts/apply-release-key.sh"
+            exit 1
+          fi
+          if [ -z "${UPLOAD_CMD}" ]; then
+            echo "::error::EIGHT_CHANNEL_UPLOAD_CMD is not set: the channel tree would be written locally and never served. Set the bucket's sync command, or unset EIGHT_CHANNEL_BASE to skip the channel."
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/release.key"
+          ( umask 077; printf '%s' "$MINISIGN_SECRET_KEY" > "$KEY" )
+          MINISIGN_SECRET_KEY_FILE="$KEY" python3 scripts/release.py "${TAG#v}" \
+            --artifacts "$RUNNER_TEMP/channel-artifacts" \
+            --out "$RUNNER_TEMP/channel" \
+            --base "$BASE" \
+            --upload-cmd "$UPLOAD_CMD"
+
   # The public release, installed the way a user installs it: the one-line
   # installers' scripts on fresh Windows, macOS and Linux machines, checking
   # that `8gent --version` names this tag.
@@ -700,7 +772,7 @@ jobs:
   # above opens (or comments on) one P0 issue, so it lands where people look.
   alarm:
     name: Open an issue when the release fails
-    needs: [build, attest, pack-npm, smoke-windows, smoke-linux, smoke-termux, smoke-linux-arm64, swift-apps, runtime-binaries, release, install-smoke]
+    needs: [build, attest, pack-npm, smoke-windows, smoke-linux, smoke-termux, smoke-linux-arm64, swift-apps, runtime-binaries, release, install-smoke, channel]
     # Only a release tag raises the alarm; a dispatched dry run on a branch
     # reports its failure in the run itself.
     if: failure() && startsWith(github.ref, 'refs/tags/v')
