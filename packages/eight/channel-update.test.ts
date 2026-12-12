@@ -72,10 +72,17 @@ function tempInstall(): { dir: string; execPath: string } {
 }
 
 describe("the channel switch", () => {
-	test("EIGHT_DOWNLOAD_BASE alone turns the channel on", () => {
-		expect(channelBasesFor({})).toEqual([]);
-		expect(channelBasesFor({ EIGHT_DOWNLOAD_BASE: "   " })).toEqual([]);
+	test("the channel is on by default, and EIGHT_DOWNLOAD_BASE replaces the list", () => {
+		expect(channelBasesFor({})).toEqual([BASE]);
+		expect(channelBasesFor({ EIGHT_DOWNLOAD_BASE: "   " })).toEqual([BASE]);
 		expect(channelBasesFor({ EIGHT_DOWNLOAD_BASE: BASE })).toEqual([BASE]);
+		expect(channelBasesFor({ EIGHT_DOWNLOAD_BASE: "https://mirror.test" })).toEqual([
+			"https://mirror.test",
+		]);
+		expect(channelBasesFor({ EIGHT_GITHUB_MIRROR: "https://gh.test" })).toEqual([
+			BASE,
+			"https://gh.test",
+		]);
 	});
 
 	test("the platform name follows the channel's", () => {
@@ -171,7 +178,7 @@ describe("the updater's channel branch", () => {
 		expect(existsSync(join(dir, `0.20.47-${ARTIFACT}`))).toBe(false);
 	});
 
-	test("without EIGHT_DOWNLOAD_BASE the channel is not consulted at all", async () => {
+	test("without EIGHT_DOWNLOAD_BASE the channel is still consulted, and the mirror takes over", async () => {
 		const { dir, execPath } = tempInstall();
 		const download = "https://github.com/8gi-foundation/8gent-code/releases/download/v0.20.49";
 		const fetchImpl = fakeFetch({
@@ -202,7 +209,7 @@ describe("the updater's channel branch", () => {
 			log: () => {},
 		});
 		expect(res.status).toBe("updated");
-		expect(fetchImpl.calls.some((u) => u.includes("downloads.8gi.org"))).toBe(false);
+		expect(fetchImpl.calls.some((u) => u.includes("downloads.8gi.org"))).toBe(true);
 	});
 });
 
