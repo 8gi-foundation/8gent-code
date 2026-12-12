@@ -160,6 +160,14 @@ jobs:
       # it. Without a memory of what exists, a gate like this is red on the day it lands and ignored.
       - name: The test doctrine must hold - no new assertion on a file's text
         run: node scripts/check-test-doctrine.mjs
+      # A module mock is process-wide: `mock.module` rewrites the registry for every
+      # file loaded after it, so a test that stubs a module and forgets to put it back
+      # breaks a file that never mentioned a mock - and the failure names the wrong
+      # file. Measured on bun 1.4.3: `mock.restore()` does NOT put a module back; only
+      # re-mocking with the real exports does. This fails on any mock that is not
+      # re-mocked in an afterAll/afterEach hook.
+      - name: Every module mock must be put back
+        run: node scripts/check-mock-teardown.mjs
 
       # An emptied agent is a silently broken agent: the packager copies it,
       # the conformance check passes it, and the harness runs it. Twice in one

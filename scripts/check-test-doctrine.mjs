@@ -20,8 +20,9 @@
  * Exit: 0 the rule holds (no new assertion) · 1 a new assertion was added · 2 the baseline is unusable
  */
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, dirname } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { codeMask } from "./lib/code-mask.mjs";
 
 const EXIT_OK = 0;
 const EXIT_NEW_VIOLATION = 1;
@@ -45,13 +46,22 @@ const TEST_FILE = /\.test\.(ts|tsx|mjs|js)$/;
 const SOURCE_DIRS = ["scripts", "tests", "packages", "apps"];
 
 /** The value read out of a file, in an assignment: const src = readFileSync(...) */
-const ASSIGN = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*(?:await\s+)?readFileSync\s*\(/;
+const ASSIGN =
+	/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*(?:await\s+)?readFileSync\s*\(/;
 /** The value read out of a file, inline: expect(readFileSync(...))... */
 const INLINE = /expect\s*\(\s*(?:await\s+)?readFileSync\s*\(/;
 /** How far after an assignment its assertion may sit (a call can be formatted over several lines). */
 const WINDOW = 14;
 /** Which assertions count: the text-first matchers, and equality against a literal. */
-const MATCHERS = ["toContain", "toMatch", "toInclude", "toStartWith", "toEndWith", "toBe", "toEqual"];
+const MATCHERS = [
+	"toContain",
+	"toMatch",
+	"toInclude",
+	"toStartWith",
+	"toEndWith",
+	"toBe",
+	"toEqual",
+];
 
 function walk(dir, out = []) {
 	if (!existsSync(dir)) return out;
@@ -70,12 +80,6 @@ function normalize(s) {
 	return s.replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
-function lineOf(text, index) {
-	let n = 1;
-	for (let i = 0; i < index && i < text.length; i++) if (text[i] === "\n") n++;
-	return n;
-}
-
 /**
  * Which characters are code, and which are inside a string or a comment.
  *
@@ -84,42 +88,6 @@ function lineOf(text, index) {
  * fixture, and a checker that cries wolf gets baselined into silence. Comments need the same treatment because an
  * apostrophe in prose ("the consumer's view") would otherwise open a string that never closes.
  */
-function codeMask(text) {
-	const mask = new Uint8Array(text.length).fill(1);
-	let i = 0;
-	while (i < text.length) {
-		const c = text[i];
-		if (c === "/" && text[i + 1] === "/") {
-			while (i < text.length && text[i] !== "\n") mask[i++] = 0;
-			continue;
-		}
-		if (c === "/" && text[i + 1] === "*") {
-			const end = text.indexOf("*/", i + 2);
-			const stop = end === -1 ? text.length : end + 2;
-			while (i < stop) mask[i++] = 0;
-			continue;
-		}
-		if (c === '"' || c === "'" || c === "`") {
-			const quote = c;
-			mask[i++] = 0;
-			while (i < text.length) {
-				if (text[i] === "\\") {
-					mask[i++] = 0;
-					if (i < text.length) mask[i++] = 0;
-					continue;
-				}
-				if (text[i] === quote) {
-					mask[i++] = 0;
-					break;
-				}
-				mask[i++] = 0;
-			}
-			continue;
-		}
-		i++;
-	}
-	return mask;
-}
 
 /** Every assertion in this file whose subject is text read out of a file. */
 function findAssertions(file, text) {
@@ -141,7 +109,10 @@ function findAssertions(file, text) {
 		const inl = INLINE.exec(line);
 		if (inl) {
 			const window = lines.slice(i, i + 3).join(" ");
-			if (isCode(lineStart[i] + inl.index) && MATCHERS.some((m) => new RegExp(`\\.${m}\\s*\\(`).test(window))) {
+			if (
+				isCode(lineStart[i] + inl.index) &&
+				MATCHERS.some((m) => new RegExp(`\\.${m}\\s*\\(`).test(window))
+			) {
 				found.push({ file, line: i + 1, assert: normalize(line) });
 			}
 			continue;
@@ -215,16 +186,21 @@ function main() {
 		}
 		const entries = [...counts.values()].map((e) => ({
 			...e,
-			reason: "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it",
+			reason:
+				"read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it",
 		}));
-		entries.sort((a, b) => (a.file === b.file ? a.assert.localeCompare(b.assert) : a.file.localeCompare(b.file)));
+		entries.sort((a, b) =>
+			a.file === b.file ? a.assert.localeCompare(b.assert) : a.file.localeCompare(b.file),
+		);
 		const body = {
 			note: "Known assertions on file text (readFileSync). Regenerate with --write-baseline only when you have re-read the entries: this file is the list of claims nobody has re-earned yet.",
 			generated: new Date().toISOString().slice(0, 10),
 			entries,
 		};
 		writeFileSync(baselinePath, `${JSON.stringify(body, null, "\t")}\n`);
-		console.log(`[test-doctrine] wrote ${entries.length} known assertion(s) to ${relative(root, baselinePath)}`);
+		console.log(
+			`[test-doctrine] wrote ${entries.length} known assertion(s) to ${relative(root, baselinePath)}`,
+		);
 		return EXIT_OK;
 	}
 
@@ -264,7 +240,9 @@ function main() {
 		return EXIT_NEW_VIOLATION;
 	}
 	if (stale.length) {
-		console.log(`[test-doctrine] ${stale.length} known assertion(s) are gone; --write-baseline would drop them`);
+		console.log(
+			`[test-doctrine] ${stale.length} known assertion(s) are gone; --write-baseline would drop them`,
+		);
 	}
 	console.log(
 		`[test-doctrine] ${violations.length} violation(s), 0 new, ${violations.length} known - the rule holds`,
@@ -272,6 +250,6 @@ function main() {
 	return EXIT_OK;
 }
 
-if (process.argv[1] && process.argv[1].endsWith("check-test-doctrine.mjs")) {
+if (process.argv[1]?.endsWith("check-test-doctrine.mjs")) {
 	process.exit(main());
 }
