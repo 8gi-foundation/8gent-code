@@ -39,6 +39,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 # file-name stem -> platform id the updater asks for
 PLATFORMS = {
@@ -86,11 +87,31 @@ def read_public_key(path: str) -> str:
     return "".join("".join(parts).split())
 
 
+def git_commit() -> str:
+    """The commit this release was built from, or "" when git cannot answer.
+
+    Absence is reported, never invented: a manifest naming the wrong commit is worse
+    than one naming none, and a field filled with a guess is indistinguishable from
+    one somebody checked.
+    """
+    try:
+        r = subprocess.run(
+            ["git", "-C", os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    sha = (r.stdout or "").strip()
+    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+
+
 def check_tree(out: str, version: str, repo_root: str, signed: bool) -> list[str]:
     """Re-read the channel on disk and report every problem. An empty list means it is right."""
     problems: list[str] = []
     rel_dir = os.path.join(out, "releases", f"v{version}")
 
+    if not os.path.exists(os.path.join(out, "robots.txt")):
+        problems.append("robots.txt is missing")
     stable = os.path.join(out, "stable")
     if not os.path.exists(stable):
         problems.append("stable is missing")
@@ -203,6 +224,10 @@ def main() -> int:
         help="path to the minisign public key file, relative to --repo-root (default: scripts/release-signing.pub)",
     )
     ap.add_argument("--upload-cmd", default="", help="shell command to sync <out> to the bucket; skipped if empty")
+    ap.add_argument("--commit", default="", help="the commit this release was built from (default: git rev-parse HEAD)")
+    ap.add_argument("--built-at", default="", help="ISO-8601 publish time in the manifest (default: now, UTC)")
+    ap.add_argument("--allow-republish", action="store_true",
+                    help="overwrite an existing version directory; without it a repeated version is refused")
     a = ap.parse_args()
 
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", a.version):
@@ -270,6 +295,16 @@ def main() -> int:
         return 2
 
     rel_dir = os.path.join(a.out, "releases", f"v{a.version}")
+    # A version path is an artifact identity: an installer that pinned it, a CDN that
+    # cached it and an auditor who hashed it all assume the bytes never change. So an
+    # overwrite is refused rather than performed, and the refusal names what is there.
+    if os.path.isdir(rel_dir) and os.listdir(rel_dir) and not a.allow_republish:
+        print(
+            f"  REFUSING: {rel_dir} already holds a published {a.version} "
+            f"({', '.join(sorted(os.listdir(rel_dir))[:4])}). Bump the version, or pass "
+            "--allow-republish deliberately."
+        )
+        return 2
     os.makedirs(rel_dir, exist_ok=True)
 
     artifacts = []
@@ -284,9 +319,17 @@ def main() -> int:
         sums.append(f"{digest}  {entry}")
         print(f"  {plat:<14} {entry:<32} {size:>10} bytes  {digest[:16]}…")
 
+    commit = a.commit or git_commit()
     manifest = {"version": a.version, "artifacts": artifacts}
+    if commit:
+        manifest["commit"] = commit
+    else:
+        print("  note: no commit recorded (--commit not given and git could not answer)")
+    manifest["built_at"] = a.built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with open(os.path.join(a.out, "stable"), "w", encoding="utf-8") as f:
         f.write(f"{a.version}\n")
+    with open(os.path.join(a.out, "robots.txt"), "w", encoding="utf-8") as f:
+        f.write("User-agent: *\nDisallow: /\n")
     with open(os.path.join(a.out, "stable.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
