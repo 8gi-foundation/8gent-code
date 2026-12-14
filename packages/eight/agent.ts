@@ -1116,7 +1116,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// Default behaviour is untouched: a flag, not a fork.
 		const minimalPromptOn = (process.env.EIGHT_MINIMAL_PROMPT ?? "").trim() === "1";
 		const systemPromptFull = minimalPromptOn
-			? minimalPrompt({ cwd: this.config.workingDirectory, model: this.config.model })
+			? minimalPrompt({ cwd: this.config.workingDirectory || process.cwd(), model: this.config.model })
 			: isVerbatimScope(this.config.agentScope)
 				? basePrompt + languageInstruction
 				: basePrompt + userContextBlock + personalityBlock + orchestratorBlock + languageInstruction;

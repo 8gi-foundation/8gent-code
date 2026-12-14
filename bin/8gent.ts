@@ -3360,7 +3360,7 @@ async function doctorCommand() {
 		// empty list prints a CLAIM - "nothing needs you" - because silence reads as a pass.
 		const { needsHuman, formatNeeds } = await import("../packages/eight/needs-human.ts");
 		const escalation = needsHuman(envReport.checks);
-		for (const line of formatNeeds(escalation, { green, red, dim })) {
+		for (const line of formatNeeds(escalation, { green, dim })) {
 			console.log(line);
 		}
 		// --ledger <dir>: leave the two artifacts a run should leave behind - what was checked and
