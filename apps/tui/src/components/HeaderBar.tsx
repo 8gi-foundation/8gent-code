@@ -62,7 +62,6 @@ const ASK_CHIP = "ASK";
 /** Running without asking is the one permission mode that earns a header chip (#3174). */
 const INFINITE_CHIP = "INFINITE";
 const MIC_CHIP = "● MIC";
-const BRAND_TAGLINE = " The Infinite Gentleman";
 
 interface HeaderBarProps {
 	updateAvailable?: { latest: string; current: string } | null;
@@ -93,19 +92,17 @@ interface HeaderBarProps {
 }
 
 /**
- * Columns the brand pill occupies, borders and padding included. The
- * compact pill drops the tagline: on a narrow terminal the status badge and
- * the branch carry more than the brand line does.
+ * Columns the brand pill occupies, borders and padding included. The pill
+ * carries the product name and the version only (#433): the INFINITE chip
+ * and the tab already name the mode, so the persona line is cut on every frame.
  */
 export function brandPillWidth(
 	version: string | undefined,
 	updateAvailable: HeaderBarProps["updateAvailable"],
-	compact = false,
 ): number {
 	const text =
 		"8gent Code" +
 		(version ? ` v${version}` : "") +
-		(compact ? "" : " │" + BRAND_TAGLINE) +
 		(updateAvailable ? `  │ ↑ v${updateAvailable.latest}` : "");
 	return cellWidth(text) + BORDER_AND_PADDING;
 }
@@ -133,10 +130,6 @@ export function statusClusterWidth(
 
 /** Fewest middle columns worth rendering: the branch glyph and a 4-cell slice. */
 const MIDDLE_MIN = 6;
-/** The tagline stays only while the middle keeps at least this many columns. */
-const TAGLINE_MIDDLE_MIN = 20;
-/** Narrower than this, the pill is always compact. */
-const TAGLINE_MIN_COLS = 100;
 
 /**
  * Decide the pill form and the fitted middle segment for a given width. The
@@ -176,22 +169,15 @@ export function planHeader(props: HeaderBarProps): HeaderPlan {
 }
 
 function planRow(props: HeaderBarProps, width: number): Omit<HeaderPlan, "mark"> {
-	// Below TAGLINE_MIN_COLS the tagline always steps aside (#3238): at 80
-	// columns the living 8 and the branch say more than the brand line, and
-	// a chip appearing must never be what pushes the 8 out.
-	for (const compactBrand of (props.width ?? DEFAULT_WIDTH) < TAGLINE_MIN_COLS ? [true] : [false, true]) {
-		const available =
-			width -
-			brandPillWidth(props.version, props.updateAvailable, compactBrand) -
-			statusClusterWidth(props) -
-			MIDDLE_PADDING;
-		// The tagline needs a roomy middle: a merely-fitting branch still trades it away.
-		const floor = compactBrand ? MIDDLE_MIN : TAGLINE_MIDDLE_MIN;
-		if (available >= floor) {
-			const middle = fitHeaderMiddle(props.workspacePath, props.branch, props.syncStatus, available);
-			if (middle.branch || middle.path || middle.sync) {
-				return { compactBrand, middle, middleAvailable: available };
-			}
+	// The pill is always the compact form (#433): the living 8 and the branch
+	// say more than a persona line, and a chip appearing must never push them out.
+	const compactBrand = true;
+	const available =
+		width - brandPillWidth(props.version, props.updateAvailable) - statusClusterWidth(props) - MIDDLE_PADDING;
+	if (available >= MIDDLE_MIN) {
+		const middle = fitHeaderMiddle(props.workspacePath, props.branch, props.syncStatus, available);
+		if (middle.branch || middle.path || middle.sync) {
+			return { compactBrand, middle, middleAvailable: available };
 		}
 	}
 	// No room for a branch at all: compact pill, no middle.
@@ -204,13 +190,13 @@ function planRow(props: HeaderBarProps, width: number): Omit<HeaderPlan, "mark">
 
 export function HeaderBar(props: HeaderBarProps) {
 	const { updateAvailable, version } = props;
-	const { compactBrand, middle, mark } = planHeader(props);
+	const { middle, mark } = planHeader(props);
 	const chips = headerChips(props);
 	return (
 		<Box width="100%" justifyContent="space-between" alignItems="center" flexShrink={0} overflow="hidden">
 			<Box flexShrink={0}>
 				{mark ? <HeaderMark living={Boolean(props.living)} /> : null}
-				<BrandPill updateAvailable={updateAvailable} version={version} compact={compactBrand} />
+				<BrandPill updateAvailable={updateAvailable} version={version} />
 			</Box>
 
 			{middle.branch || middle.path || middle.sync ? (
@@ -295,11 +281,9 @@ export function HeaderChips({ chips }: { chips: string[] }) {
 function BrandPill({
 	updateAvailable,
 	version,
-	compact = false,
 }: {
 	updateAvailable?: { latest: string; current: string } | null;
 	version?: string;
-	compact?: boolean;
 }) {
 	return (
 		<Box borderStyle="round" borderColor={ui.pillBorder} paddingX={1} flexShrink={0}>
@@ -311,14 +295,6 @@ function BrandPill({
 					<Text color={ui.muted}>v{version}</Text>
 				</>
 			) : null}
-			{compact ? null : (
-				<>
-					<Text color={ui.dim}> </Text>
-					<Text color={ui.dim}>│</Text>
-					<Text color={ui.muted}> The Infinite </Text>
-					<Text color={ui.teal}>Gentleman</Text>
-				</>
-			)}
 			{updateAvailable ? (
 				<>
 					<Text color={ui.dim}>  │ </Text>

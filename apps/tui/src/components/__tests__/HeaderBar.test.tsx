@@ -51,7 +51,7 @@ function occupied(props: HeaderBarProps): number {
 	const plan = planHeader(props);
 	return (
 		(plan.mark ? MARK_COLUMNS : 0) +
-		brandPillWidth(props.version, props.updateAvailable, plan.compactBrand) +
+		brandPillWidth(props.version, props.updateAvailable) +
 		// The middle's paddingX={1} is only rendered when the middle is.
 		(plan.middle.branch ? headerMiddleWidth(plan.middle) + 2 : 0) +
 		statusClusterWidth(props)
@@ -84,11 +84,16 @@ describe("HeaderBar", () => {
 	});
 
 	test("brand pill width matches the rendered pill", () => {
-		// "│ 8gent Code v0.17.3 │ The Infinite Gentleman │" is 47 cells: no
-		// stray full stop between the product name and the version.
-		expect(brandPillWidth("0.17.3", null)).toBe(47);
-		// Compact: "│ 8gent Code v0.17.3 │".
-		expect(brandPillWidth("0.17.3", null, true)).toBe(22);
+		// "│ 8gent Code v0.17.3 │" is 22 cells: the pill carries the product
+		// name and the version only (#433). No persona line on any frame.
+		expect(brandPillWidth("0.17.3", null)).toBe(22);
+	});
+
+	test("the wide pill drops The Infinite Gentleman, the INFINITE chip already names the mode (#433)", () => {
+		const out = stripVTControlCharacters(renderToString(<HeaderBar {...live} width={160} />, { columns: 160 }));
+		expect(out).toContain("8gent Code");
+		expect(out).not.toContain("Infinite Gentleman");
+		expect(out).not.toContain("The Infinite");
 	});
 
 	test("the pill reads 8gent Code v0.17.3, with no stray full stop", () => {
@@ -181,7 +186,7 @@ describe("HeaderBar", () => {
 		const plan = planHeader(props);
 		expect(plan.middle.sync).toBe("no repo");
 		expect(
-			brandPillWidth(props.version, props.updateAvailable, plan.compactBrand) +
+			brandPillWidth(props.version, props.updateAvailable) +
 				headerMiddleWidth(plan.middle) +
 				2 +
 				statusClusterWidth(props),
