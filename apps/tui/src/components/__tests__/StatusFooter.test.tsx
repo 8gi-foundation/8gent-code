@@ -431,10 +431,10 @@ describe("the context meter segment (#4956)", () => {
 	const segs = (extra: Partial<Parameters<typeof buildFooterSegments>[0]> = {}) =>
 		buildFooterSegments({ mode: "Planning", permissions: "ask", columns: 100, ctx, ...extra });
 
-	test("percent, then used of window, in the muted colour while calm", () => {
+	test("the percent alone, in the muted colour while calm", () => {
 		const seg = segs().find((s) => s.key === "ctx");
 		expect(seg?.label).toBe("ctx");
-		expect(seg?.value).toBe("24% 31.2k/128k");
+		expect(seg?.value).toBe("24%");
 		expect(seg?.bold).toBeFalsy();
 	});
 
@@ -507,7 +507,8 @@ describe("the context meter segment (#4956)", () => {
 
 	test("rendered at 100x32: the footer row reads the meter after the mode", async () => {
 		const row = (await frame(100, 32, { ctx }))[0] ?? "";
-		expect(row).toContain("ctx 24% 31.2k/128k");
+		expect(row).toContain("ctx 24%");
+		expect(row).not.toContain("31.2k/128k");
 		expect(row).toContain("[^P] palette");
 	});
 

@@ -38,8 +38,9 @@ describe("colour steps", () => {
 
 describe("footer text", () => {
 	const base = { used: 31200, window: 128000, stale: false, columns: 100 };
-	test("wide: percent, then used of window", () => {
-		expect(ctxText(base)).toEqual({ value: "24% 31.2k/128k", level: "ok" });
+	test("wide: the percent alone, one home per fact (the counts live in /context)", () => {
+		expect(ctxText(base)).toEqual({ value: "24%", level: "ok" });
+		expect(ctxText({ ...base, columns: 100 })?.value).not.toContain("k/");
 	});
 	test("below 60 columns: the percent alone", () => {
 		expect(ctxText({ ...base, columns: 52 })?.value).toBe("24%");

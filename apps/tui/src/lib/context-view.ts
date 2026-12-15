@@ -69,10 +69,8 @@ export function ctxText(i: CtxInput): CtxText | null {
 	const level = ctxLevel(pct);
 	// The bang repeats the danger colour for a terminal with none.
 	const bang = level === "danger" ? "!" : "";
-	return {
-		value: narrow ? `${pct}%${bang}` : `${pct}%${bang} ${fmtTokens(i.used)}/${fmtTokens(window)}`,
-		level,
-	};
+	// One home per fact: the percent is the meter. The counts live in /context.
+	return { value: `${pct}%${bang}`, level };
 }
 
 export type ContextPart = "system" | "notes" | "history" | "tools";
