@@ -20,9 +20,9 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { type RoutingPolicy, readPolicy } from "./locality";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * Apple Foundation Model is preferred at the top of every local chain when
@@ -34,7 +34,7 @@ function appleFoundationAvailable(): boolean {
 	if (process.arch !== "arm64") return false;
 	const major = Number.parseInt(release().split(".")[0] ?? "0", 10);
 	if (Number.isFinite(major) && major < 25) return false;
-	return existsSync(join(homedir(), ".8gent", "bin", "apple-foundation-bridge"));
+	return existsSync(join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge"));
 }
 
 const APPLE_FOUNDATION_ENTRY: FailoverEntry = {
@@ -357,7 +357,7 @@ export class ModelFailover {
 
 	private loadChains(): Record<FailoverChannel, Record<string, FailoverChain>> {
 		try {
-			const fp = join(homedir(), ".8gent", "failover.json");
+			const fp = join(resolveHome(), ".8gent", "failover.json");
 			if (existsSync(fp)) {
 				const raw = JSON.parse(readFileSync(fp, "utf-8"));
 				// Back-compat: if the file is the old flat shape (no `text`/`computer`

@@ -24,8 +24,8 @@
  *                that marks which of them already merged.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 export type LoopState = "waiting-on-you" | "running" | "queued" | "stalled" | "done";
 
@@ -74,7 +74,7 @@ const DEFAULT_STALE_MIN = 60;
 const DEFAULT_MERGE_LIMIT = 8;
 
 export function controlHome(env: Record<string, string | undefined> = process.env): string {
-	return env.HOME || os.homedir();
+	return env.HOME || resolveHome();
 }
 
 export function configPath(home: string): string {

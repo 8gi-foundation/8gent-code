@@ -21,9 +21,9 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { ToolG8 } from "./toolg8.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Tools whose arguments carry text that is written into a file. */
 export const WRITE_CONTENT_TOOLS = new Set<string>([
@@ -117,7 +117,7 @@ export function editRefusal(target: EditTarget | ResolvedEdit, filePath: string)
 export function logEditRefusal(target: EditTarget | ResolvedEdit, filePath: string, oldTextLength: number): void {
 	if (target.kind !== "ambiguous" && target.kind !== "none-after" && target.kind !== "ws-refused") return;
 	try {
-		const dir = path.join(process.env.HOME || os.homedir(), ".8gent");
+		const dir = path.join(process.env.HOME || resolveHome(), ".8gent");
 		fs.mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "edit-ambiguous.jsonl");
 		try {

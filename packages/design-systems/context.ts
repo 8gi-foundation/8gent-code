@@ -11,7 +11,6 @@
  */
 
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { getDatabaseStats, initDatabase } from "./db";
@@ -24,6 +23,7 @@ import {
 	search,
 	suggestForProject,
 } from "./query";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Thrown when no seeded design-system DB is reachable. Fail-closed: a surface
  * must NOT silently render un-branded, so callers on shared/prod paths let this
@@ -80,7 +80,7 @@ function ensureDb(): void {
 		// seeded DB (also the hook a "design DB" setting can drive).
 		process.env.EIGHT_DESIGN_DB,
 		join(process.cwd(), "data", "design-systems.db"),
-		join(homedir(), ".8gent", "design-systems.db"),
+		join(resolveHome(), ".8gent", "design-systems.db"),
 	].filter((p): p is string => Boolean(p));
 	const dbPath = candidates.find((p) => existsSync(p));
 	if (!dbPath) {

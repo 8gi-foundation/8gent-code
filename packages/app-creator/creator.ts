@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { slugify } from "../tools/slugify.js";
 import {
@@ -14,6 +13,7 @@ import {
 	renderSkillTemplate,
 	renderTestTemplate,
 } from "./templates.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface CreateAppInput {
 	name: string;
@@ -46,7 +46,7 @@ export interface CreateAppResult extends AppDraft {
 const DEFAULT_DESCRIPTION_PREFIX = "Personal mini-app";
 
 export function defaultAppsRoot(): string {
-	return join(homedir(), ".8gent", "apps");
+	return join(resolveHome(), ".8gent", "apps");
 }
 
 function buildManifest(input: CreateAppInput): {

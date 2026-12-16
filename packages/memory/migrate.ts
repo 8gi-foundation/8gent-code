@@ -8,7 +8,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { EmbeddingProvider } from "./embeddings.js";
 import type { MemoryStore } from "./store.js";
@@ -21,6 +20,7 @@ import {
 	type V1MemoryEntry,
 	generateId,
 } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Migration Result ──────────────────────────────────────────────────
 
@@ -55,7 +55,7 @@ export async function migrateV1ToV2(
 
 	// Read v1 JSONL files
 	const projectJsonl = path.join(workingDirectory, ".8gent", "memory", "project.jsonl");
-	const globalJsonl = path.join(os.homedir(), ".8gent", "memory", "global.jsonl");
+	const globalJsonl = path.join(resolveHome(), ".8gent", "memory", "global.jsonl");
 
 	const projectEntries = readJsonlSafe(projectJsonl);
 	const globalEntries = readJsonlSafe(globalJsonl);

@@ -14,11 +14,11 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { scrub } from "../../eight/secret-scanner.js";
 import { type EffectCheck, buildSignature, effectCheck } from "./durable-verify.js";
 import type { SessionEntry } from "./index.js";
+import { resolveHome } from "../../../packages/core/home.js";
 
 export type LedgerRecord =
 	/** A person's message started a turn. `msg` is their text, scrubbed and capped. */
@@ -64,7 +64,7 @@ export function setDurableSession(key: string | null): void {
 
 export function ledgerPath(key: string): string {
 	return path.join(
-		process.env.HOME || os.homedir(),
+		process.env.HOME || resolveHome(),
 		".8gent",
 		"sessions",
 		"durable",

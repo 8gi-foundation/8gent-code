@@ -13,15 +13,15 @@
  */
 
 import * as fs from "node:fs";
-import { homedir } from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // Hard cap so a runaway agent loop can't author 50 skills overnight.
 export const MAX_AUTO_SKILLS_PER_SESSION = 3;
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const SKILLS_DIR = path.join(REPO_ROOT, "packages", "skills");
-const LOG_FILE = path.join(homedir(), ".8gent", "auto-created-skills.jsonl");
+const LOG_FILE = path.join(resolveHome(), ".8gent", "auto-created-skills.jsonl");
 
 let createdThisSession = 0;
 

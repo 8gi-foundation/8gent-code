@@ -23,9 +23,9 @@
  */
 
 import * as fs from "node:fs";
-import { homedir } from "node:os";
 import * as path from "node:path";
 import { renderedCoverageLine } from "./narration-coverage";
+import { resolveHome } from "../../packages/core/home.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 const SKIP_DIRS = new Set(["node_modules", "vendor"]);
@@ -163,7 +163,7 @@ export async function imagesWrittenLine(
 ): Promise<string> {
 	const root = path.resolve(workingDirectory);
 	// Never list a whole home or filesystem: unrelated files would reach the model.
-	if (root === path.parse(root).root || root === homedir()) return "";
+	if (root === path.parse(root).root || root === resolveHome()) return "";
 	const found = imagesWrittenSince(root, sinceMs);
 	if (found.length === 0) return "";
 	let sharp: typeof import("sharp") | null = null;

@@ -7,9 +7,9 @@
 
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { WHISPER_MODELS, type WhisperModelInfo, type WhisperModelName } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * Whisper model files we will use, best first: larger beats smaller, and the
@@ -111,7 +111,7 @@ export interface ModelManagerEvents {
  */
 export function resolveModelsPath(configPath: string): string {
 	if (configPath.startsWith("~")) {
-		return join(homedir(), configPath.slice(1));
+		return join(resolveHome(), configPath.slice(1));
 	}
 	return configPath;
 }

@@ -28,7 +28,6 @@ import {
 	generateKeyPairSync,
 } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
 export interface Identity {
@@ -41,10 +40,11 @@ export interface KeyDir {
 }
 
 import type { ParticipantId } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Default key directory: ~/.8gent/table/keys (honors EIGHT_DATA_DIR). */
 export function defaultKeyDir(): KeyDir {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return { root: path.join(base, "table", "keys") };
 }
 

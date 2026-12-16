@@ -14,11 +14,11 @@
  * only, one model call at a time; take the lane lock before running.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { createDecider } from "../../../decide/index.js";
 import { type DomElementRow, fromDomElements } from "../adapters.js";
 import { MIN_CONFIDENCE, MIN_MARGIN, RISKY, chooseElement } from "../index.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 interface Page {
 	id: string;
@@ -39,7 +39,7 @@ function arg(name: string, fallback: string): string {
 	return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
-const home = os.homedir();
+const home = resolveHome();
 const setPath = arg("set", path.join(home, ".8gent/ground-eval/set/labels.json"));
 const model = arg("model", "hf.co/AtlaAI/Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF:latest");
 const outPath = arg("out", path.join(home, ".8gent/ground-eval/results-choose.json"));

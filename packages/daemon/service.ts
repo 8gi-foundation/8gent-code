@@ -595,7 +595,7 @@ export function hostContext(program: string[]): ServiceContext {
 		try {
 			user = os.userInfo().username;
 		} catch {}
-		const home = process.env.HOME || os.homedir();
+		const home = process.env.HOME || resolveHome();
 		const prefix = process.env.PREFIX || DEFAULT_TERMUX_PREFIX;
 		assertPlainServicePath("HOME", home);
 		assertPlainServicePath("PREFIX", prefix, { noSpace: true });

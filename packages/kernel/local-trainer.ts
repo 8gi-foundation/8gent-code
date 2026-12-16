@@ -15,12 +15,12 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "bun";
 import type { ScoreRecord } from "./judge";
 import type { CheckpointInfo } from "./training";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -110,7 +110,7 @@ interface LocalTrainerState {
 
 // ── Defaults ─────────────────────────────────────────────────────────
 
-const HOME = homedir();
+const HOME = resolveHome();
 const KERNEL_DIR = join(HOME, ".8gent", "kernel");
 
 const DEFAULT_CONFIG: LocalTrainerConfig = {

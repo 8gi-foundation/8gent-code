@@ -20,10 +20,10 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { shellInvocation } from "../core/shell";
 import { classifyInput, gateInput } from "../daemon/input-gate";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -72,7 +72,7 @@ interface UserRateTracker {
 // Config persistence
 // ============================================
 
-const CONFIG_DIR = path.join(os.homedir(), ".8gent");
+const CONFIG_DIR = path.join(resolveHome(), ".8gent");
 const CONFIG_FILE = path.join(CONFIG_DIR, "telegram.json");
 
 function loadConfig(): TelegramConfig | null {
@@ -346,7 +346,7 @@ function buildSkillsMenu(agent: any): { text: string; keyboard: any } {
 	let skillLines = "No skills loaded.";
 	try {
 		// Try to read skill index
-		const indexPath = path.join(os.homedir(), ".8gent", "skills", ".index.json");
+		const indexPath = path.join(resolveHome(), ".8gent", "skills", ".index.json");
 		if (fs.existsSync(indexPath)) {
 			const index = JSON.parse(fs.readFileSync(indexPath, "utf-8"));
 			const cats = Object.entries(index.categories || {})
@@ -517,7 +517,7 @@ export class TelegramBot {
 			let benchText = "📊 *Benchmark Status*\n\nNo benchmark data found.";
 			try {
 				const statePath = path.join(
-					os.homedir(),
+					resolveHome(),
 					"iris-observatory",
 					"benchmarks",
 					"autoresearch",

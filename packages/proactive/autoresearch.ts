@@ -17,6 +17,7 @@ import type {
 	ResearchReport,
 	ResearchSource,
 } from "./research-types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -267,9 +268,8 @@ export async function research(topic: string, opts: ResearchOptions = {}): Promi
 	try {
 		const { MemoryStore } = await import("../memory/store.js");
 		const { generateId } = await import("../memory/types.js");
-		const os = await import("node:os");
 		const path = await import("node:path");
-		const dbPath = path.join(os.homedir(), ".8gent", "memory.db");
+		const dbPath = path.join(resolveHome(), ".8gent", "memory.db");
 		const store = new MemoryStore(dbPath);
 		const now = Date.now();
 		store.write({

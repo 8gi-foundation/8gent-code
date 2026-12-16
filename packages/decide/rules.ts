@@ -30,7 +30,7 @@
  * INVARIANT: rules only make the guard stricter. There is no allow path here.
  */
 
-import { homedir } from "node:os";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type RuleVerdict = "block" | "escalate" | "pass";
 
@@ -669,7 +669,7 @@ const ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/;
 const DECLARERS = new Set(["export", "declare", "typeset", "local", "readonly"]);
 /** `&&`, `||` or a compound-command keyword, in quote-masked text. */
 const CONDITIONAL_RE = /&&|\|\||(^|[\s;&|(])(if|then|else|elif|while|until|do|case)(?=[\s;]|$)/;
-const HOME_DIR = homedir().replace(/\/+$/, "");
+const HOME_DIR = resolveHome().replace(/\/+$/, "");
 
 /** Too many candidates, or nesting too deep, to judge. Callers fail closed. */
 class ExpansionOverflow extends Error {}

@@ -5,8 +5,8 @@
  * The token is read from ~/.8gent/browser-control.token and never printed.
  */
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 const PORT = Number(process.env.EIGHT_BROWSER_CONTROL_PORT) || 7980;
 
@@ -15,7 +15,7 @@ export function call<T = unknown>(
 	args: Record<string, unknown> = {},
 	timeoutMs = 60_000,
 ): Promise<T> {
-	const token = readFileSync(join(homedir(), ".8gent", "browser-control.token"), "utf8").trim();
+	const token = readFileSync(join(resolveHome(), ".8gent", "browser-control.token"), "utf8").trim();
 	return new Promise((resolve, reject) => {
 		const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
 		const timer = setTimeout(() => {

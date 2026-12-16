@@ -6,10 +6,10 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { SHELL_TOOL_NAMES } from "../permissions/shell-tools";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface AgentMode {
 	name: string;
@@ -145,7 +145,7 @@ export class ModeManager {
 	constructor(customModesPath?: string) {
 		const modesPath =
 			customModesPath ||
-			path.join(process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"), "modes.yaml");
+			path.join(process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"), "modes.yaml");
 		this.modes = { ...BUILT_IN_MODES, ...loadCustomModes(modesPath) };
 	}
 

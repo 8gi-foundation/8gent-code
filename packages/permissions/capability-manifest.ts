@@ -20,6 +20,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { PolicyDecision } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Manifest types
@@ -162,7 +163,7 @@ export function resetToolManifests(): void {
 
 function homeDir(): string {
 	// Same test hook as path-guard so fixtures can fake the home root.
-	return process.env.EIGHT_FAKE_HOME || os.homedir();
+	return process.env.EIGHT_FAKE_HOME || resolveHome();
 }
 
 /**

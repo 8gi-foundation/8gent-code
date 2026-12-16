@@ -9,8 +9,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -62,7 +62,7 @@ const ONE_MINUTE_MS = 60 * 1000;
 const ONE_HOUR_MS = 60 * ONE_MINUTE_MS;
 const DEFAULT_WINDOW_MS = 60_000;
 const DEFAULT_HISTORY_HOURS = 24;
-const DEFAULT_PERSIST_FILE = path.join(os.homedir(), ".8gent", "throughput.jsonl");
+const DEFAULT_PERSIST_FILE = path.join(resolveHome(), ".8gent", "throughput.jsonl");
 
 // ============================================
 // ThroughputTracker

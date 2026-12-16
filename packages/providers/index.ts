@@ -39,6 +39,7 @@ import {
 	resolveThinkingLevel,
 } from "./thinking-level";
 import { ANTHROPIC_THINKING_BUDGET, thinkingRequestFields } from "./thinking-request";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -213,7 +214,7 @@ export function isAppleFoundationAvailable(): boolean {
 	// is only available from macOS 26 onwards.
 	const major = Number.parseInt(os.release().split(".")[0] ?? "0", 10);
 	if (Number.isFinite(major) && major < 25) return false;
-	const bridgePath = path.join(os.homedir(), ".8gent", "bin", "apple-foundation-bridge");
+	const bridgePath = path.join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge");
 	return fs.existsSync(bridgePath);
 }
 
@@ -653,11 +654,11 @@ export class ProviderManager {
 		this.settingsPath =
 			settingsPath ||
 			envPath ||
-			path.join(dataDir || path.join(os.homedir(), ".8gent"), "providers.json");
+			path.join(dataDir || path.join(resolveHome(), ".8gent"), "providers.json");
 		this.settingsTrusted = settingsFileIsTrusted(this.settingsPath, {
 			explicit: Boolean(settingsPath),
 			fromTrustedEnv: Boolean(envPath) && this.settingsPath === envPath,
-			userDirs: [path.join(os.homedir(), ".8gent"), dataDir].filter(Boolean) as string[],
+			userDirs: [path.join(resolveHome(), ".8gent"), dataDir].filter(Boolean) as string[],
 		});
 		this.settings = this.loadSettings();
 		// Declarations are parsed into a SEPARATE map and never written back over

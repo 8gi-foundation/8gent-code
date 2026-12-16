@@ -118,6 +118,7 @@ import { resolveSpecForRole, usePerTabAgents } from "./hooks/usePerTabAgents.js"
 import { useProcessPanel } from "./hooks/useProcessPanel.js";
 import { writeToTerminal } from "./hooks/useTerminal.js";
 import { useUpdateCheck } from "./hooks/useUpdateCheck.js";
+import { resolveHome } from "../../../packages/core/home.js";
 import { useViewport } from "./hooks/useViewport.js";
 import { useVoiceChat } from "./hooks/useVoiceChat.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
@@ -530,7 +531,6 @@ import {
 
 // Load .env file if present
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as pathMod from "node:path";
 import { bootTrace } from "./lib/boot-trace.js";
 import { createFallbackNoticeGate } from "./lib/fallback-notice-once.js";
@@ -2746,7 +2746,7 @@ export function App({
 			try {
 				const { offerBringItHome } = await import("../../../packages/skills/import/ask.js");
 				const outcome = await offerBringItHome("first-run", {
-					home: os.homedir(),
+					home: resolveHome(),
 					ask: (line, defaultYes) => {
 						// Re-checked after the awaits: another question may have started while we loaded.
 						if (busy()) return Promise.resolve(null);
@@ -4411,12 +4411,12 @@ export function App({
 					built();
 					try {
 						const loraDir = require("node:path").join(
-							require("node:os").homedir(),
+							resolveHome(),
 							".8gent",
 							"personal-lora",
 						);
 						const configPath = require("node:path").join(
-							require("node:os").homedir(),
+							resolveHome(),
 							".8gent",
 							"config.json",
 						);
@@ -5689,7 +5689,7 @@ export function App({
 						}
 						const { offerBringItHome } = await import("../../../packages/skills/import/ask.js");
 						await offerBringItHome("command", {
-							home: os.homedir(),
+							home: resolveHome(),
 							ask: (line, defaultYes) =>
 								refuseIfUnattended("bring-it-home")
 									? Promise.resolve(false)

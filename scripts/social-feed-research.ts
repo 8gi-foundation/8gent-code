@@ -19,12 +19,12 @@
 
 import { execSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../packages/core/home.js";
 
 const ROOT = path.resolve(import.meta.dir, "..");
-const LOG_PATH = path.join(os.homedir(), ".8gent", "social-research.log");
-const FINDINGS_DIR = path.join(os.homedir(), ".8gent", "social-findings");
+const LOG_PATH = path.join(resolveHome(), ".8gent", "social-research.log");
+const FINDINGS_DIR = path.join(resolveHome(), ".8gent", "social-findings");
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || "";
 
@@ -282,7 +282,7 @@ async function browseWithPlaywright(): Promise<Finding[]> {
 	log("Using Playwright with existing Chrome profile...");
 
 	// Find Chrome user data directory
-	const chromeProfile = path.join(os.homedir(), "Library/Application Support/Google/Chrome");
+	const chromeProfile = path.join(resolveHome(), "Library/Application Support/Google/Chrome");
 	if (!fs.existsSync(chromeProfile)) {
 		log("Chrome profile not found — skipping Playwright mode");
 		return [];

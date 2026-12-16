@@ -1308,7 +1308,7 @@ async function spawnPet(sessionId?: string) {
 		// Register with mesh
 		try {
 			const { homedir } = await import("node:os");
-			const meshDir = path.join(homedir(), ".8gent", "mesh");
+			const meshDir = path.join(resolveHome(), ".8gent", "mesh");
 			fs.mkdirSync(meshDir, { recursive: true });
 			const registryPath = path.join(meshDir, "registry.json");
 			let registry: Record<string, any> = {};
@@ -1337,7 +1337,7 @@ async function spawnPet(sessionId?: string) {
 		const { generateCompanion } = await import("../packages/pet/companion.js");
 		const companion = generateCompanion(sessionId || `session-${Date.now()}`);
 		const { homedir } = await import("node:os");
-		const home = homedir();
+		const home = resolveHome();
 		fs.mkdirSync(path.join(home, ".8gent"), { recursive: true });
 		fs.writeFileSync(
 			path.join(home, ".8gent", "active-companion.json"),
@@ -1398,7 +1398,7 @@ async function spawnPet(sessionId?: string) {
 	// Register this session with the Agent Mesh
 	try {
 		const { homedir } = await import("node:os");
-		const meshDir = path.join(homedir(), ".8gent", "mesh");
+		const meshDir = path.join(resolveHome(), ".8gent", "mesh");
 		const registryPath = path.join(meshDir, "registry.json");
 		fs.mkdirSync(meshDir, { recursive: true });
 
@@ -1703,7 +1703,7 @@ async function petCommand(args: string[]) {
 		case "logs": {
 			const { spawn: sp } = await import("node:child_process");
 			const { homedir } = await import("node:os");
-			const logPath = path.join(homedir(), ".8gent", "lil-eight.log");
+			const logPath = path.join(resolveHome(), ".8gent", "lil-eight.log");
 			sp("tail", ["-f", logPath], { stdio: "inherit" });
 			break;
 		}
@@ -1712,7 +1712,7 @@ async function petCommand(args: string[]) {
 				execSync("pgrep -f LilEight", { stdio: "pipe" });
 				console.log("Lil Eight is running");
 				const { homedir } = await import("node:os");
-				const logP = path.join(homedir(), ".8gent", "lil-eight.log");
+				const logP = path.join(resolveHome(), ".8gent", "lil-eight.log");
 				if (fs.existsSync(logP)) {
 					const lines = fs.readFileSync(logP, "utf-8").trim().split("\n").slice(-3);
 					lines.forEach((l) => console.log(`  ${l}`));

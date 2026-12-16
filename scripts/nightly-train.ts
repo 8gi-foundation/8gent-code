@@ -10,7 +10,6 @@
 
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
 	type InferenceParams,
@@ -22,16 +21,17 @@ import {
 	loadCheckpoint,
 	saveCheckpoint,
 } from "../packages/orchestration/sequential-pipeline";
+import { resolveHome } from "../packages/core/home.js";
 
 const PROJECT_ROOT = path.resolve(path.dirname(import.meta.dir)); // -> ~/8gent-code
-const SESSIONS_DIR = path.join(os.homedir(), ".8gent", "sessions");
-const CHECKPOINTS_DIR = path.join(os.homedir(), ".8gent", "checkpoints");
-const TRAINING_DATA_DIR = path.join(os.homedir(), ".8gent", "training-data");
-const NIGHTLY_LOG = path.join(os.homedir(), ".8gent", "nightly.log");
+const SESSIONS_DIR = path.join(resolveHome(), ".8gent", "sessions");
+const CHECKPOINTS_DIR = path.join(resolveHome(), ".8gent", "checkpoints");
+const TRAINING_DATA_DIR = path.join(resolveHome(), ".8gent", "training-data");
+const NIGHTLY_LOG = path.join(resolveHome(), ".8gent", "nightly.log");
 const SYSTEM_PROMPT_PATH = path.join(PROJECT_ROOT, "packages/eight/prompts/system-prompt.ts");
 // Auto-detect bun path (local: ~/.bun/bin/bun, container: /usr/local/bin/bun)
-const BUN_PATH = fs.existsSync(path.join(os.homedir(), ".bun/bin/bun"))
-	? path.join(os.homedir(), ".bun/bin/bun")
+const BUN_PATH = fs.existsSync(path.join(resolveHome(), ".bun/bin/bun"))
+	? path.join(resolveHome(), ".bun/bin/bun")
 	: "/usr/local/bin/bun";
 const OLLAMA_PATH = "/usr/local/bin/ollama";
 
@@ -60,8 +60,8 @@ function log(msg: string) {
 // RunCheckpoint, saveCheckpoint, loadCheckpoint, clearCheckpoint
 // are imported from packages/orchestration/sequential-pipeline
 
-const CHECKPOINT_PATH = path.join(os.homedir(), ".8gent", "run-checkpoint.json");
-const HARNESS_STATE_PATH = path.join(os.homedir(), ".8gent", "harness-state.json");
+const CHECKPOINT_PATH = path.join(resolveHome(), ".8gent", "run-checkpoint.json");
+const HARNESS_STATE_PATH = path.join(resolveHome(), ".8gent", "harness-state.json");
 
 function logCheckpointResume(data: RunCheckpoint): void {
 	log(
@@ -572,7 +572,7 @@ async function analyzeAndMutate(results: BenchmarkResult[], iteration: number): 
 		// 213 lines of "BENCHMARK FAILURE: needs improvement" caused scores to drop from 70 to 0.
 		// Mutations now logged to a separate file for analysis without polluting the prompt.
 		const mutationBlock = `ITERATION ${iteration} — ${new Date().toISOString()}\nFailures: ${failures.map((f) => f.benchmarkId).join(", ")}\n${uniqueMutations.join("\n")}\n---\n`;
-		const learningsPath = path.join(os.homedir(), ".8gent", "benchmark-learnings.log");
+		const learningsPath = path.join(resolveHome(), ".8gent", "benchmark-learnings.log");
 		fs.appendFileSync(learningsPath, mutationBlock);
 		log(
 			`Logged ${uniqueMutations.length} learnings to benchmark-learnings.log (prompt NOT modified)`,
@@ -783,7 +783,7 @@ function selfImprove(results: BenchmarkResult[], iteration: number): void {
 
 	// Log the harness state for analysis
 	const stateLog = JSON.stringify(harnessState, null, 2);
-	const statePath = path.join(os.homedir(), ".8gent", "harness-state.json");
+	const statePath = path.join(resolveHome(), ".8gent", "harness-state.json");
 	fs.writeFileSync(statePath, stateLog);
 	log(`  [HYPER] State saved to ${statePath}`);
 }

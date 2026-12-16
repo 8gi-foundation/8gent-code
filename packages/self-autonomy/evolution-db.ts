@@ -5,9 +5,9 @@
 
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { trackStatements } from "../memory/tracked-db.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -38,7 +38,7 @@ export interface LearnedSkill {
 // ============================================
 
 function getDbPath(): string {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	const dir = path.join(base, "evolution");
 	if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 	return path.join(dir, "evolution.db");

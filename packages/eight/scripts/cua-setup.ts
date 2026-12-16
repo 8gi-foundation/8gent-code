@@ -15,14 +15,14 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { askOneYes } from "../../core/one-yes";
 import { checkPermissions, openPrivacyPane } from "../../hands/index";
+import { resolveHome } from "../../../packages/core/home.js";
 
 // ── Paths ─────────────────────────────────────────────────────────────────────
 
-const MARKER_DIR = join(homedir(), ".8gent");
+const MARKER_DIR = join(resolveHome(), ".8gent");
 const MARKER_PATH = join(MARKER_DIR, "cua-configured");
 
 // ── Readline helper ───────────────────────────────────────────────────────────

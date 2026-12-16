@@ -15,8 +15,8 @@
  */
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type JobState = "waiting-on-you" | "running" | "queued" | "stalled" | "done";
 
@@ -35,7 +35,7 @@ export interface JobReport {
 export function jobsDir(env: Record<string, string | undefined> = process.env): string | null {
 	if (env.EIGHT_JOBS_DIR) return env.EIGHT_JOBS_DIR;
 	if (env.NODE_ENV === "test") return null;
-	return path.join(env.HOME || os.homedir(), ".8gent", "jobs");
+	return path.join(env.HOME || resolveHome(), ".8gent", "jobs");
 }
 
 /** A file name from a loop name: letters, digits, dot, dash and underscore only. */

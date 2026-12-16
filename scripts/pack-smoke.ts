@@ -51,7 +51,6 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
 	collectOwnerIdentities,
@@ -60,6 +59,7 @@ import {
 	maskIdentity,
 } from "./lib/owner-identity-scan";
 import { missingAssetReads, startStubModel } from "./lib/packed-install-probes";
+import { resolveHome } from "../packages/core/home.js";
 
 const ROOT = realpathSync(join(import.meta.dir, ".."));
 const args = process.argv.slice(2);
@@ -166,7 +166,7 @@ async function main(): Promise<void> {
 	try {
 		buildRoots.add(dirname(realpathSync(join(ROOT, "node_modules"))));
 	} catch {}
-	const home = homedir();
+	const home = resolveHome();
 	// The owner identity is read from the running user at runtime; no real
 	// person's name or email may be baked into a bundle (v0.18.0 shipped one).
 	// Keep each secret entry out of the Actions log, whatever prints it.

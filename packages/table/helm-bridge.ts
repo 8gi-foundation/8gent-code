@@ -18,7 +18,6 @@
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { resolveHarness } from "./harness-config";
 
@@ -29,6 +28,7 @@ import {
 	prepareArtifactDir,
 	writeFullLog,
 } from "./artifacts";
+import { resolveHome } from "../../packages/core/home.js";
 
 const HELM_BASE = process.env.GLASSES_RELAY || "http://127.0.0.1:7890";
 
@@ -55,7 +55,7 @@ const KINDS = new Set<HelmKind>([
  * Where work runs when the officer's guess is unusable. Itself allowlisted, so
  * falling back here can never escape the boundary.
  */
-export const DEFAULT_WORK_ROOT = path.join(os.homedir(), "8gent-code");
+export const DEFAULT_WORK_ROOT = path.join(resolveHome(), "8gent-code");
 
 /** Mirrors the relay's own cwd allowlist (helm.py _CWD_CANDIDATES). */
 const ALLOWED_CWD_ROOTS = [
@@ -69,7 +69,7 @@ const ALLOWED_CWD_ROOTS = [
 	"Projects",
 	"code",
 	"src",
-].map((d) => path.join(os.homedir(), d));
+].map((d) => path.join(resolveHome(), d));
 
 export interface HelmProposal {
 	kind: HelmKind;
@@ -115,7 +115,7 @@ function bearer(): string | null {
 	if (env?.trim()) return env.trim();
 	try {
 		return (
-			fs.readFileSync(path.join(os.homedir(), ".8gent", "relay-pairing-secret"), "utf8").trim() ||
+			fs.readFileSync(path.join(resolveHome(), ".8gent", "relay-pairing-secret"), "utf8").trim() ||
 			null
 		);
 	} catch {
@@ -124,7 +124,7 @@ function bearer(): string | null {
 }
 
 function expandHome(p: string): string {
-	return p.startsWith("~") ? path.join(os.homedir(), p.slice(1).replace(/^\//, "")) : p;
+	return p.startsWith("~") ? path.join(resolveHome(), p.slice(1).replace(/^\//, "")) : p;
 }
 
 /** True when cwd resolves inside an allowed root (no traversal escapes). */
@@ -232,7 +232,7 @@ function parseFencedCommand(reply: string): HelmProposal | null {
 	let command = lines.join(" && ").replace(/^\$\s*/, "");
 	if (DESTRUCTIVE.test(command)) return null;
 	// Lift a leading "cd <dir> &&" into cwd so the allowlist can judge it.
-	let cwd = path.join(os.homedir(), "8gent-code");
+	let cwd = path.join(resolveHome(), "8gent-code");
 	const cd = command.match(/^cd\s+(\S+)\s*&&\s*([\s\S]+)$/);
 	if (cd) {
 		cwd = expandHome(cd[1]);

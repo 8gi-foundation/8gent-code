@@ -8,9 +8,9 @@
  * never permission: it does not approve anything. The wait is capped so a run never hangs.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { scrub } from "./secret-scanner";
+import { resolveHome } from "../../packages/core/home.js";
 
 export const MESSAGE_MAX_CHARS = 2000;
 export const MESSAGE_LIMIT_PER_SESSION = 20;
@@ -26,7 +26,7 @@ export function _resetMessageCounts(): void {
 
 /** HOME is the run's own home under the pilot, so a pilot never writes into James's inbox. */
 export function inboxDir(): string {
-	return process.env.EIGHT_INBOX_DIR || path.join(os.homedir(), ".8gent", "inbox");
+	return process.env.EIGHT_INBOX_DIR || path.join(resolveHome(), ".8gent", "inbox");
 }
 
 export const MESSAGE_BOARDROOM_TOOL_DEF = {

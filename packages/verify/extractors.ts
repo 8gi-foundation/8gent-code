@@ -16,9 +16,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { ZERO_HASH, canonical } from "../goal/ledger.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Read-only roots references may point into. Mirrors the Helm cwd allowlist,
  *  plus 8gi-governance (decision records live there and are fact sources). */
@@ -35,7 +35,7 @@ export function defaultRoots(): string[] {
 		"Projects",
 		"code",
 		"src",
-	].map((d) => path.join(os.homedir(), d));
+	].map((d) => path.join(resolveHome(), d));
 }
 
 /** Paths that are never readable through a claim, wherever they live. */
@@ -51,7 +51,7 @@ const DENIED_PATH = [
 ];
 
 function expandHome(p: string): string {
-	return p.startsWith("~") ? path.join(os.homedir(), p.slice(1).replace(/^\//, "")) : p;
+	return p.startsWith("~") ? path.join(resolveHome(), p.slice(1).replace(/^\//, "")) : p;
 }
 
 /**

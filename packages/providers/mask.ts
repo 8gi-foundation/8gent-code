@@ -13,7 +13,7 @@
  * current OS username and home directory, and the caller's own terms (names,
  * client names, project names). See the PR for what it does not catch.
  */
-import { homedir, userInfo } from "node:os";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type MaskType = "secret" | "email" | "phone" | "ip" | "path" | "card" | "term";
 export const MASK_TYPES: readonly MaskType[] = [
@@ -213,7 +213,7 @@ export function createMasker(opts: MaskOptions = {}): Masker {
 	const homeRes: RegExp[] = [];
 	if (opts.hostIdentity !== false) {
 		try {
-			const h = homedir();
+			const h = resolveHome();
 			if (h && h.length > 4)
 				homeRes.push(new RegExp(`${escapeRe(h)}(?:/[^\\s"'\`)\\]}<>:,;]*)?`, "g"));
 		} catch {

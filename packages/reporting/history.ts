@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { CompletionReporter } from "./completion";
 import {
@@ -25,6 +24,7 @@ import {
 	warning,
 } from "./formatter";
 import type { CompletionReport, ReportListItem, ReportQuery, StoredReport } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Report History Manager
@@ -35,7 +35,7 @@ export class ReportHistory {
 	private reporter: CompletionReporter;
 
 	constructor(reportsDir?: string) {
-		this.reportsDir = reportsDir || path.join(os.homedir(), ".8gent", "reports");
+		this.reportsDir = reportsDir || path.join(resolveHome(), ".8gent", "reports");
 		this.reporter = new CompletionReporter(this.reportsDir);
 		this.ensureDir();
 	}

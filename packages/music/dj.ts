@@ -25,7 +25,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import * as net from "node:net";
-import { homedir, platform, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, sep, win32 } from "node:path";
 import { getSettingsFilePath, loadSettings } from "../settings/store.js";
 import { isAndroidHost } from "../voice/termux.js";
@@ -39,6 +38,7 @@ import {
 import { type KeyJob, detectKey } from "./key-detect.js";
 import { stopOwnPlayers } from "./player.js";
 import { type TrackInfo, trackInfoFromMetadata } from "./track-info.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ---- Process and preference seams (tests swap these) ----
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
@@ -281,7 +281,7 @@ export function ytSearch(
 
 // ---- Platform ----
 const PLATFORM = platform();
-const HOME = homedir();
+const HOME = resolveHome();
 
 /** The folder of local beds. A direct file path plays only from inside it (#4530). */
 export function bedsDir(): string {

@@ -17,11 +17,11 @@
  * self-summarisation can layer on later; determinism first.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 const BASE = () =>
-	path.join(process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"), "table", "memory");
+	path.join(process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"), "table", "memory");
 
 /** Max bytes injected into a prompt (tail-biased: newest context wins). */
 const INJECT_CAP = 4_000;

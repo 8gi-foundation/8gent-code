@@ -22,8 +22,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface OwnerIdentity {
 	/** The owner's name as they gave it, or null when none is configured. */
@@ -39,7 +39,7 @@ const GIT_TIMEOUT_MS = 2000;
 let cache: { key: string; identity: OwnerIdentity } | null = null;
 
 function homeDir(): string {
-	return process.env.HOME || homedir();
+	return process.env.HOME || resolveHome();
 }
 
 function profilePath(home: string): string {

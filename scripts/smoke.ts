@@ -282,7 +282,7 @@ async function testSettingsPath(): Promise<SmokeResult> {
 	return timeIt("settings/path", async () => {
 		const p = getSettingsFilePath();
 		// The store resolves through resolveHome() (EIGHT_HOME, then HOME), not
-		// os.homedir(), so compare against the same resolver (#3393).
+		// resolveHome(), so compare against the same resolver (#3393).
 		const expected = path.join(resolveHome(), ".8gent", "settings.json");
 		assert(p === expected, `got ${p}, want ${expected}`);
 		return { ok: true, detail: p };
@@ -1407,7 +1407,7 @@ function printJsonl(results: SmokeResult[]): void {
 
 function writeReport(results: SmokeResult[], totalMs: number): void {
 	try {
-		const dir = path.join(os.homedir(), ".8gent");
+		const dir = path.join(resolveHome(), ".8gent");
 		fs.mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "smoke-report.json");
 		const pass = results.filter((r) => r.ok && !r.skipped).length;
@@ -1481,7 +1481,7 @@ async function main(): Promise<void> {
 	if (isTty) {
 		console.log("");
 		console.log(`total: ${pass} pass / ${fail} fail / ${skip} skip in ${totalMs}ms`);
-		console.log(`report: ${path.join(os.homedir(), ".8gent", "smoke-report.json")}`);
+		console.log(`report: ${path.join(resolveHome(), ".8gent", "smoke-report.json")}`);
 	}
 
 	if (fail > 0) process.exit(1);

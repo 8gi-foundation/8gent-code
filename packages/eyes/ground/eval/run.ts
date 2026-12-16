@@ -7,21 +7,21 @@
  *   bun packages/eyes/ground/eval/run.ts [setDir] [--out results.json]
  */
 import { writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { backendFromEnv, ground } from "../index.js";
 import type { LabelShot } from "./build-set.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 const args = process.argv.slice(2);
 const setDir =
-	args.find((a) => !a.startsWith("--")) ?? join(homedir(), ".8gent", "ground-eval", "set");
+	args.find((a) => !a.startsWith("--")) ?? join(resolveHome(), ".8gent", "ground-eval", "set");
 const outIdx = args.indexOf("--out");
 const backend = backendFromEnv();
 const outPath =
 	outIdx >= 0
 		? args[outIdx + 1]
 		: join(
-				homedir(),
+				resolveHome(),
 				".8gent",
 				"ground-eval",
 				`results-ground-${backend.model.replace(/[^\w.-]+/g, "_")}.json`,

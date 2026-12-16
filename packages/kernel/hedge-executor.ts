@@ -24,8 +24,8 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Shape of the result a generator returns. Mirrors the agent's `generate`. */
 export interface GenerateResult {
@@ -63,7 +63,7 @@ export interface HedgeConfig {
 	minGap: number;
 }
 
-const DEFAULT_SIGNAL_PATH = join(homedir(), ".8gent", "kernel", "training", "hedge-signal.jsonl");
+const DEFAULT_SIGNAL_PATH = join(resolveHome(), ".8gent", "kernel", "training", "hedge-signal.jsonl");
 
 export const DEFAULT_HEDGE_CONFIG: HedgeConfig = {
 	enabled: false,

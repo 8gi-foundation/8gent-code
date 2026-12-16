@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
 	type TreeItem,
@@ -41,6 +40,7 @@ import type {
 	TaskContext,
 	ToolInvocation,
 } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Completion Reporter Class
@@ -50,7 +50,7 @@ export class CompletionReporter {
 	private reportsDir: string;
 
 	constructor(reportsDir?: string) {
-		this.reportsDir = reportsDir || path.join(os.homedir(), ".8gent", "reports");
+		this.reportsDir = reportsDir || path.join(resolveHome(), ".8gent", "reports");
 		this.ensureReportsDir();
 	}
 

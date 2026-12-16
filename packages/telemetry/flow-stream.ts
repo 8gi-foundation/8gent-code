@@ -17,11 +17,11 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LLMEvent } from "./events";
 import { isLLMEvent } from "./events";
 import { getSink, setSink, type TelemetrySink } from "./emitter";
+import { resolveHome } from "../../packages/core/home.js";
 
 export const FLOW_SCHEMA_VERSION = 1 as const;
 
@@ -153,7 +153,7 @@ export function validateFlowRecord(raw: unknown): ValidationResult {
 
 /** Local-only store. Env override exists for tests, not for shipping off-box. */
 export function flowDir(): string {
-	return process.env.FLOW_TELEMETRY_DIR ?? join(homedir(), ".8gent", "flow");
+	return process.env.FLOW_TELEMETRY_DIR ?? join(resolveHome(), ".8gent", "flow");
 }
 export function flowFilePath(): string {
 	return join(flowDir(), "telemetry.jsonl");

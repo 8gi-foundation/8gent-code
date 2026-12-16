@@ -21,9 +21,9 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { estimateTokens } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -53,7 +53,7 @@ export function meEnabled(env: Env = process.env): boolean {
 }
 
 export function meDir(env: Env = process.env): string {
-	return env.EIGHT_ME_DIR || path.join(os.homedir(), ".8gent", "me");
+	return env.EIGHT_ME_DIR || path.join(resolveHome(), ".8gent", "me");
 }
 
 /** Parse one fact file. Returns null when the frontmatter shape is missing. */

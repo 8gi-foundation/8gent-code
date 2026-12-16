@@ -10,10 +10,10 @@ import {
 	realpathSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findBakedRoots, unbakeBuildPaths } from "./lib/unbake-build-paths.js";
+import { resolveHome } from "../packages/core/home.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -50,7 +50,7 @@ for (const name of ["cli.js", "tui.js", "node/cli.js", "node/tui.js"]) {
 			process.exit(1);
 		}
 	}
-	const left = findBakedRoots(code, buildRoots, [homedir()]);
+	const left = findBakedRoots(code, buildRoots, [resolveHome()]);
 	if (left.length > 0) {
 		console.error(
 			`[build-finalize] dist/${name} still contains build-machine paths: ${left.join(", ")}`,

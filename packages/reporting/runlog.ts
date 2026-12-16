@@ -5,8 +5,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface RunLogEntry {
 	/** ISO timestamp */
@@ -63,7 +63,7 @@ export interface RunLogEntry {
 	};
 }
 
-const LOG_PATH = path.join(os.homedir(), ".8gent", "runs.jsonl");
+const LOG_PATH = path.join(resolveHome(), ".8gent", "runs.jsonl");
 
 function ensureDir() {
 	const dir = path.dirname(LOG_PATH);

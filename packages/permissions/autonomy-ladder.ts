@@ -28,9 +28,9 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type SignedPayload, sign } from "./goal-state-hmac.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Rungs
@@ -57,7 +57,7 @@ export const DEFAULT_RUNG: Rung = Rung.Observe;
 // Audit log (~/.8gent/audit.jsonl, append-only)
 // ============================================
 
-const DATA_DIR = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+const DATA_DIR = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 const AUDIT_LOG_FILE = path.join(DATA_DIR, "audit.jsonl");
 
 function ensureDataDir(): void {

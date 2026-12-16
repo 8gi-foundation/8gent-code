@@ -2,13 +2,13 @@
 
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { safeJsonParse, safeJsonStringify } from "./json-guard.js";
 import { generateId } from "./types.js";
 // Text import so `bun build --compile` embeds the SQL. A runtime read next to
 // import.meta.dir resolves inside /$bunfs in a compiled binary and crashes on import.
 import MIGRATION_SQL from "./migrations/001-traces.sql" with { type: "text" };
+import { resolveHome } from "../../packages/core/home.js";
 
 export type TraceOutcome = "ok" | "error" | "timeout" | "aborted";
 export type PerceptionKind = "tree" | "screenshot" | "none";
@@ -76,7 +76,7 @@ export interface FullTrace extends TraceRow {
 export function defaultTracesDir(): string {
 	return (
 		process.env.EIGHT_TRACE_DIR ||
-		path.join(os.homedir(), "Library", "Application Support", "8gent", "traces")
+		path.join(resolveHome(), "Library", "Application Support", "8gent", "traces")
 	);
 }
 
@@ -263,7 +263,7 @@ function rowToStep(r: Record<string, unknown>): TraceStepRow {
 }
 
 export function defaultTraceDbPath(): string {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	const dir = path.join(base, "memory");
 	fs.mkdirSync(dir, { recursive: true });
 	return path.join(dir, "computer-use-traces.db");

@@ -48,6 +48,7 @@ import {
 } from "./run-command-sandbox";
 import { sensitiveCredentialPaths } from "./seatbelt";
 import { checkCommandBoundary, resolveSafe, tokenize } from "./src/workspace-boundary";
+import { resolveHome } from "../../packages/core/home.js";
 
 export const READ_BOUNDARY_FLAG = "EIGHT_WORKSPACE_BOUNDARY";
 
@@ -104,7 +105,7 @@ export function readAllowances(env: Record<string, string | undefined> = process
 /** The home folder as `~` expands in a command ($HOME) and as the OS reports it, each also real. */
 function homeDirs(env: Record<string, string | undefined>): string[] {
 	const out = new Set<string>();
-	for (const h of [env.HOME ?? "", os.homedir()]) {
+	for (const h of [env.HOME ?? "", resolveHome()]) {
 		if (!h || !path.isAbsolute(h)) continue;
 		out.add(path.resolve(h));
 		try {
@@ -272,7 +273,7 @@ export function interpreterProgramPaths(
 ): string[] {
 	const tokens = tokenize(command);
 	if (!tokens.some((t) => INTERPRETER.test(path.basename(t)))) return [];
-	const home = env.HOME || os.homedir();
+	const home = env.HOME || resolveHome();
 	const out: string[] = [];
 	for (const t of tokens) {
 		// Adjacent literals join (python and awk concatenate implicitly): `'..' '/x'`, `"..""/x"`.
@@ -387,7 +388,7 @@ export function pathWords(
 	cwd: string,
 	env: Record<string, string | undefined>,
 ): string[] {
-	const home = env.HOME || os.homedir();
+	const home = env.HOME || resolveHome();
 	const out: string[] = [];
 	for (const t of tokenize(command)) {
 		let w = t;
@@ -479,7 +480,7 @@ export function outsideReads(
 						OWN_PRIVATE.test(resolved)))
 			: !allowedOutside(resolved, env);
 	for (const p of literals) {
-		const expanded = p.startsWith("~/") ? path.join(env.HOME || os.homedir(), p.slice(2)) : p;
+		const expanded = p.startsWith("~/") ? path.join(env.HOME || resolveHome(), p.slice(2)) : p;
 		const resolved = resolveSafe(expanded, cwd);
 		if (exists(resolved) && needsCard(resolved)) out.add(resolved);
 	}

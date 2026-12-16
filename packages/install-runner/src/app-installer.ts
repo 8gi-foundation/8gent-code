@@ -19,7 +19,6 @@
 import { spawn } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
 	getInstalledApp,
@@ -28,6 +27,7 @@ import {
 	setAppEnabled,
 	unregisterInstalledApp,
 } from "../../registry/index.js";
+import { resolveHome } from "../../../packages/core/home.js";
 
 // ============================================================================
 // Types
@@ -77,7 +77,7 @@ export class InstallAppError extends Error {
 // ============================================================================
 
 export function defaultAppsDir(): string {
-	return process.env.EIGHTGENT_APPS_DIR || path.join(os.homedir(), ".8gent", "apps");
+	return process.env.EIGHTGENT_APPS_DIR || path.join(resolveHome(), ".8gent", "apps");
 }
 
 function stagingDir(appsDir: string): string {

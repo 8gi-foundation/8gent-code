@@ -1,13 +1,13 @@
 import { watch } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NextRequest } from "next/server";
+import { resolveHome } from "../../../../../../../packages/core/home.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const SESSIONS_DIR = join(homedir(), ".8gent", "sessions");
+const SESSIONS_DIR = join(resolveHome(), ".8gent", "sessions");
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
 	const { id: sessionId } = await params;

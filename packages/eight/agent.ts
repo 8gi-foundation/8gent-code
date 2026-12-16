@@ -459,7 +459,7 @@ export function shouldUseTextTools(providerName: string, scoped = false): boolea
  */
 function readPinnedActiveModel(): string[] {
 	try {
-		const raw = fs.readFileSync(path.join(os.homedir(), ".8gent", "providers.json"), "utf-8");
+		const raw = fs.readFileSync(path.join(resolveHome(), ".8gent", "providers.json"), "utf-8");
 		const parsed = JSON.parse(raw) as { activeModel?: string };
 		return typeof parsed.activeModel === "string" && parsed.activeModel ? [parsed.activeModel] : [];
 	} catch {
@@ -1129,7 +1129,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			try {
 				const localUserId = crypto
 					.createHash("sha256")
-					.update(`${os.hostname()}::${os.homedir()}`)
+					.update(`${os.hostname()}::${resolveHome()}`)
 					.digest("hex")
 					.slice(0, 16);
 				this.kernel.setUserId(localUserId);
@@ -1677,7 +1677,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		const { existsSync } = await import("node:fs");
 		const { homedir } = await import("node:os");
 		const { join } = await import("node:path");
-		const cuaConfigured = existsSync(join(homedir(), ".8gent", "cua-configured"));
+		const cuaConfigured = existsSync(join(resolveHome(), ".8gent", "cua-configured"));
 		if (cuaConfigured) {
 			this.toolRegistry.loadCategory("computer");
 		}
@@ -5617,7 +5617,7 @@ function mapStrategyToTool(
  */
 function readSettingsFileSync(): Settings | null {
 	try {
-		const file = path.join(os.homedir(), ".8gent", "settings.json");
+		const file = path.join(resolveHome(), ".8gent", "settings.json");
 		if (!fs.existsSync(file)) return null;
 		const raw = fs.readFileSync(file, "utf8");
 		const parsed = JSON.parse(raw) as Settings;

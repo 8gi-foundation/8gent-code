@@ -19,7 +19,6 @@
 
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
 	DEFAULT_PROJECT_ID,
@@ -28,6 +27,7 @@ import {
 	type RelationshipType,
 } from "../../../memory/graph";
 import { JSONRPC_INVALID_PARAMS, JsonRpcError, type JsonRpcHandler } from "./jsonrpc";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 // ── Graph store (one KnowledgeGraph over the shared memory DB) ─────────
 
@@ -37,7 +37,7 @@ let _dbPath: string | null = null;
 
 function defaultDbPath(): string {
 	const dir = path.join(
-		process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
+		process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"),
 		"memory",
 	);
 	if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });

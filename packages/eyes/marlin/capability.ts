@@ -17,12 +17,12 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../../packages/core/home.js";
 
 /** Root of the uv-managed virtualenv that hosts the Marlin sidecar. */
 export function marlinVenvDir(): string {
-	return join(homedir(), ".8gent", "venvs", "marlin");
+	return join(resolveHome(), ".8gent", "venvs", "marlin");
 }
 
 /** The Python interpreter inside the provisioned venv. */
@@ -31,7 +31,7 @@ export function marlinVenvPython(): string {
 }
 
 /** Whether the `vision.videoIngestion` flag is enabled in config or env. */
-function isFlagEnabled(home: string = homedir()): boolean {
+function isFlagEnabled(home: string = resolveHome()): boolean {
 	if (process.env.EIGHT_VIDEO_INGESTION === "1") return true;
 	const cfg = join(home, ".8gent", "config.json");
 	if (!existsSync(cfg)) return false;
@@ -65,7 +65,7 @@ export interface CapabilityStatus {
  * exists so tests can point at empty state and exercise the not-installed path
  * on a machine that actually has Marlin provisioned. Production callers omit it.
  */
-export function checkVideoCapability(home: string = homedir()): CapabilityStatus {
+export function checkVideoCapability(home: string = resolveHome()): CapabilityStatus {
 	const flagEnabled = isFlagEnabled(home);
 	const venvPresent = existsSync(join(home, ".8gent", "venvs", "marlin", "bin", "python"));
 	if (flagEnabled && venvPresent) {

@@ -7,7 +7,6 @@
 
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Box, Text, useInput } from "ink";
 import React, { useState, useEffect, useCallback } from "react";
@@ -16,6 +15,7 @@ import { Badge } from "../components/primitives/Badge.js";
 import { Divider } from "../components/primitives/Divider.js";
 import { Inline } from "../components/primitives/Inline.js";
 import { Stack } from "../components/primitives/Stack.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -48,12 +48,12 @@ export interface ProjectsViewProps {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const SAVED_PROJECTS_PATH = join(homedir(), ".8gent", "tabs", "projects.json");
+const SAVED_PROJECTS_PATH = join(resolveHome(), ".8gent", "tabs", "projects.json");
 const SCAN_DIRS = [
-	homedir(),
-	join(homedir(), "Documents"),
-	join(homedir(), "Projects"),
-	join(homedir(), "Code"),
+	resolveHome(),
+	join(resolveHome(), "Documents"),
+	join(resolveHome(), "Projects"),
+	join(resolveHome(), "Code"),
 ];
 const PROJECT_MARKERS = ["package.json", ".git", "CLAUDE.md", ".8gent"];
 // Depth-1 scan only — no deep recursion
@@ -169,7 +169,7 @@ function loadSavedProjects(): SavedProject[] {
 
 function saveSavedProjects(projects: SavedProject[]): void {
 	try {
-		const dir = join(homedir(), ".8gent", "tabs");
+		const dir = join(resolveHome(), ".8gent", "tabs");
 		mkdirSync(dir, { recursive: true });
 		const data: ProjectsFile = { projects };
 		writeFileSync(SAVED_PROJECTS_PATH, JSON.stringify(data, null, 2), "utf8");

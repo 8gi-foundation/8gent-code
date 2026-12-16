@@ -12,9 +12,9 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { AbstractedSkill } from "../quarantine/abstractor.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================================================
 // Types
@@ -45,7 +45,7 @@ export class SkillRegistry {
 	private indexPath: string;
 
 	constructor(skillsDir?: string) {
-		this.skillsDir = skillsDir || path.join(os.homedir(), ".8gent", "skills");
+		this.skillsDir = skillsDir || path.join(resolveHome(), ".8gent", "skills");
 		this.indexPath = path.join(this.skillsDir, ".index.json");
 		this.ensureDirectory();
 		this.loadIndex();

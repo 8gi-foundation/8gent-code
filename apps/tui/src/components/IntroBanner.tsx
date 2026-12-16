@@ -32,7 +32,6 @@
 
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Box, Text, useInput } from "ink";
@@ -58,6 +57,7 @@ import {
 } from "../lib/intro-converge.js";
 import { motionEnabled } from "../lib/motion.js";
 import { drawsColour, glyphs } from "../lib/term-caps.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 // ============================================
 // Audio
@@ -71,7 +71,7 @@ import { drawsColour, glyphs } from "../lib/term-caps.js";
  * Returns null if nothing usable is found.
  */
 function resolveLaunchSound(): string | null {
-	const userPath = join(homedir(), ".8gent", "sounds", "launch.mp3");
+	const userPath = join(resolveHome(), ".8gent", "sounds", "launch.mp3");
 	if (existsSync(userPath)) return userPath;
 
 	const here = dirname(fileURLToPath(import.meta.url));
@@ -214,7 +214,7 @@ function playIntroSound(): void {
 	}
 	let path: string | null;
 	if (userOverride) {
-		path = userOverride.startsWith("~") ? userOverride.replace("~", homedir()) : userOverride;
+		path = userOverride.startsWith("~") ? userOverride.replace("~", resolveHome()) : userOverride;
 		if (!existsSync(path)) path = resolveLaunchSound();
 	} else {
 		path = resolveLaunchSound();

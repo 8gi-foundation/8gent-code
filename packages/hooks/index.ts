@@ -7,10 +7,10 @@
 
 import { exec, spawn } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { killProcessTree, spawnShell } from "../core/shell";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -141,7 +141,7 @@ export interface YamlHookFireResult {
 }
 
 const YAML_HOOKS_PATH = path.join(
-	process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
+	process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"),
 	"hooks.yaml",
 );
 
@@ -273,7 +273,7 @@ export class HookManager {
 	private yamlHooks: YamlHookConfig[] = [];
 
 	constructor(configPath?: string) {
-		this.configPath = configPath || path.join(os.homedir(), ".8gent", "hooks.json");
+		this.configPath = configPath || path.join(resolveHome(), ".8gent", "hooks.json");
 		this.config = this.loadConfig();
 		this.yamlHooks = this.loadYamlHooks();
 		this.sessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -574,7 +574,7 @@ export class HookManager {
 
 		const scriptPath = path.isAbsolute(hook.scriptPath)
 			? hook.scriptPath
-			: path.join(os.homedir(), ".8gent", "hooks", hook.scriptPath);
+			: path.join(resolveHome(), ".8gent", "hooks", hook.scriptPath);
 
 		if (!fs.existsSync(scriptPath)) {
 			throw new Error(`Hook script not found: ${scriptPath}`);

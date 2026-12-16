@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Readability } from "@mozilla/readability";
 import * as cheerio from "cheerio";
@@ -20,6 +19,7 @@ import {
 	normalizeOrigin,
 	searchEndpointFetch,
 } from "./net-guard";
+import { resolveHome } from "../../packages/core/home.js";
 // jsdom is imported on first use: at import time it reads its default stylesheet
 // from its own install path, which does not exist inside a compiled binary.
 
@@ -106,7 +106,7 @@ export function searchUrlIgnored(): boolean {
 // PR #4614's ~/.8gent/locality.jsonl is not on main, so this is a small separate log.
 
 export function searchOriginLogPath(): string {
-	return path.join(os.homedir(), ".8gent", "search-origins.jsonl");
+	return path.join(resolveHome(), ".8gent", "search-origins.jsonl");
 }
 
 function recordSearchOrigin(origin: string, logPath?: string): void {

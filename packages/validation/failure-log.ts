@@ -6,8 +6,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface FailureEntry {
 	timestamp: string;
@@ -18,7 +18,7 @@ export interface FailureEntry {
 	attempts: number;
 }
 
-const LOG_DIR = path.join(os.homedir(), ".8gent", "healing");
+const LOG_DIR = path.join(resolveHome(), ".8gent", "healing");
 const LOG_FILE = path.join(LOG_DIR, "failures.jsonl");
 
 function ensureLogDir(): void {

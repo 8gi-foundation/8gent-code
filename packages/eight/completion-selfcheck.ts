@@ -17,9 +17,9 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { ACTION_TOOLS, type ToolLedgerEntry } from "./honesty";
+import { resolveHome } from "../../packages/core/home.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -125,7 +125,7 @@ export function completionSelfCheckNudge(opts: {
 	const root = path.resolve(cwd);
 	const missing = deliverableFiles(task)
 		.filter((f) => !removed(f))
-		.map((f) => ({ f, abs: path.resolve(root, f.startsWith("~/") ? path.join(os.homedir(), f.slice(2)) : f) }))
+		.map((f) => ({ f, abs: path.resolve(root, f.startsWith("~/") ? path.join(resolveHome(), f.slice(2)) : f) }))
 		.filter(({ abs }) => {
 			const rel = path.relative(root, abs);
 			return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); // workspace only

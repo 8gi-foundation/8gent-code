@@ -25,8 +25,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { existsSync } from "node:fs";
 import { execSync } from "node:child_process";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 export type BodyPart = "hands" | "eyes" | "handeyes";
 export type BodyPartState = "disabled" | "idle" | "inFlight";
@@ -49,7 +49,7 @@ function hasCliclick(): boolean {
 }
 
 function hasAxBridge(): boolean {
-	return existsSync(join(homedir(), ".8gent", "bin", "8gent-ax-bridge"));
+	return existsSync(join(resolveHome(), ".8gent", "bin", "8gent-ax-bridge"));
 }
 
 /**

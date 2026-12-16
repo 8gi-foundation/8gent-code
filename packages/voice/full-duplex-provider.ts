@@ -18,12 +18,12 @@
 
 import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 const MOSHI_HF_REPO = "kyutai/moshiko-pytorch-bf16";
 const MOSHI_HF_CACHE_PATH = join(
-	homedir(),
+	resolveHome(),
 	".cache",
 	"huggingface",
 	"hub",

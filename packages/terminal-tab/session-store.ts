@@ -17,8 +17,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface WindowSession {
 	sessionId: string;
@@ -35,7 +35,7 @@ export interface WindowSession {
 	tabIndex?: number;
 }
 
-export const DEFAULT_DIR = join(homedir(), ".8gent", "sessions");
+export const DEFAULT_DIR = join(resolveHome(), ".8gent", "sessions");
 
 function ensureDir(dir: string): void {
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });

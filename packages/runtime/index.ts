@@ -9,7 +9,6 @@
  *   - ensureNodeFor                (one-shot helper for spawn flows)
  */
 
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -44,6 +43,7 @@ export {
 	matchTarget,
 	validateRequest,
 } from "./contract-validator.js";
+import { resolveHome } from "../../packages/core/home.js";
 export type { BuildContractOptions } from "./contract-validator.js";
 
 /** The Node version we manage. Bump when an upstream LTS we care about changes.
@@ -108,5 +108,5 @@ export async function ensureNodeFor(minVersion: string): Promise<string | null> 
 
 /** The default managed runtime root, exposed for diagnostics. */
 export function defaultRuntimeRoot(): string {
-	return join(homedir(), ".8gent", "runtime");
+	return join(resolveHome(), ".8gent", "runtime");
 }

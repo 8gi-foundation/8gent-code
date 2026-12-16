@@ -20,9 +20,9 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { safeBunFlags } from "../core/bun-flags";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -239,7 +239,7 @@ export const eightAdapter: AgentAdapter = {
 			args,
 			{
 				...options,
-				cwd: options.cwd || join(homedir(), ".8gent", "8gent-code"),
+				cwd: options.cwd || join(resolveHome(), ".8gent", "8gent-code"),
 			},
 			"8gent",
 		);

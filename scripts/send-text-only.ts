@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { readFileSync } from "node:fs";
-import * as os from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../packages/core/home.js";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
@@ -25,7 +25,7 @@ async function send(text: string) {
 }
 
 const file = join(
-	os.homedir(),
+	resolveHome(),
 	"personal-os/content/daily-posts/2026-03-20/2026-03-20-day1-launch.md",
 );
 const raw = readFileSync(file, "utf-8");

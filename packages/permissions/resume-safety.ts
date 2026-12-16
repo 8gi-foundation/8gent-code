@@ -14,12 +14,12 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { scrub } from "../eight/secret-scanner";
 import { writeFileAtomic } from "./atomic-write";
 import { commandAfterCdPrefix } from "./cd-prefix";
 import { type PermissionMode, stricterMode } from "./permission-mode";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── C2: the mode a resume starts in ──────────────────────────────────
 
@@ -100,7 +100,7 @@ export function denialHint(command: string): string {
 
 export function denialDir(dir?: string): string {
 	return path.join(
-		dir ?? process.env.EIGHT_DATA_DIR ?? path.join(os.homedir(), ".8gent"),
+		dir ?? process.env.EIGHT_DATA_DIR ?? path.join(resolveHome(), ".8gent"),
 		"denials",
 	);
 }

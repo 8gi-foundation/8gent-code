@@ -5,8 +5,8 @@
  * the same file.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** A run id becomes a file name: letters, digits, `_` and `-` only, so it can never name another path. */
 export const RUN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -14,7 +14,7 @@ export const RUN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export function defaultRunDb(runId: string): string {
 	if (!RUN_ID_RE.test(runId))
 		throw new Error(`not a valid run id: ${JSON.stringify(runId).slice(0, 60)}`);
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(base, "runs", `${runId}.sqlite`);
 }
 

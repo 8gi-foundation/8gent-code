@@ -27,8 +27,8 @@ import {
 	renameSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type RoutingPolicy = "local-only" | "local-first" | "cloud-first";
 export const ROUTING_POLICIES: readonly RoutingPolicy[] = [
@@ -93,7 +93,7 @@ export function decideRoute(i: RouteInput): RouteDecision {
 
 // ---------- policy storage ----------
 
-const root = () => join(process.env.HOME || homedir(), ".8gent");
+const root = () => join(process.env.HOME || resolveHome(), ".8gent");
 export const settingsPath = () => join(root(), "settings.json");
 export const ledgerPath = () => join(root(), "locality.jsonl");
 

@@ -17,16 +17,16 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { apiBase, readBotKey } from "../../../../packages/ai/post-message.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 export const DEFAULT_ENV_FILE = "~/.8gent/secrets/telegram-bot.env";
 export const DEFAULT_TOKEN_VAR = "TELEGRAM_BOT_TOKEN";
 
 const BOT_TOKEN_RE = /(?:bot)?\d{6,}:[A-Za-z0-9_-]{20,}/g;
 const CHAT_ID_RE = /^-?\d{1,20}$/;
-const homeDir = () => process.env.HOME || homedir();
+const homeDir = () => process.env.HOME || resolveHome();
 
 export interface SeenChat {
 	id: string;

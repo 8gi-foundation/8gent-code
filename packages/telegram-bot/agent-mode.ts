@@ -7,7 +7,6 @@
 
 import { safeBunFlags } from "../core/bun-flags";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	formatComparison,
@@ -19,10 +18,11 @@ import {
 } from "./formatters";
 import { BotMemory } from "./memory";
 import type { ActionResult, AgentAction, AgentActionType } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── State paths (same as commands.ts) ───────────────────
 
-const HOME = homedir();
+const HOME = resolveHome();
 const LOOP_STATE = join(HOME, "8gent-code/benchmarks/autoresearch/loop-state.json");
 const LEGACY_STATE = join(HOME, "iris-observatory/benchmarks/autoresearch/loop-state.json");
 const CONFIG_FILE = join(HOME, ".8gent/config.json");

@@ -18,8 +18,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export type ApprovalScope = "once" | "session" | "project" | "always" | "deny";
 
@@ -46,7 +46,7 @@ interface PersistedPolicy {
 	always: Record<string, boolean>;
 }
 
-const DATA_DIR = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+const DATA_DIR = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 const USER_POLICY_FILE = path.join(DATA_DIR, "user-policy.json");
 const AUDIT_LOG_FILE = path.join(DATA_DIR, "permissions-audit.jsonl");
 

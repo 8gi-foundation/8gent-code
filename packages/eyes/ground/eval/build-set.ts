@@ -17,11 +17,11 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, sleep } from "./browser.js";
 import { PAGES } from "./pages.js";
 import { tuiFrames } from "./tui-frames.js";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 type Rect = { x: number; y: number; w: number; h: number };
 interface El {
@@ -49,7 +49,7 @@ export interface LabelShot {
 	elements: El[];
 }
 
-const out = process.argv[2] ?? join(homedir(), ".8gent", "ground-eval", "set");
+const out = process.argv[2] ?? join(resolveHome(), ".8gent", "ground-eval", "set");
 mkdirSync(out, { recursive: true });
 const shots: LabelShot[] = [];
 const opened: string[] = [];
@@ -134,7 +134,7 @@ try {
 
 	// The pilot's own browser-op fixture site: real server, real login flow.
 	const fixture = join(
-		homedir(),
+		resolveHome(),
 		".8gent",
 		"rishi-pilot",
 		"fixtures",

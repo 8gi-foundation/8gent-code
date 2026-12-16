@@ -13,14 +13,14 @@
  */
 
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { askOneYes } from "../../core/one-yes";
 import { ModelFailover } from "../../providers/failover";
 import { type CuaLoopConfig, type HandsAdapter, runComputerUseLoop } from "../loops/computer-use";
 import { loadVisionConfig, resolveComputerUseModel } from "../vision-router";
+import { resolveHome } from "../../../packages/core/home.js";
 
-const MARKER_PATH = join(homedir(), ".8gent", "cua-configured");
+const MARKER_PATH = join(resolveHome(), ".8gent", "cua-configured");
 const DEFAULT_MAX_STEPS = 20;
 
 // ── Approval prompt ───────────────────────────────────────────────────────────
@@ -115,7 +115,7 @@ async function main(): Promise<void> {
 		failover.markDown("meta-llama/llama-3-8b-instruct:free", "openrouter");
 	}
 	// Skip apfel if bridge binary not present
-	if (!existsSync(join(homedir(), ".8gent", "bin", "apple-foundation-bridge"))) {
+	if (!existsSync(join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge"))) {
 		failover.markDown("apple-foundationmodel", "apfel");
 	}
 

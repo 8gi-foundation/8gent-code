@@ -22,7 +22,6 @@
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	type ChannelApprovalRequest,
@@ -30,6 +29,7 @@ import {
 	runWithChannelApprover,
 } from "../permissions/index";
 import { bus } from "./events";
+import { resolveHome } from "../../packages/core/home.js";
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_ALLOW_TTL_MS = 30 * 60 * 1000;
@@ -117,7 +117,7 @@ export function auditApproval(line: {
 	decision: string;
 }): void {
 	try {
-		const dir = process.env.EIGHT_DATA_DIR || join(homedir(), ".8gent");
+		const dir = process.env.EIGHT_DATA_DIR || join(resolveHome(), ".8gent");
 		mkdirSync(dir, { recursive: true });
 		appendFileSync(
 			join(dir, "approvals-audit.jsonl"),

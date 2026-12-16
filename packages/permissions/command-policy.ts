@@ -41,10 +41,10 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
-import * as os from "node:os";
 import * as path from "node:path";
 import { CLOUD_METADATA_REASON, findMetadataHost } from "./metadata-hosts";
 import { splitPipeline, tokenize } from "./src/workspace-boundary";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * Git could not be read (an error exit or a timeout). Distinct from a detached
@@ -1515,12 +1515,12 @@ const CD_WORD = /(^|[\s;&|({`])(cd|pushd|popd)(\s|$|[;&|)}])/;
 function plainCdTarget(raw: string[], dir: string | undefined): string | null {
 	if (raw[0] !== "cd" || raw.length > 2) return null;
 	const to = raw[1];
-	if (to === undefined) return os.homedir();
+	if (to === undefined) return resolveHome();
 	if (to.startsWith("-") || SHELL_EXPANSION.test(to)) return null;
 	const explicit = /^(\/|\.\/|\.\.\/|\.$|\.\.$|~)/.test(to);
 	// A bare relative name is looked up through CDPATH when one is set.
 	if (!explicit && process.env.CDPATH) return null;
-	const target = to.startsWith("~") ? path.join(os.homedir(), to.slice(1)) : to;
+	const target = to.startsWith("~") ? path.join(resolveHome(), to.slice(1)) : to;
 	return path.isAbsolute(target) ? target : path.join(dir ?? ".", target);
 }
 

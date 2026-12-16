@@ -43,10 +43,10 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
-export const KEYS_DIR = join(homedir(), ".8gent");
+export const KEYS_DIR = join(resolveHome(), ".8gent");
 export const KEYS_PATH = join(KEYS_DIR, "keys.env");
 
 /**

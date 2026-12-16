@@ -8,15 +8,15 @@
  */
 
 import { Database } from "bun:sqlite";
-import * as os from "node:os";
 import * as path from "node:path";
 import { KnowledgeGraph } from "./graph.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // Resolved per call, not at import: a path fixed at import time outlives a
 // test's temp $HOME, and recall then read the operator's real memories (#3222).
 function globalDbPath(): string {
 	return path.join(
-		process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
+		process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent"),
 		"memory",
 		"memory.db",
 	);

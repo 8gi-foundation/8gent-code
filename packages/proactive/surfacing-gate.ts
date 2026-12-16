@@ -20,8 +20,8 @@
  */
 
 import { appendFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -93,7 +93,7 @@ export function gateEnabled(): boolean {
 /** Repo convention (see evolution-db.ts): EIGHT_DATA_DIR overrides ~/.8gent,
  *  which is how tests sandbox all on-disk state. Resolved lazily on purpose. */
 function dataDir(): string {
-	return process.env.EIGHT_DATA_DIR || join(homedir(), ".8gent");
+	return process.env.EIGHT_DATA_DIR || join(resolveHome(), ".8gent");
 }
 
 export function defaultLogPath(): string {

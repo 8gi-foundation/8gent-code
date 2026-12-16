@@ -27,9 +27,9 @@
  * Each nudge is ~1% of range and clamped to [0, 1].
  */
 
-import { homedir } from "node:os";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { resolveHome } from "../../../../packages/core/home.js";
 
 export interface ParamVector {
 	/** Hue position 0..1, mapped only to amber-safe range (no 270-350 deg). */
@@ -172,7 +172,7 @@ export function mutateForBoredom(params: ParamVector, seed: number): ParamVector
 	};
 }
 
-const BOREDOM_LOG_PATH = join(homedir(), ".8gent", "visualiser-boredom.jsonl");
+const BOREDOM_LOG_PATH = join(resolveHome(), ".8gent", "visualiser-boredom.jsonl");
 
 /**
  * Append a boredom mutation event to the JSONL log. Best-effort - swallows

@@ -20,12 +20,12 @@
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** Root directory for all message narration files: ~/.8gent/table/audio/. */
 export function messageAudioRoot(): string {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	return path.join(base, "table", "audio");
 }
 

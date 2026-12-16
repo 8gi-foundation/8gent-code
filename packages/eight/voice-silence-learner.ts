@@ -15,8 +15,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 const DEFAULT_THRESHOLD_MS = 2000;
 const MIN_SAMPLES = 5;
@@ -35,7 +35,7 @@ export class VoiceSilenceLearner {
 
 	constructor(historyPath?: string) {
 		this.historyPath =
-			historyPath ?? path.join(os.homedir(), ".8gent", "voice-silence-history.jsonl");
+			historyPath ?? path.join(resolveHome(), ".8gent", "voice-silence-history.jsonl");
 		this.samples = this.loadHistory();
 	}
 

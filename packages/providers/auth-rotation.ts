@@ -6,8 +6,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface AuthProfile {
 	id: string;
@@ -27,7 +27,7 @@ export class AuthRotator {
 	private configPath: string;
 
 	constructor(configPath?: string) {
-		this.configPath = configPath || join(homedir(), ".8gent", "auth-profiles.json");
+		this.configPath = configPath || join(resolveHome(), ".8gent", "auth-profiles.json");
 		this.load();
 	}
 

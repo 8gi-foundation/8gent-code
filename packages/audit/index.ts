@@ -10,7 +10,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { CapabilityAuditStore } from "./capability-store.js";
 import { DecisionAuditStore, GENESIS_HASH } from "./decision-store.js";
@@ -33,6 +32,7 @@ import type {
 	QueryCapabilityOptions,
 	QueryDecisionOptions,
 } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 export { AccessAuditStore, CapabilityAuditStore, DecisionAuditStore, GENESIS_HASH };
 export type {
@@ -60,7 +60,7 @@ let _sharedCap: CapabilityAuditStore | null = null;
 let _sharedCapPath: string | null = null;
 
 function resolveAuditDir(): string {
-	const base = process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent");
+	const base = process.env.EIGHT_DATA_DIR || path.join(resolveHome(), ".8gent");
 	const dir = path.join(base, "audit");
 	if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 	return dir;

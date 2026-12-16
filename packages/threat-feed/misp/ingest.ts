@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { MispSource } from "./source";
+import { resolveHome } from "../../../packages/core/home.js";
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -17,7 +17,7 @@ export interface ManifestEntry {
 	Orgc?: { name?: string };
 }
 
-export const defaultStoreRoot = () => path.join(os.homedir(), ".8gent/security/threat-feed/misp");
+export const defaultStoreRoot = () => path.join(resolveHome(), ".8gent/security/threat-feed/misp");
 
 export const isEventId = (s: string) => UUID_RE.test(s);
 

@@ -9,10 +9,10 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { ProviderName } from "../providers";
 import { isAppleFoundationAvailable } from "../providers";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface RoleModelAssignment {
 	provider: ProviderName;
@@ -36,7 +36,7 @@ export interface RoleConfig {
 function configDir(): string {
 	const override = process.env.EIGHT_ROLE_CONFIG_DIR;
 	if (override && override.length > 0) return override;
-	return path.join(os.homedir(), ".8gent");
+	return path.join(resolveHome(), ".8gent");
 }
 
 function configPath(): string {

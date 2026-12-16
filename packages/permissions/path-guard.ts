@@ -10,13 +10,13 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { isPathWithin, pathFor } from "../core/path-within";
 import { accountFolders } from "../terminal-tab/accounts";
 import { getKeyPath } from "./goal-state-hmac";
 import { securityEnvSnapshot } from "./run-command-sandbox";
 import { resolveSafe } from "./src/workspace-boundary";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** What the caller will do with the path. The default is "write": the stricter reading. */
 export type PathAccess = "read" | "write";
@@ -142,7 +142,7 @@ const WINDOWS_DEVICES = new Set<string>([
 
 function homeDir(): string {
 	// Test hook: allow tests to override the home root for fixture safety.
-	return process.env.EIGHT_FAKE_HOME || os.homedir();
+	return process.env.EIGHT_FAKE_HOME || resolveHome();
 }
 
 /**

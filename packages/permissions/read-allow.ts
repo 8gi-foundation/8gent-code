@@ -12,9 +12,9 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { validatePath } from "./path-guard";
+import { resolveHome } from "../../packages/core/home.js";
 
 /**
  * One session's allowlist. It lives on the session's own object, so it ends with the session,
@@ -138,7 +138,7 @@ function tooBroad(dir: string, home: string): boolean {
 export function addReadAllowDir(
 	dir: string,
 	cwd: string = process.cwd(),
-	home = homedir(),
+	home = resolveHome(),
 ): string | null {
 	const abs = expand(dir.trim(), home, cwd);
 	if (!abs || tooBroad(abs, home) || SECRET_PATH.test(abs)) return null;
@@ -148,7 +148,7 @@ export function addReadAllowDir(
 }
 
 /** Absolute and ~/ paths written in the person's text, in order, without trailing punctuation. */
-export function extractPromptPaths(text: string, home = homedir()): string[] {
+export function extractPromptPaths(text: string, home = resolveHome()): string[] {
 	const out: string[] = [];
 	const re = /(?:^|[\s"'`(\[<=,])((?:~|\/)[^\s"'`)\]>,;<]*)/g;
 	for (const m of text.matchAll(re)) {
@@ -168,7 +168,7 @@ export function extractPromptPaths(text: string, home = homedir()): string[] {
 export function allowReadsFromPrompt(
 	text: string,
 	cwd: string = process.cwd(),
-	home = homedir(),
+	home = resolveHome(),
 ): string[] {
 	const scope = cur();
 	scope.prompt.clear();
@@ -214,7 +214,7 @@ function holdsSecretShaped(dir: string, maxEntries = 2000, maxDepth = READ_SCAN_
 	let seen = 0;
 	// Shallowest depth each real folder was scanned at: a link that reaches it shallower rescans it.
 	const visited = new Map<string, number>([[dir, 1]]);
-	const home = homedir();
+	const home = resolveHome();
 	try {
 		visited.set(realpathSync(dir), 1);
 	} catch {}
@@ -267,7 +267,7 @@ function holdsSecretShaped(dir: string, maxEntries = 2000, maxDepth = READ_SCAN_
  * read runs once and the next one is asked again. Only absolute paths count. A file's folder is
  * never granted: a yes to one note does not open its siblings (8SO review of #4900).
  */
-export function approvedGrants(paths: string[], homes: string[] = [homedir()]): string[] {
+export function approvedGrants(paths: string[], homes: string[] = [resolveHome()]): string[] {
 	const out: string[] = [];
 	for (const p of paths) {
 		if (!isAbsolute(p)) continue;
@@ -284,7 +284,7 @@ export function approvedGrants(paths: string[], homes: string[] = [homedir()]): 
 /** Remember a yes for the rest of the session: the grants above, in memory only. */
 export function rememberApprovedReads(
 	paths: string[],
-	homes: string[] = [homedir()],
+	homes: string[] = [resolveHome()],
 	scope: ReadScope = cur(),
 ): void {
 	for (const g of approvedGrants(paths, homes)) scope.approvedReads.add(g);
@@ -403,7 +403,7 @@ export function takeBoundaryStop(scope: ReadScope = cur()): string | null {
  * If `text` (a tool result or a thrown message) is a workspace-boundary block, the terminal
  * text to give the model in its place; null otherwise. Callers pass only read-class tools.
  */
-export function terminalBoundaryText(text: unknown, cwd: string, home = homedir()): string | null {
+export function terminalBoundaryText(text: unknown, cwd: string, home = resolveHome()): string | null {
 	if (typeof text !== "string") return null;
 	const m =
 		/^(?:Error: )?Path traversal blocked: "([^"]+)" resolves outside working directory/.exec(

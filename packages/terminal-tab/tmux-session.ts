@@ -37,15 +37,15 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { stripControl } from "./ansi-strip.js";
 import { isPidAlive } from "./session-store.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 const execFileAsync = promisify(execFile);
 
-const STATE_ROOT = join(homedir(), ".8gent");
+const STATE_ROOT = join(resolveHome(), ".8gent");
 
 /** Session logs. Mode 0700; each log 0600, deleted when its session is removed. */
 export const SESSIONS_LOG_DIR = join(STATE_ROOT, "sessions");

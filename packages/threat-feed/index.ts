@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type Fetch, fetchKev, fetchVulns, queryOsv } from "./feeds";
 import { type EcosystemManifest, inventoryRepo, repoList } from "./inventory";
@@ -15,6 +14,7 @@ import {
 import { matchRepo } from "./match";
 import { type Report, buildReport, writeReport } from "./report";
 import type { Severity } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 export interface RunOptions {
 	manifestPath: string;
@@ -80,4 +80,4 @@ export function ghToken(): string {
 	return t;
 }
 
-export const defaultOutRoot = () => path.join(os.homedir(), ".8gent/security/threat-feed");
+export const defaultOutRoot = () => path.join(resolveHome(), ".8gent/security/threat-feed");

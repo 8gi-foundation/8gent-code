@@ -17,7 +17,6 @@
  */
 
 import { randomUUID } from "node:crypto";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { WorkspaceDb } from "../db/src/workspace-db";
 import {
@@ -33,6 +32,7 @@ import type { Budget, ExecutorHandle, GoalRun, JudgeHandle, Receipt } from "../g
 import { EightExecutor } from "../goal/executor-eight";
 import { FailoverJudge } from "../goal/judge-failover";
 import { gateInput } from "./input-gate";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ---- Manager-side state -----------------------------------------------------
 
@@ -187,7 +187,7 @@ export class GoalManager {
 	constructor(private readonly deps: GoalManagerDeps) {
 		this.factory = deps.factory ?? new DefaultGoalExecutorFactory();
 		this.persistence = deps.workspace ? new GoalPersistence(deps.workspace) : null;
-		this.ledgerBaseDir = deps.ledgerBaseDir ?? path.join(os.homedir(), ".8gent", "runs");
+		this.ledgerBaseDir = deps.ledgerBaseDir ?? path.join(resolveHome(), ".8gent", "runs");
 		this.ledgerKey = deps.ledgerKey ?? null;
 		if (this.persistence && !this.ledgerKey) {
 			console.warn("[GoalManager] workspace provided without ledgerKey - ledger writes disabled");

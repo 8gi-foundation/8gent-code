@@ -6,8 +6,8 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -227,7 +227,7 @@ export class LanguageManager {
 	private settingsPath: string;
 
 	constructor(settingsPath?: string) {
-		this.settingsPath = settingsPath || path.join(os.homedir(), ".8gent", "language.json");
+		this.settingsPath = settingsPath || path.join(resolveHome(), ".8gent", "language.json");
 		this.settings = this.loadSettings();
 	}
 

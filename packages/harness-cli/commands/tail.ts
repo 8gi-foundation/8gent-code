@@ -5,10 +5,10 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../../packages/core/home.js";
 
-const SESSIONS_DIR = path.join(os.homedir(), ".8gent", "sessions");
+const SESSIONS_DIR = path.join(resolveHome(), ".8gent", "sessions");
 
 function resolveSessionPath(sessionId: string): string {
 	if (fs.existsSync(sessionId)) return sessionId;

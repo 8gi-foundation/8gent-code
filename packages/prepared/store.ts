@@ -10,10 +10,10 @@
 
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { enforceCapability, registerToolManifest } from "../permissions/capability-manifest.js";
 import type { Arm, Packet } from "./packet.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 export const PASS_TOOL = "prepared_pass";
 
@@ -54,7 +54,7 @@ export class PreparedWriteDenied extends Error {}
  * attacker-owned location must fail loudly instead of quietly working.
  */
 export function preparedDir(env: Record<string, string | undefined> = process.env): string {
-	const home = env.HOME || os.homedir();
+	const home = env.HOME || resolveHome();
 	const base = path.resolve(home, ".8gent");
 	const fallback = path.join(base, "prepared");
 	const raw = env.EIGHT_PREPARED_DIR;

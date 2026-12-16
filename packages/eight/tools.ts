@@ -6,7 +6,6 @@
  */
 
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type ExtractVideoMode, extractVideo, formatExtractVideoResult } from "@8gent/eyes/marlin";
 import { z } from "zod";
@@ -107,6 +106,7 @@ import {
 	suggestDesignSystems,
 } from "../design-agent/index.js";
 import {
+import { resolveHome } from "../../packages/core/home.js";
 	findByMood as findDesignByMood,
 	findByStyle as findDesignByStyle,
 	generateCssVariables,
@@ -438,9 +438,9 @@ export function safePath(userPath: string, workingDirectory: string, access: Pat
 	// a literal "./~" directory (issue #2747, secondary).
 	const expanded =
 		userPath === "~"
-			? os.homedir()
+			? resolveHome()
 			: userPath.startsWith("~/")
-				? path.join(os.homedir(), userPath.slice(2))
+				? path.join(resolveHome(), userPath.slice(2))
 				: userPath;
 
 	// Normalize first to collapse ../ sequences before resolving
@@ -5381,7 +5381,7 @@ export class ToolExecutor {
 				if (filePath) {
 					if (!filePath.toLowerCase().endsWith(".png"))
 						return "browser_screenshot failed: path must end in .png";
-					const shots = path.join(os.homedir(), ".8gent", "browser-shots");
+					const shots = path.join(resolveHome(), ".8gent", "browser-shots");
 					const abs = path.resolve(this.workingDirectory, filePath);
 					// A named profile's dir is protected from the agent (#3622), so its shots go to the workspace.
 					out =
@@ -5428,7 +5428,7 @@ export class ToolExecutor {
 			if (!process.env.DEEPSEEK_API_KEY) failover.markDown("deepseek-flash", "deepseek");
 			if (!process.env.OPENROUTER_API_KEY)
 				failover.markDown("meta-llama/llama-3-8b-instruct:free", "openrouter");
-			if (!existsSync(join(homedir(), ".8gent", "bin", "apple-foundation-bridge"))) {
+			if (!existsSync(join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge"))) {
 				failover.markDown("apple-foundationmodel", "apfel");
 			}
 

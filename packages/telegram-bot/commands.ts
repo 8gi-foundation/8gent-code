@@ -7,7 +7,6 @@
 
 import { safeBunFlags } from "../core/bun-flags";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	formatBenchmarkReport,
@@ -29,10 +28,11 @@ import type {
 	SystemStatus,
 	TierBreakdown,
 } from "./types";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── State file paths ────────────────────────────────────
 
-const HOME = homedir();
+const HOME = resolveHome();
 const LOOP_STATE = join(HOME, "8gent-code/benchmarks/autoresearch/loop-state.json");
 const LEGACY_STATE = join(HOME, "iris-observatory/benchmarks/autoresearch/loop-state.json");
 const NIGHTLY_LOG = join(HOME, ".8gent/nightly.log");

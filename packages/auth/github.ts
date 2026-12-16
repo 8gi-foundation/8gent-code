@@ -12,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { decodeJwt } from "./clerk.js";
 import type { TokenPayload } from "./types.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -179,7 +180,7 @@ async function runSecurity(
 // ---- Encrypted file helpers (Linux/CI fallback) ----
 
 function getFilePath(): string {
-	return path.join(os.homedir(), ".8gent", GITHUB_TOKEN_FILE);
+	return path.join(resolveHome(), ".8gent", GITHUB_TOKEN_FILE);
 }
 
 function deriveKey(): Buffer {

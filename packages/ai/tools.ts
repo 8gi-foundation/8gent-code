@@ -106,6 +106,7 @@ import { withImagesWritten } from "./image-shape";
 import { PLAN_STATUSES, UPDATE_PLAN_DESCRIPTION, updatePlan } from "./update-plan";
 import { writeScopeLine } from "./write-scope";
 import { writeShapeLine } from "./write-shape";
+import { resolveHome } from "../../packages/core/home.js";
 
 // Execution context passed to tools
 export interface ToolContext {
@@ -3039,7 +3040,7 @@ const runComputerTask = tool({
 			if (!process.env.DEEPSEEK_API_KEY) failover.markDown("deepseek-flash", "deepseek");
 			if (!process.env.OPENROUTER_API_KEY)
 				failover.markDown("meta-llama/llama-3-8b-instruct:free", "openrouter");
-			if (!existsSync(join(homedir(), ".8gent", "bin", "apple-foundation-bridge"))) {
+			if (!existsSync(join(resolveHome(), ".8gent", "bin", "apple-foundation-bridge"))) {
 				failover.markDown("apple-foundationmodel", "apfel");
 			}
 

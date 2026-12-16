@@ -18,11 +18,11 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TrainingPair } from "./personal-collector";
+import { resolveHome } from "../../packages/core/home.js";
 
-export const DEFAULT_BDH_CORPUS_DIR = join(homedir(), ".8gent", "bdh-corpus");
+export const DEFAULT_BDH_CORPUS_DIR = join(resolveHome(), ".8gent", "bdh-corpus");
 
 /** One corpus line: the minimal supervised shape the BDH job consumes. */
 export interface BdhCorpusRow {

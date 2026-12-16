@@ -40,7 +40,6 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ActorKind, CapabilityAuditStore, LogCapabilityInput } from "../audit/index.js";
@@ -50,6 +49,7 @@ import type { PolicyDecision } from "../permissions/types.js";
 import { enforceSkillScope } from "./capability-scope.js";
 import { hasImported, importedRoot } from "./import/paths.js";
 import { validateSkillManifest } from "./manifest.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -333,7 +333,7 @@ type SkillTier = "project" | "user" | "bundled" | "imported" | "learned";
 export interface SkillManagerOptions {
 	/** Project root for .agents/skills and .claude/skills. Default process.cwd(). */
 	projectDir?: string;
-	/** Home dir for ~/.agents/skills, ~/.claude/skills, ~/.8gent/skills. Default os.homedir(). */
+	/** Home dir for ~/.agents/skills, ~/.claude/skills, ~/.8gent/skills. Default resolveHome(). */
 	homeDir?: string;
 }
 
@@ -426,7 +426,7 @@ export class SkillManager {
 		this.projectDir = options.projectDir;
 		this.homeDir = options.homeDir;
 		this.skillsDirectory =
-			skillsDirectory || path.join(this.homeDir ?? os.homedir(), ".8gent", "skills");
+			skillsDirectory || path.join(this.homeDir ?? resolveHome(), ".8gent", "skills");
 	}
 
 	/** Skill files the last loadSkills() refused as malformed, with the parser's reason. */
@@ -462,7 +462,7 @@ export class SkillManager {
 		this.coreOwners = bundledKeyOwners();
 		this.trust = undefined;
 
-		const home = this.homeDir ?? os.homedir();
+		const home = this.homeDir ?? resolveHome();
 		const project = this.projectDir ?? process.cwd();
 
 		// The user dir (and its example skill) exists before project skills are checked against it.
@@ -607,7 +607,7 @@ export class SkillManager {
 	 * path is inside the project is refused: the repo being loaded cannot vouch for itself.
 	 */
 	private skillTrustFile(): string | undefined {
-		const home = this.homeDir ?? os.homedir();
+		const home = this.homeDir ?? resolveHome();
 		const dataDir = securityEnvSnapshot().values.EIGHT_DATA_DIR;
 		const root = dataDir && path.isAbsolute(dataDir) ? dataDir : path.join(home, ".8gent");
 		const file = path.join(root, SKILL_TRUST_FILE);

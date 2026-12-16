@@ -15,7 +15,6 @@
 import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import {
 	BodyTooLargeError,
@@ -29,9 +28,10 @@ import {
 import { animate, packSpriteSheet } from "./animation-generator.js";
 import { type SpritePromptConfig, buildSpritePrompt } from "./prompts.js";
 import { sliceSpriteSheet } from "./sprite-slicer.js";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ── Paths ───────────────────────────────────────────────────────
-const ASSET_DIR = join(homedir(), ".8gent", "assets", "media");
+const ASSET_DIR = join(resolveHome(), ".8gent", "assets", "media");
 const INDEX_PATH = join(ASSET_DIR, "index.json");
 
 // ── Types ───────────────────────────────────────────────────────

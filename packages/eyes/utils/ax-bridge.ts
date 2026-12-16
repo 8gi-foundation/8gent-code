@@ -16,9 +16,9 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { resolveHome } from "../../../packages/core/home.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -40,7 +40,7 @@ export interface BridgeRunOpts {
 
 const DEFAULT_TIMEOUT_MS = 25_000;
 
-const HOME = homedir();
+const HOME = resolveHome();
 const DEFAULT_INSTALL = join(HOME, ".8gent", "bin", "8gent-ax-bridge");
 // __dirname is not available with bun's ESM stack; resolve relative to this file via import.meta.url.
 function devBuildPath(): string {

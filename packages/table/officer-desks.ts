@@ -28,11 +28,11 @@
  * or because the desk had already exited before the restart.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { listOfficers, type Officer } from "./officers";
 import { resolveHarness } from "./harness-config";
 import type { HelmKind } from "./helm-bridge";
+import { resolveHome } from "../../packages/core/home.js";
 
 const HELM_BASE = process.env.GLASSES_RELAY || "http://127.0.0.1:7890";
 
@@ -72,7 +72,7 @@ function bearer(): string | null {
 	const env = process.env.PAIRING_SECRET;
 	if (env?.trim()) return env.trim();
 	try {
-		return fs.readFileSync(path.join(os.homedir(), ".8gent", "relay-pairing-secret"), "utf8").trim() || null;
+		return fs.readFileSync(path.join(resolveHome(), ".8gent", "relay-pairing-secret"), "utf8").trim() || null;
 	} catch {
 		return null;
 	}

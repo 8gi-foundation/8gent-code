@@ -13,6 +13,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { resolveHome } from "../../packages/core/home.js";
 
 // ============================================
 // Types
@@ -72,7 +73,7 @@ export class SecretVault {
 	private data: VaultData;
 
 	constructor(vaultPath?: string) {
-		this.vaultPath = vaultPath ?? path.join(os.homedir(), ".8gent", "vault.enc");
+		this.vaultPath = vaultPath ?? path.join(resolveHome(), ".8gent", "vault.enc");
 		this.key = deriveKey();
 		this.data = this.load();
 	}

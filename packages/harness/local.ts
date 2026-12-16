@@ -11,11 +11,11 @@
  * needs the default engine.
  */
 
-import os from "node:os";
 import path from "node:path";
 import type { AgentEventCallbacks } from "../eight/types";
 import { DEFAULT_HARNESS, type Harness, type HarnessTask, type StatusEvent } from "./index";
 import { sanitizeFinalOutput } from "./sanitize";
+import { resolveHome } from "../../packages/core/home.js";
 
 /** The minimal engine surface LocalHarness drives. The real Agent satisfies it. */
 export interface LocalEngine {
@@ -60,7 +60,7 @@ export function assertIsolatedDataDir(
 		env.NODE_ENV === "test" || env.BUN_TEST === "1" || !!env.EIGHT_HARNESS_DOGFOOD;
 	if (!isTestOrDogfood) return;
 
-	const globalBase = path.resolve(path.join(os.homedir(), ".8gent"));
+	const globalBase = path.resolve(path.join(resolveHome(), ".8gent"));
 	const dataDir = env.EIGHT_DATA_DIR;
 	if (!dataDir) {
 		throw new Error(

@@ -1,3 +1,4 @@
+import { resolveHome } from "../../packages/core/home.js";
 #!/usr/bin/env bun
 /**
  * @8gent/telegram-bot — Cron Installer
@@ -8,7 +9,7 @@
  *   bun run install-cron.ts --remove # remove
  */
 
-const HOME = process.env.HOME || require("node:os").homedir();
+const HOME = process.env.HOME || resolveHome();
 const BUN_PATH = process.env.BUN_INSTALL
 	? `${process.env.BUN_INSTALL}/bin/bun`
 	: `${HOME}/.bun/bin/bun`;

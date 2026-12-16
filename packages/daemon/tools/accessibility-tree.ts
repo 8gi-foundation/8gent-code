@@ -26,8 +26,8 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { resolveHome } from "../../../packages/core/home.js";
 
 export interface AccessibilityTreeNode {
 	role: string;
@@ -61,7 +61,7 @@ const REPO_ROOT = resolve(__dirname, "..", "..", "..");
 
 const CANDIDATE_PATHS = [
 	process.env.EIGHT_AX_CLI,
-	join(homedir(), ".8gent", "bin", "accessibility-tree-cli"),
+	join(resolveHome(), ".8gent", "bin", "accessibility-tree-cli"),
 	join(REPO_ROOT, "apps", "8gent-computer", ".build", "release", "accessibility-tree-cli"),
 	join(REPO_ROOT, "apps", "8gent-computer", ".build", "debug", "accessibility-tree-cli"),
 ].filter(Boolean) as string[];
