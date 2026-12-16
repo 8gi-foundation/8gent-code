@@ -51,7 +51,7 @@ function occupied(props: HeaderBarProps): number {
 	const plan = planHeader(props);
 	return (
 		(plan.mark ? MARK_COLUMNS : 0) +
-		brandPillWidth(props.version, props.updateAvailable, plan.compactBrand) +
+		brandPillWidth(props.version, props.updateAvailable) +
 		// The middle's paddingX={1} is only rendered when the middle is.
 		(plan.middle.branch ? headerMiddleWidth(plan.middle) + 2 : 0) +
 		statusClusterWidth(props)
@@ -84,11 +84,20 @@ describe("HeaderBar", () => {
 	});
 
 	test("brand pill width matches the rendered pill", () => {
-		// "│ 8gent Code v0.17.3 │ The Infinite Gentleman │" is 47 cells: no
-		// stray full stop between the product name and the version.
-		expect(brandPillWidth("0.17.3", null)).toBe(47);
-		// Compact: "│ 8gent Code v0.17.3 │".
-		expect(brandPillWidth("0.17.3", null, true)).toBe(22);
+		// "│ 8gent Code v0.17.3 │" is 22 cells: the pill names the product and
+		// the build, nothing else (#433).
+		expect(brandPillWidth("0.17.3", null)).toBe(22);
+	});
+
+	test("the brand pill carries 8gent Code and the version only, at every wide width (#433)", () => {
+		// The persona line repeated on every frame next to the INFINITE chip
+		// and the tab tag. The pill keeps the product name and the build.
+		for (const width of [100, 120, 160, 200]) {
+			const out = stripVTControlCharacters(renderToString(<HeaderBar {...live} width={width} />, { columns: width }));
+			expect(out).toContain("8gent Code v0.17.3");
+			expect(out).not.toContain("Gentleman");
+			expect(out).not.toContain("Infinite");
+		}
 	});
 
 	test("the pill reads 8gent Code v0.17.3, with no stray full stop", () => {
@@ -168,10 +177,9 @@ describe("HeaderBar", () => {
 		}
 	});
 
-	test("at 80 columns the tagline gives way before the chips, and the branch stays", () => {
+	test("at 80 columns the branch stays beside the chips", () => {
 		const props = { ...live, branch: "main", width: 80 };
 		const plan = planHeader(props);
-		expect(plan.compactBrand).toBe(true);
 		expect(plan.middle.branch).toBe("main");
 		expect(occupied(props)).toBeLessThanOrEqual(80);
 	});
@@ -181,7 +189,7 @@ describe("HeaderBar", () => {
 		const plan = planHeader(props);
 		expect(plan.middle.sync).toBe("no repo");
 		expect(
-			brandPillWidth(props.version, props.updateAvailable, plan.compactBrand) +
+			brandPillWidth(props.version, props.updateAvailable) +
 				headerMiddleWidth(plan.middle) +
 				2 +
 				statusClusterWidth(props),
@@ -251,7 +259,6 @@ describe("HeaderBar", () => {
 		const infinite = planHeader({ ...short, permMode: "infinite" });
 		expect(ask.mark).toBe(true);
 		expect(infinite.mark).toBe(ask.mark);
-		expect(infinite.compactBrand).toBe(ask.compactBrand);
 		expect(infinite.middle.branch).toBe("main");
 	});
 });
@@ -292,14 +299,13 @@ describe("HeaderBar braille mark geometry", () => {
 		for (const width of [40, MIN_COLS - 1]) expect(planHeader({ ...short, width, mark: true }).mark).toBe(false);
 	});
 
-	test("the mark never costs the branch, the sync state or the tagline", () => {
+	test("the mark never costs the branch or the sync state", () => {
 		for (const props of [live, base, { ...live, branch: "main" }]) {
 			for (let width = 40; width <= 240; width++) {
 				const withMark = planHeader({ ...props, width, mark: true });
 				const without = planHeader({ ...props, width, mark: false });
 				expect(withMark.middle.branch).toBe(without.middle.branch);
 				if (without.middle.sync) expect(withMark.middle.sync).toBe(without.middle.sync);
-				expect(withMark.compactBrand).toBe(without.compactBrand);
 				if (!withMark.mark) expect(withMark).toEqual(without);
 			}
 		}
