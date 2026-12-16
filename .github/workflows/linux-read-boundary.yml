@@ -69,6 +69,11 @@ jobs:
           uname -r
           cat /sys/kernel/security/lsm
           grep -q landlock /sys/kernel/security/lsm
+          # This job tests the Landlock path ALONE, so bwrap must be absent - and the
+          # runner image now ships bubblewrap, so the preflight below has been failing
+          # the job before a single test ran. Remove it here, then assert it is gone.
+          # The bwrap job installs it itself, so nothing else is affected.
+          sudo rm -f "$(command -v bwrap)" || true
           command -v bwrap && exit 1 || echo "no bwrap: the first run is Landlock alone"
 
       # The grep makes a skip fail: every test in the file must run here.
@@ -94,7 +99,10 @@ jobs:
           EIGHT_OS_READ_E2E_BWRAP: '1'
         run: |
           set -o pipefail
-          sudo apt-get install -y -qq bubblewrap
+          # --reinstall: the preflight deleted the bwrap binary, and apt treats the
+          # package as installed, so a plain `install` is a no-op and bwrap stays gone
+          # (the job then dies with "bwrap: command not found", exit 127).
+          sudo apt-get install --reinstall -y -qq bubblewrap
           # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --dev-bind / / /bin/true

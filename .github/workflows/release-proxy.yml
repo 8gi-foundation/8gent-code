@@ -52,6 +52,11 @@ jobs:
 
       - name: Install workspace deps
         working-directory: .
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
         run: bun install --frozen-lockfile
       - name: Compile darwin binaries
         run: |
@@ -99,6 +104,11 @@ jobs:
 
       - name: Install workspace deps
         working-directory: .
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
         run: bun install --frozen-lockfile
       - name: Compile linux binaries
         run: |
@@ -146,6 +156,11 @@ jobs:
 
       - name: Install workspace deps
         working-directory: .
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
         run: bun install --frozen-lockfile
       - name: Compile windows binary
         run: bash scripts/compile.sh win-x64

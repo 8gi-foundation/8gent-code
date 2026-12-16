@@ -90,8 +90,16 @@ jobs:
       - name: "Type check: harness (bin/8gent.ts, tsconfig.harness.json)"
         run: bun run check:harness
 
+      # The same scoping as the Biome steps below, and for the same reason: new debt
+      # fails, old debt shrinks with every edit. A repo-wide lint cannot pass while
+      # main carries its old debt, and a gate that cannot pass is not a gate - it is
+      # every PR red for a reason nobody touched.
       - name: Lint
-        run: bun run lint
+        env:
+          BIOME_SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          set -o pipefail
+          git diff -z --name-only --diff-filter=ACMR $BIOME_SINCE...HEAD -- . ':!package.json' | xargs -0 -r bunx biome lint
 
       # #4135: biome check (lint, format, import order) and format:check were run
       # by no workflow. main still carries 664 unformatted files and 272 unsorted
@@ -129,8 +137,21 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
 
-      - name: Test
-        run: bun run test
+      # The suite is split by COST, not by importance. test-lanes.json says which
+      # files are in the slow lane, measured: 101 files held 1239.6 s of the 1306 s
+      # the suite measured on 2026-11-28. The fast lane is the check a person
+      # waits for; the slow lane keeps full coverage on main.
+      - name: Test (fast lane)
+        env:
+          # The fast lane is fast because it is small; the budget keeps it that way.
+          FAST_LANE_BUDGET_SECONDS: "300"
+          # Linux can carry the whole lane on one command line: one bun start, one
+          # module graph, instead of nine.
+          FAST_LANE_MAX_ARGS: "500000"
+        run: bash bin/fast-tests.sh --fast
+      - name: Test (slow lane)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash bin/fast-tests.sh --slow
 
       # #4132 (8SO): the HMAC key probes must run under a real run_command boundary on Linux.
       # bwrap is installed only for this step, after the main suite, so other tests keep

@@ -10,7 +10,6 @@
  * sentence such as "Review unavailable" is not a review.
  */
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
-import { discoverModelsAt } from "../providers/declared";
 
 const REVIEW_PROMPT = `You are a code reviewer. Analyze this diff for:
 1. Bugs or logic errors  2. Security issues  3. Style problems
@@ -53,14 +52,7 @@ interface HostedProvider {
 	name: string;
 	baseUrl: string;
 	keyEnv: string;
-	/**
-	 * The model to ask for. `null` means: discover it from the provider's live
-	 * list, because a model name frozen in code goes stale (see
-	 * packages/ci/model-literals-guard.test.ts). `modelEnv` names the variable the
-	 * CI workflow uses to pin one, per provider.
-	 */
-	model: string | null;
-	modelEnv?: string;
+	model: string;
 }
 
 /**
@@ -68,15 +60,14 @@ interface HostedProvider {
  *
  * Groq comes before OpenRouter: OpenRouter's key on this repo can list models but
  * 401s every chat request, and a provider that cannot answer is a provider that is
- * not there.
+ * not there. The model is the one the CI workflow pins, so the two agree.
  */
 const HOSTED_PROVIDERS: HostedProvider[] = [
 	{
 		name: "groq",
 		baseUrl: "https://api.groq.com/openai/v1",
 		keyEnv: "GROQ_API_KEY",
-		model: null,
-		modelEnv: "EIGHT_REVIEW_MODEL",
+		model: process.env.EIGHT_REVIEW_MODEL || "openai/gpt-oss-120b",
 	},
 	{
 		name: "openrouter",
@@ -86,52 +77,9 @@ const HOSTED_PROVIDERS: HostedProvider[] = [
 	},
 ];
 
-/** Ids that are not chat models: speech, guard rails, embeddings, moderation. */
-const NOT_A_CHAT_MODEL = /(whisper|guard|embed|moderation|tts|audio)/i;
-
-/** The size hint a model id ends with, in billions of parameters. 0 when it has none. */
-function sizeHint(id: string): number {
-	const m = id.match(/(\d+)b$/i);
-	return m ? Number(m[1]) : 0;
-}
-
-/**
- * Pick a chat model out of a provider's live list.
- *
- * Open-weight reasoning models are what a code review wants, and the bigger the
- * better, so they are preferred over whatever else the provider lists. The hint is
- * a shape, not a name: the exact model id comes from the provider, so nothing
- * here goes stale.
- */
-function pickChatModel(ids: string[]): string | null {
-	const chat = ids.filter((id) => id.length > 0 && !NOT_A_CHAT_MODEL.test(id));
-	const open = chat.filter((id) => /oss/i.test(id));
-	const pool = open.length > 0 ? open : chat;
-	if (pool.length === 0) return null;
-	return pool.reduce((best, id) => (sizeHint(id) > sizeHint(best) ? id : best));
-}
-
-/** The model to ask this provider for, or null when it offers none that fit. */
-async function resolveModel(provider: HostedProvider): Promise<string | null> {
-	const pinned = provider.modelEnv ? process.env[provider.modelEnv]?.trim() : undefined;
-	if (pinned) return pinned;
-	if (provider.model) return provider.model;
-	try {
-		const ids = await discoverModelsAt(provider.baseUrl, "openai", process.env[provider.keyEnv]);
-		return pickChatModel(ids);
-	} catch {
-		return null;
-	}
-}
-
 async function tryHosted(provider: HostedProvider, diff: string): Promise<string | null> {
 	const key = process.env[provider.keyEnv];
 	if (!key) return null;
-	const model = await resolveModel(provider);
-	if (!model) return null;
-	// Which provider answered, and with which model: the CI log is the only place
-	// this shows up, and "the review was empty" needs an answer.
-	console.error(`[review] ${provider.name}: ${model}`);
 	try {
 		const res = await fetch(`${provider.baseUrl}/chat/completions`, {
 			method: "POST",
@@ -143,7 +91,7 @@ async function tryHosted(provider: HostedProvider, diff: string): Promise<string
 					: {}),
 			},
 			body: JSON.stringify({
-				model,
+				model: provider.model,
 				messages: [
 					{ role: "system", content: REVIEW_PROMPT },
 					{ role: "user", content: diff.slice(0, 24000) },
