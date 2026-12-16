@@ -79,14 +79,26 @@ export function loadRows(quick: boolean, file = ROWS_FILE): Row[] {
 	return rows;
 }
 
-/** A tree root: an existing directory as given, or `git archive <rev>` of the two dirs the check imports. */
+/**
+ * A tree root: an existing directory as given, or `git archive <rev>` of the dirs the check
+ * imports. `packages/eight` is here because the permissions code reaches into the eight harness
+ * (`../../eight/harness/child-env`); archiving it alone left that import dangling.
+ */
 export function treeRoot(spec: string, scratch: string): string {
 	if (existsSync(join(resolve(spec), "packages/permissions/always-blocked.ts")))
 		return resolve(spec);
 	const dir = mkdtempSync(join(scratch, "tree-"));
 	const a = spawnSync(
 		"git",
-		["archive", "--format=tar", spec, "--", "packages/permissions", "packages/core"],
+		[
+			"archive",
+			"--format=tar",
+			spec,
+			"--",
+			"packages/permissions",
+			"packages/core",
+			"packages/eight",
+		],
 		{
 			maxBuffer: 1 << 28,
 		},
