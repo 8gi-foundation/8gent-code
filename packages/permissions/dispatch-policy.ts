@@ -113,6 +113,19 @@ const SECOND_FACTOR_CAPS: ReadonlySet<DispatchCapability> = new Set(["write_full
  */
 const LITE_CHANNELS: ReadonlySet<DaemonChannel> = new Set(["discord", "browser"]);
 
+/**
+ * Channels whose write_full/admin DISPATCH needs a second factor.
+ *
+ * telegram is here even though it is not a lite channel. Its ceiling is the OPERATOR
+ * own (see CHANNEL_DEFAULT_CAPS) and it holds only because telegram-bridge.ts refuses
+ * every non-operator prompt before it reaches the daemon. That control guards PROMPTS,
+ * not DISPATCHES - so a surface registered on telegram must not dispatch write_full
+ * without the second factor. A ceiling that holds only because another file refuses
+ * stops holding the moment that file changes, and the dispatch layer is where the
+ * decision is made.
+ */
+const SECOND_FACTOR_ORIGIN_CHANNELS: ReadonlySet<DaemonChannel> = new Set([...LITE_CHANNELS, "telegram"]);
+
 export interface DispatchPolicyInput {
 	fromChannel: DaemonChannel;
 	fromCapabilities: DispatchCapability[];
@@ -139,7 +152,7 @@ export function evaluateDispatchPolicy(input: DispatchPolicyInput): PolicyDecisi
 	// 2. Lite channels cannot dispatch high-privilege actions without a
 	//    second factor. The router treats `requiresApproval` as a
 	//    capability_denied result so the originator can prompt the user.
-	if (LITE_CHANNELS.has(input.fromChannel) && SECOND_FACTOR_CAPS.has(input.capabilityRequired)) {
+	if (SECOND_FACTOR_ORIGIN_CHANNELS.has(input.fromChannel) && SECOND_FACTOR_CAPS.has(input.capabilityRequired)) {
 		return {
 			allowed: false,
 			reason: `dispatches with capability "${input.capabilityRequired}" from "${input.fromChannel}" require second-factor approval`,
