@@ -133,10 +133,6 @@ export function statusClusterWidth(
 
 /** Fewest middle columns worth rendering: the branch glyph and a 4-cell slice. */
 const MIDDLE_MIN = 6;
-/** The tagline stays only while the middle keeps at least this many columns. */
-const TAGLINE_MIDDLE_MIN = 20;
-/** Narrower than this, the pill is always compact. */
-const TAGLINE_MIN_COLS = 100;
 
 /**
  * Decide the pill form and the fitted middle segment for a given width. The
@@ -176,27 +172,24 @@ export function planHeader(props: HeaderBarProps): HeaderPlan {
 }
 
 function planRow(props: HeaderBarProps, width: number): Omit<HeaderPlan, "mark"> {
-	// Below TAGLINE_MIN_COLS the tagline always steps aside (#3238): at 80
-	// columns the living 8 and the branch say more than the brand line, and
-	// a chip appearing must never be what pushes the 8 out.
-	for (const compactBrand of (props.width ?? DEFAULT_WIDTH) < TAGLINE_MIN_COLS ? [true] : [false, true]) {
-		const available =
-			width -
-			brandPillWidth(props.version, props.updateAvailable, compactBrand) -
-			statusClusterWidth(props) -
-			MIDDLE_PADDING;
-		// The tagline needs a roomy middle: a merely-fitting branch still trades it away.
-		const floor = compactBrand ? MIDDLE_MIN : TAGLINE_MIDDLE_MIN;
-		if (available >= floor) {
-			const middle = fitHeaderMiddle(props.workspacePath, props.branch, props.syncStatus, available);
-			if (middle.branch || middle.path || middle.sync) {
-				return { compactBrand, middle, middleAvailable: available };
-			}
+	// The pill is always the compact form (#433). INFINITE, the tab tag and the
+	// footer already name the mode, so the persona line never draws in the pill,
+	// and the living 8 and the branch get the columns it would have taken.
+	const compactBrand = true;
+	const available =
+		width -
+		brandPillWidth(props.version, props.updateAvailable, compactBrand) -
+		statusClusterWidth(props) -
+		MIDDLE_PADDING;
+	if (available >= MIDDLE_MIN) {
+		const middle = fitHeaderMiddle(props.workspacePath, props.branch, props.syncStatus, available);
+		if (middle.branch || middle.path || middle.sync) {
+			return { compactBrand, middle, middleAvailable: available };
 		}
 	}
 	// No room for a branch at all: compact pill, no middle.
 	return {
-		compactBrand: true,
+		compactBrand,
 		middleAvailable: 0,
 		middle: { path: "", branch: "", sync: "" },
 	};

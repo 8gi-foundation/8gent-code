@@ -168,6 +168,14 @@ describe("HeaderBar", () => {
 		}
 	});
 
+	test("the brand pill never repeats the persona line, even on a wide terminal (#433)", () => {
+		// INFINITE, the tab tag and the footer already name the mode; the pill
+		// carries 8gent Code and the version only, at every width.
+		for (const width of [100, 120, 160, 200]) {
+			expect(planHeader({ ...live, width }).compactBrand).toBe(true);
+		}
+	});
+
 	test("at 80 columns the tagline gives way before the chips, and the branch stays", () => {
 		const props = { ...live, branch: "main", width: 80 };
 		const plan = planHeader(props);
