@@ -33,6 +33,19 @@ describe("buildTurnResults: tool rows", () => {
 		expect(rows.every((r) => r.status === "ok")).toBe(true);
 	});
 
+	test("a command shows its program by name, not the install path it ran from", () => {
+		const rows = buildTurnResults([
+			ok("run_command", "~/.claude/bin/agent-channel read 8gi factory-plan --limit 8"),
+			ok("run_command", "/usr/bin/git status"),
+			ok("run_command", "scripts/check.sh --fix"),
+		]);
+		expect(rows.map((r) => r.chip)).toEqual([
+			"agent-channel read 8gi factory-plan --limit 8",
+			"git status",
+			"scripts/check.sh --fix",
+		]);
+	});
+
 	test("a command that exited non-zero ran, and says its exit code", () => {
 		const [row] = buildTurnResults([
 			{ tool: "run_command", summary: "bun test", status: "fail", reason: "exit 1" },

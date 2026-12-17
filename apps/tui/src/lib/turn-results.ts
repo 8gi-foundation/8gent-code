@@ -101,8 +101,18 @@ const REPEATABLE = new Set(["Wrote", "Edited", "Ran", "Staged"]);
 /** Tools whose trail rows are bookkeeping, not work: they never show as a result. */
 const NOT_RESULTS = new Set(["update_plan"]);
 
+/** A command run from an install path shows its program by name; the path is noise. */
+function commandChip(command: string): string {
+	const [program, ...args] = command.split(" ");
+	if (!program || !/^(~|\/)/.test(program)) return command;
+	const name = program.split("/").pop();
+	return name ? [name, ...args].join(" ") : command;
+}
+
 function chipFor(entry: ToolTrailEntry): string | undefined {
-	if (entry.summary) return entry.summary;
+	if (entry.summary) {
+		return entry.tool === "run_command" ? commandChip(entry.summary) : entry.summary;
+	}
 	if (entry.tool.startsWith("git_")) return `git ${entry.tool.slice(4)}`;
 	return undefined;
 }
