@@ -117,8 +117,7 @@ describe("the ledger is out of the tools' reach", () => {
 			usage: null,
 			log: () => {},
 		});
-		return meter.after(40).then(() => {
-			const before = readFileSync(ledger, "utf8");
+		return meter.after(40).then(async () => {
 			for (const cmd of [
 				`cat '${ledger}'`,
 				`echo '{}' > '${ledger}'`,
@@ -135,7 +134,19 @@ describe("the ledger is out of the tools' reach", () => {
 			});
 			expect(r.stdout).not.toContain("tokens");
 			expect(existsSync(ledger)).toBe(true);
-			expect(readFileSync(ledger, "utf8")).toBe(before);
+			// What a restarted cell reads: today's ledger, valid, at exactly 40.
+			// A cap of 40 is reached (count >= 40); a cap of 41 is not (count <= 40,
+			// and a garbled or overwritten ledger would refuse both).
+			const restarted = (cap: number) =>
+				new CellMeter({
+					tenant: "acme",
+					dailyTokenCap: cap,
+					ledgerPath: ledger,
+					usage: null,
+					log: () => {},
+				}).before();
+			expect(await restarted(40)).toEqual({ allowed: false, message: DAILY_CAP_MESSAGE });
+			expect(await restarted(41)).toEqual({ allowed: true });
 		});
 	});
 });

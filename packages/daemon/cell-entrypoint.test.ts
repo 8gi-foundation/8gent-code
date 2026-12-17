@@ -13,13 +13,16 @@ import { removeDir } from "../../tests/temp-dirs";
 const ROOT = resolve(import.meta.dir, "../..");
 const ENTRYPOINT = join(ROOT, "scripts/board-vessel/entrypoint.sh");
 
-function run(env: Record<string, string>): { code: number; ran: string; out: string } {
+function run(
+	env: Record<string, string>,
+	argv: string[] = ["/bin/bash", ENTRYPOINT],
+): { code: number; ran: string; out: string } {
 	const bin = mkdtempSync(join(tmpdir(), "cell-ep-"));
 	try {
 		const record = join(bin, "ran.txt");
 		writeFileSync(join(bin, "bun"), `#!/bin/sh\necho "$@" > "${record}"\n`);
 		chmodSync(join(bin, "bun"), 0o755);
-		const p = Bun.spawnSync(["/bin/bash", ENTRYPOINT], {
+		const p = Bun.spawnSync(argv, {
 			cwd: ROOT,
 			env: { PATH: `${bin}:/usr/bin:/bin`, ...env },
 		});
@@ -34,9 +37,30 @@ function run(env: Record<string, string>): { code: number; ran: string; out: str
 }
 
 describe("image start command", () => {
-	test("the Dockerfile still starts the board vessel entrypoint", () => {
+	/**
+	 * The image's own start command, as the container runtime would run it: the
+	 * last exec-form CMD in the Dockerfile, with /app (the image's copy of the
+	 * repo) mapped to this checkout. What it starts is the observable, not its text.
+	 */
+	function imageCmd(): string[] {
 		const docker = readFileSync(join(ROOT, "Dockerfile"), "utf8");
-		expect(docker).toContain('CMD ["/bin/sh", "/app/scripts/board-vessel/entrypoint.sh"]');
+		const cmds = [...docker.matchAll(/^CMD\s+(\[.*\])\s*$/gm)];
+		const last = cmds.at(-1);
+		if (!last) throw new Error("the Dockerfile has no exec-form CMD");
+		const argv = JSON.parse(last[1]) as string[];
+		return argv.map((a) => (a.startsWith("/app/") ? join(ROOT, a.slice(5)) : a));
+	}
+
+	test("the image's CMD, run with no CELL_MODE, starts the board vessel", () => {
+		const r = run({ BOARD_MEMBER_CODE: "8EO" }, imageCmd());
+		expect(r.code).toBe(0);
+		expect(r.ran).toBe("run packages/board-vessel/vessel.ts");
+	});
+
+	test("the image's CMD, run with CELL_MODE=founder, starts the founder cell", () => {
+		const r = run({ CELL_MODE: "founder", CELL_TENANT: "acme" }, imageCmd());
+		expect(r.code).toBe(0);
+		expect(r.ran).toBe("run packages/daemon/cell.ts");
 	});
 
 	test("no CELL_MODE: the board vessel daemon, unchanged", () => {
