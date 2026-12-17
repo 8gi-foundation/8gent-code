@@ -6163,12 +6163,13 @@ export function App({
 
 				case "spawn": {
 					// /spawn <preset> [install] — open a chat tab whose backing brain is an external CLI.
-					// If the binary is not on $PATH, kick off the auto-install recipe before spawning.
+					// A missing binary is never installed on its own: the person is asked first and the
+					// answer defaults to No (#389). `/spawn <id> install` is the person saying yes.
 					const presetId = (args[0] || "").toLowerCase().trim();
 					const subCommand = (args[1] || "").toLowerCase().trim();
 					if (!presetId) {
 						addSystemMessage(
-							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (auto-installs if missing)\n         /spawn hermes install   (force re-install)`,
+							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (asks before installing if missing)\n         /spawn hermes install   (force re-install)`,
 						);
 						break;
 					}
@@ -6191,20 +6192,31 @@ export function App({
 							);
 							break;
 						}
-						addSystemMessage(
-							`Installing ${preset.label} via \`${preset.install.command}\`. This may take 30-90 seconds...`,
+						const ok = await ensureInstalled(
+							preset,
+							(line, source) => {
+								if (source === "info") {
+									addSystemMessage(`[install] ${line}`);
+								}
+								// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
+								// We only surface the summary lines via `source: "info"`.
+							},
+							{
+								// `/spawn <id> install` typed by the person is the yes (#389).
+								preApproved: force,
+								unattended: refuseIfUnattended("spawn-install"),
+								ask: (question) => {
+									const { promise, resolve } = Promise.withResolvers<boolean>();
+									// Enter is No, and so is anything but y or yes.
+									djInstallDefaultRef.current = false;
+									djInstallAnswerRef.current = resolve;
+									addSystemMessage(question);
+									return promise;
+								},
+							},
 						);
-						const ok = await ensureInstalled(preset, (line, source) => {
-							if (source === "info") {
-								addSystemMessage(`[install] ${line}`);
-							}
-							// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
-							// We only surface the summary lines via `source: "info"`.
-						});
 						if (!ok) {
-							addSystemMessage(
-								`Install of ${preset.label} did not complete. ${preset.install.notes ?? ""}`.trim(),
-							);
+							// ensureInstalled already said why: declined, unattended, or a failed install.
 							break;
 						}
 						addSystemMessage(
