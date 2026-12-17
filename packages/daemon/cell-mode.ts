@@ -11,6 +11,10 @@
  * as hex, made by the provisioner and sent as x-usage-key. A cell that finds the
  * root USAGE_SECRET in its env refuses to start: that is a provisioning bug.
  *
+ * The local cap's ledger sits in <data>/keys/, which no 8gent tool may read or
+ * write, and fails closed: a missing ledger on a day this process has made calls,
+ * or any unreadable or garbled one, counts as the cap reached (8SO B1).
+ *
  * The meter: GET /usage/allowed before each call, POST /usage/record after.
  * Any answer that is not `{ allowed: true }` is a stop (fail closed). Only a
  * meter that cannot be reached (network error or timeout) falls back to the
@@ -22,7 +26,7 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 export const FOUNDER_MODE = "founder";
 export const DEFAULT_CELL_MODEL = "Qwen3-30B-A3B-Instruct-2507";
@@ -193,11 +197,46 @@ export interface CellMeterOptions {
 
 type Ledger = { day: string; tokens: number };
 
+/**
+ * Where the daily cap ledger lives: <data dir>/keys/cell-usage.json (8SO B1).
+ * keys/ is the dir the signing key already lives in, and every tool layer
+ * refuses it for read and write: the file tools' path guard (path-guard.ts
+ * PROTECTED_DIRS and the data-dir key dirs) and the run_command OS sandbox
+ * (run-command-sandbox.ts PROTECTED_DATA_DIRS and READ_DENIED_DATA_DIRS). It
+ * stays on the volume, so a restart does not reset the count.
+ */
+export function cellLedgerPath(dataDir: string): string {
+	return join(dataDir, "keys", "cell-usage.json");
+}
+
+const LEDGER_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A ledger, or null for anything that is not exactly one. */
+function parseLedger(raw: string): Ledger | null {
+	let v: unknown;
+	try {
+		v = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+	const { day, tokens } = v as { day?: unknown; tokens?: unknown };
+	if (typeof day !== "string" || !LEDGER_DAY.test(day)) return null;
+	if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens < 0) return null;
+	return { day, tokens };
+}
+
 /** The daily token cap and the usage meter, behind one gate. */
 export class CellMeter implements CellGate {
 	private readonly o: Required<Omit<CellMeterOptions, "usage">> & {
 		usage: CellMeterOptions["usage"];
 	};
+
+	/**
+	 * The highest count this process has seen or written, and its day. Set on the
+	 * first recorded call of a day, so it also says "this process has made calls today".
+	 */
+	private seen: Ledger | null = null;
 
 	constructor(opts: CellMeterOptions) {
 		this.o = {
@@ -228,7 +267,12 @@ export class CellMeter implements CellGate {
 	}
 
 	async before(): Promise<GateResult> {
-		if (this.usedToday() >= this.o.dailyTokenCap) {
+		const used = this.usedToday();
+		if (used === null) {
+			this.o.log("[cell] daily usage ledger missing or unreadable; treating the cap as reached");
+			return { allowed: false, message: DAILY_CAP_MESSAGE };
+		}
+		if (used >= this.o.dailyTokenCap) {
 			return { allowed: false, message: DAILY_CAP_MESSAGE };
 		}
 		const usage = this.o.usage;
@@ -255,12 +299,20 @@ export class CellMeter implements CellGate {
 
 	async after(tokens: number): Promise<void> {
 		const n = Number.isFinite(tokens) && tokens > 0 ? Math.ceil(tokens) : 0;
-		try {
-			const day = this.today();
-			const used = this.usedToday();
-			this.writeLedger({ day, tokens: used + n });
-		} catch (err) {
-			this.o.log(`[cell] could not write the daily usage ledger (${errName(err)})`);
+		const day = this.today();
+		const used = this.usedToday();
+		const seenToday = this.seen?.day === day ? this.seen.tokens : 0;
+		// The in-memory mark always grows, whatever the file says.
+		this.seen = { day, tokens: Math.max(used ?? 0, seenToday) + n };
+		if (used === null) {
+			// A missing or bad ledger is not rebuilt from here: it stays refused until a valid one exists.
+			this.o.log("[cell] daily usage ledger missing or unreadable; not rewritten");
+		} else {
+			try {
+				this.writeLedger(this.seen);
+			} catch (err) {
+				this.o.log(`[cell] could not write the daily usage ledger (${errName(err)})`);
+			}
 		}
 		const usage = this.o.usage;
 		if (!usage) return;
@@ -290,17 +342,32 @@ export class CellMeter implements CellGate {
 		return new Date(this.o.now()).toISOString().slice(0, 10);
 	}
 
-	private usedToday(): number {
+	/**
+	 * Today's count, or null when the cap must be treated as reached (fail closed):
+	 * - no ledger: 0 only if this process has recorded no call today, else null;
+	 * - unreadable or garbled ledger: null;
+	 * - a ledger for an earlier day: 0 only if this process has recorded no call
+	 *   today, else null; a ledger for a later day: null;
+	 * - today's ledger: the higher of it and this process's own mark.
+	 */
+	private usedToday(): number | null {
+		const day = this.today();
+		const seen = this.seen?.day === day ? this.seen.tokens : null;
+		let raw: string;
 		try {
-			const l = JSON.parse(readFileSync(this.o.ledgerPath, "utf8")) as Ledger;
-			return l.day === this.today() && Number.isFinite(l.tokens) ? l.tokens : 0;
-		} catch {
-			return 0;
+			raw = readFileSync(this.o.ledgerPath, "utf8");
+		} catch (err) {
+			const absent = (err as { code?: unknown } | null)?.code === "ENOENT";
+			return absent && seen === null ? 0 : null;
 		}
+		const l = parseLedger(raw);
+		if (!l) return null;
+		if (l.day === day) return Math.max(l.tokens, seen ?? 0);
+		return l.day < day && seen === null ? 0 : null;
 	}
 
 	private writeLedger(l: Ledger): void {
-		mkdirSync(dirname(this.o.ledgerPath), { recursive: true });
+		mkdirSync(dirname(this.o.ledgerPath), { recursive: true, mode: 0o700 });
 		const tmp = `${this.o.ledgerPath}.tmp`;
 		writeFileSync(tmp, JSON.stringify(l), { mode: 0o600 });
 		renameSync(tmp, this.o.ledgerPath);

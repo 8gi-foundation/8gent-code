@@ -34,7 +34,7 @@ import { ComputerUseTraceStore, defaultTraceDbPath } from "../memory/computer-us
 import { type TaskPayload, type TaskResult, VesselMesh } from "../orchestration/vessel-mesh";
 import { installFlowTap } from "../telemetry/flow-stream";
 import { AgentPool, loadPoolConfig } from "./agent-pool";
-import { type CellConfig, CellMeter, cellHealth } from "./cell-mode";
+import { type CellConfig, CellMeter, cellHealth, cellLedgerPath } from "./cell-mode";
 import { addJob, getJobs, startCron, stopCron } from "./cron";
 import { getDataDir } from "./data-dir";
 import {
@@ -322,7 +322,7 @@ export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
 						gate: new CellMeter({
 							tenant: cell.tenant,
 							dailyTokenCap: cell.dailyTokenCap,
-							ledgerPath: `${DATA_DIR}/cell-usage.json`,
+							ledgerPath: cellLedgerPath(DATA_DIR),
 							usage: cell.usage,
 							centsPerMillionTokens: cell.centsPerMillionTokens,
 						}),

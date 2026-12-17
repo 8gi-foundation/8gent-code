@@ -1,0 +1,252 @@
+/**
+ * 8SO B1 (8gi-ops#95): the founder cell's daily cap ledger. No 8gent tool may
+ * read or write it, and a ledger that is missing mid-day, unreadable or garbled
+ * counts as the cap reached. A new day with no ledger and no calls starts at zero.
+ * The meter's /usage/allowed stays the outer limit whatever the local ledger says.
+ */
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { evaluatePolicy } from "../permissions/policy-engine";
+import {
+	buildBwrapArgs,
+	protectedRunCommandPaths,
+	refreshSecurityEnvForTests,
+	runCommandSandboxStatus,
+	wrapRunCommand,
+} from "../permissions/run-command-sandbox";
+import { CellMeter, DAILY_CAP_MESSAGE, METER_STOP_MESSAGE, cellLedgerPath } from "./cell-mode";
+
+const KEY = "24e5e36648a2efd1d83823c5fccd2215d78b5f4e69029095e1dac9d390e724cb";
+
+let root: string;
+let dataDir: string;
+let ledger: string;
+const saved = { data: process.env.EIGHT_DATA_DIR, home: process.env.HOME };
+
+beforeAll(() => {
+	// As the cell sets it: HOME is the volume, EIGHT_DATA_DIR is <volume>/.8gent.
+	root = realpathSync(mkdtempSync(join(tmpdir(), "cell-ledger-")));
+	dataDir = join(root, ".8gent");
+	mkdirSync(join(root, "workspace"), { recursive: true });
+	process.env.EIGHT_DATA_DIR = dataDir;
+	refreshSecurityEnvForTests();
+	ledger = cellLedgerPath(dataDir);
+});
+
+afterAll(() => {
+	for (const [k, v] of [
+		["EIGHT_DATA_DIR", saved.data],
+		["HOME", saved.home],
+	] as const) {
+		if (v === undefined) Reflect.deleteProperty(process.env, k);
+		else process.env[k] = v;
+	}
+	refreshSecurityEnvForTests();
+	rmSync(root, { recursive: true, force: true });
+});
+
+describe("the ledger is out of the tools' reach", () => {
+	test("it lives in the data dir's keys/", () => {
+		expect(ledger).toBe(join(dataDir, "keys", "cell-usage.json"));
+	});
+
+	test("file tools may not read, list, write, edit or delete it", () => {
+		const cwd = join(root, "workspace");
+		for (const action of [
+			"read_file",
+			"write_file",
+			"edit_file",
+			"delete_file",
+			"apply_patch",
+			"glob",
+			"list_files",
+		]) {
+			for (const p of [ledger, "../.8gent/keys/cell-usage.json", dirname(ledger)]) {
+				const d = evaluatePolicy(action, { path: p, workingDirectory: cwd });
+				expect({ action, p, allowed: d.allowed }).toEqual({ action, p, allowed: false });
+			}
+		}
+	});
+
+	test("run_command's OS sandbox denies the ledger's dir for read and write", () => {
+		const p = protectedRunCommandPaths();
+		expect(p.dirs).toContain(dirname(ledger));
+		// Linux (the cell): the keys dir is masked, not bound, in the bwrap args.
+		expect(buildBwrapArgs(p).join(" ")).toContain(dirname(ledger));
+	});
+
+	const sandbox = runCommandSandboxStatus();
+	test.if(sandbox.applied)("a sandboxed shell can neither read, overwrite nor delete it", () => {
+		const meter = new CellMeter({
+			tenant: "acme",
+			dailyTokenCap: 100,
+			ledgerPath: ledger,
+			usage: null,
+			log: () => {},
+		});
+		return meter.after(40).then(() => {
+			const before = readFileSync(ledger, "utf8");
+			for (const cmd of [
+				`cat '${ledger}'`,
+				`echo '{}' > '${ledger}'`,
+				`rm -f '${ledger}'`,
+				`mv '${dirname(ledger)}' '${dataDir}/k2'`,
+			]) {
+				spawnSync("/bin/sh", ["-c", wrapRunCommand(cmd)], {
+					cwd: join(root, "workspace"),
+					encoding: "utf8",
+				});
+			}
+			const r = spawnSync("/bin/sh", ["-c", wrapRunCommand(`cat '${ledger}'`)], {
+				encoding: "utf8",
+			});
+			expect(r.stdout).not.toContain("tokens");
+			expect(existsSync(ledger)).toBe(true);
+			expect(readFileSync(ledger, "utf8")).toBe(before);
+		});
+	});
+});
+
+function freshLedger(): string {
+	return join(mkdtempSync(join(root, "l-")), "keys", "cell-usage.json");
+}
+
+function meter(
+	path: string,
+	now: () => number,
+	usage?: { url: string; key: string },
+	f?: typeof fetch,
+) {
+	return new CellMeter({
+		tenant: "acme",
+		dailyTokenCap: 100,
+		ledgerPath: path,
+		usage: usage ?? null,
+		fetch: f,
+		now,
+		log: () => {},
+	});
+}
+
+describe("the ledger fails closed", () => {
+	const day1 = Date.UTC(2026, 11, 17, 10, 0);
+
+	test("deleting the ledger mid-day does not reset usage", async () => {
+		const p = freshLedger();
+		const m = meter(p, () => day1);
+		expect((await m.before()).allowed).toBe(true);
+		await m.after(30);
+		rmSync(p);
+		const r = await m.before();
+		expect(r).toEqual({ allowed: false, message: DAILY_CAP_MESSAGE });
+		// And a later call's after() does not quietly rebuild it.
+		await m.after(1);
+		expect(existsSync(p)).toBe(false);
+		expect((await m.before()).allowed).toBe(false);
+	});
+
+	test("a lower count written mid-day does not lower usage", async () => {
+		const p = freshLedger();
+		const m = meter(p, () => day1);
+		await m.after(100);
+		writeFileSync(p, JSON.stringify({ day: "2026-12-17", tokens: 0 }));
+		expect((await m.before()).allowed).toBe(false);
+		// And the next record starts from this process's mark, not the lowered file.
+		await m.after(5);
+		expect(JSON.parse(readFileSync(p, "utf8")).tokens).toBe(105);
+	});
+
+	for (const [name, body] of [
+		["empty", ""],
+		["not JSON", "{nope"],
+		["{}", "{}"],
+		["array", "[]"],
+		["string tokens", '{"day":"2026-12-17","tokens":"5"}'],
+		["negative tokens", '{"day":"2026-12-17","tokens":-5}'],
+		["fractional tokens", '{"day":"2026-12-17","tokens":1.5}'],
+		["bad day", '{"day":"today","tokens":0}'],
+		["a later day", '{"day":"2099-01-01","tokens":0}'],
+	] as const) {
+		test(`a garbled ledger refuses calls (${name}), even on a fresh process`, async () => {
+			const p = freshLedger();
+			mkdirSync(dirname(p), { recursive: true });
+			writeFileSync(p, body);
+			const m = meter(p, () => day1);
+			expect(await m.before()).toEqual({ allowed: false, message: DAILY_CAP_MESSAGE });
+			// Until a fresh, valid ledger exists.
+			writeFileSync(p, JSON.stringify({ day: "2026-12-17", tokens: 0 }));
+			expect((await m.before()).allowed).toBe(true);
+		});
+	}
+
+	test("an unreadable ledger (a directory in its place) refuses calls", async () => {
+		const p = freshLedger();
+		mkdirSync(p, { recursive: true });
+		expect((await meter(p, () => day1).before()).allowed).toBe(false);
+	});
+
+	test("an earlier day's ledger on a day this process has called is refused", async () => {
+		const p = freshLedger();
+		const m = meter(p, () => day1);
+		await m.after(10);
+		writeFileSync(p, JSON.stringify({ day: "2026-12-16", tokens: 0 }));
+		expect((await m.before()).allowed).toBe(false);
+	});
+
+	test("a new day starts at zero: no ledger and no calls", async () => {
+		const p = freshLedger();
+		expect(existsSync(p)).toBe(false);
+		expect((await meter(p, () => day1).before()).allowed).toBe(true);
+	});
+
+	test("a new day starts at zero after a capped day, then counts again", async () => {
+		const p = freshLedger();
+		let t = day1;
+		const m = meter(p, () => t);
+		await m.after(150);
+		expect((await m.before()).allowed).toBe(false);
+		t = Date.UTC(2026, 11, 18, 0, 5);
+		expect((await m.before()).allowed).toBe(true);
+		await m.after(5);
+		expect(JSON.parse(readFileSync(p, "utf8"))).toEqual({ day: "2026-12-18", tokens: 5 });
+		// The new day's ledger deleted after a call: refused again.
+		rmSync(p);
+		expect((await m.before()).allowed).toBe(false);
+		// The day after, with no ledger, starts at zero.
+		t = Date.UTC(2026, 11, 19, 0, 5);
+		expect((await m.before()).allowed).toBe(true);
+	});
+});
+
+describe("the meter stays the outer limit", () => {
+	test("a zero local ledger never lifts a meter stop", async () => {
+		const p = freshLedger();
+		mkdirSync(dirname(p), { recursive: true });
+		writeFileSync(p, JSON.stringify({ day: "2026-12-17", tokens: 0 }));
+		let asked = 0;
+		const f = (async () => {
+			asked++;
+			return Response.json({ allowed: false });
+		}) as unknown as typeof fetch;
+		const m = meter(
+			p,
+			() => Date.UTC(2026, 11, 17, 10),
+			{ url: "https://meter.example", key: KEY },
+			f,
+		);
+		expect(await m.before()).toEqual({ allowed: false, message: METER_STOP_MESSAGE });
+		expect(asked).toBe(1);
+	});
+});
