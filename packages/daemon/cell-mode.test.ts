@@ -233,8 +233,14 @@ describe("bootCell: no run_command OS sandbox, no cell (8SO B1)", () => {
 
 	test("starts when the sandbox applies", async () => {
 		const env = founderEnv({ EIGHT_SEATBELT: "0" });
-		const cfg = await bootCell(env, async () => ({ applied: true as const }));
+		const lines: string[] = [];
+		const cfg = await bootCell(
+			env,
+			async () => ({ applied: true as const, mechanism: "bwrap" as const }),
+			(l) => lines.push(l),
+		);
 		expect(cfg.tenant).toBe("acme");
+		expect(lines).toEqual(["[cell] run_command OS sandbox applied: bwrap"]);
 		expect(env.EIGHT_SEATBELT).toBe("require");
 	});
 
@@ -243,7 +249,7 @@ describe("bootCell: no run_command OS sandbox, no cell (8SO B1)", () => {
 		await expect(
 			bootCell(founderEnv({ CELL_TENANT: "Bad Slug" }), async () => {
 				probed = true;
-				return { applied: true as const };
+				return { applied: true as const, mechanism: "bwrap" as const };
 			}),
 		).rejects.toThrow("CELL_TENANT");
 		expect(probed).toBe(false);

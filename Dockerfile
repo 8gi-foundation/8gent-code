@@ -16,7 +16,8 @@ FROM oven/bun:1-slim AS base
 WORKDIR /app
 
 # git applies the patches a cell's /selfimprove round proposes (packages/self-autonomy/selfimprove.ts).
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+# bubblewrap is run_command's OS sandbox on Linux; a founder cell refuses to start without it (cell-mode.ts bootCell).
+RUN apt-get update && apt-get install -y --no-install-recommends git bubblewrap && rm -rf /var/lib/apt/lists/*
 
 # Copy deps
 COPY --from=deps /app/node_modules ./node_modules

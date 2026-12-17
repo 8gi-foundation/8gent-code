@@ -173,7 +173,9 @@ export function applyCellEnv(cfg: CellConfig, env: Env = process.env): void {
 }
 
 /** What the boot probe reports: can run_command's OS sandbox be applied here. */
-export type CellSandboxStatus = { applied: true } | { applied: false; reason: string };
+export type CellSandboxStatus =
+	| { applied: true; mechanism: "seatbelt" | "bwrap" }
+	| { applied: false; reason: string };
 
 /**
  * The boot probe: run_command's own status check (bwrap on Linux, seatbelt on
@@ -187,16 +189,20 @@ export async function cellSandboxProbe(): Promise<CellSandboxStatus> {
 	if (sb.securityEnvSnapshot().values.EIGHT_SEATBELT !== "require")
 		return { applied: false, reason: "EIGHT_SEATBELT=require did not reach run_command" };
 	const status = sb.runCommandSandboxStatus();
-	return status.applied ? { applied: true } : { applied: false, reason: status.reason };
+	return status.applied
+		? { applied: true, mechanism: status.mechanism }
+		: { applied: false, reason: status.reason };
 }
 
 /**
  * Read the cell env, apply it, then refuse to start unless run_command's OS
  * sandbox can be applied on this host. Throws one line naming what is missing.
+ * On success logs one line naming the sandbox applied, so a deploy check is a log read.
  */
 export async function bootCell(
 	env: Env,
 	probe: () => Promise<CellSandboxStatus> = cellSandboxProbe,
+	log: (line: string) => void = (l) => console.log(l),
 ): Promise<CellConfig> {
 	const cfg = readCellConfig(env);
 	if (!cfg) throw new Error("CELL_MODE is unset");
@@ -204,6 +210,7 @@ export async function bootCell(
 	const status = await probe();
 	if (!status.applied)
 		throw new Error(`run_command OS sandbox cannot be applied: ${status.reason}`);
+	log(`[cell] run_command OS sandbox applied: ${status.mechanism}`);
 	return cfg;
 }
 
