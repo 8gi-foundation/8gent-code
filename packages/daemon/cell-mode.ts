@@ -1,0 +1,291 @@
+/**
+ * Founder cell mode (8gi-ops#95): the daemon as ONE tenant's always-on 8gent
+ * team. Started by packages/daemon/cell.ts when the image runs with
+ * CELL_MODE=founder; with no CELL_MODE the image is the board vessel, as before.
+ *
+ * This file reads the cell's env, rewrites the daemon env for one tenant, and
+ * holds the gate every model call passes: a local daily token cap, and, when
+ * USAGE_URL and USAGE_SECRET are set, the usage meter (8gi-governance PR 1307).
+ *
+ * The meter: GET /usage/allowed before each call, POST /usage/record after.
+ * Any answer that is not `{ allowed: true }` is a stop (fail closed). Only a
+ * meter that cannot be reached (network error or timeout) falls back to the
+ * local daily cap alone. The local cap applies on every path.
+ *
+ * Nothing here logs the usage secret, the model endpoint or any figure the
+ * founder could see. Imports nothing from the daemon: cell.ts runs this before
+ * the daemon modules read their env at import time.
+ */
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+export const FOUNDER_MODE = "founder";
+export const DEFAULT_CELL_MODEL = "Qwen3-30B-A3B-Instruct-2507";
+export const DEFAULT_CELL_DATA_DIR = "/data";
+export const DEFAULT_CELL_PORT = "8080";
+
+/** Founder-facing. No figures. */
+export const DAILY_CAP_MESSAGE =
+	"Your 8gent team has used today's included usage. It picks up again tomorrow.";
+/** Founder-facing, the meter's own wording (gov-meter USAGE_STOP_WORDING). No figures. */
+export const METER_STOP_MESSAGE =
+	"You have used this month's included usage. We will be in touch to raise it.";
+
+/** Founder-facing, for a gate that failed outright (fail closed). No figures. */
+export const CELL_GATE_FAILED_MESSAGE =
+	"Your 8gent team is paused for a moment. Please try again shortly.";
+
+/** The meter's slug shape (gov-meter src/lib/onboard-plan.ts SLUG_SHAPE). */
+const SLUG_SHAPE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+const PLAN_SHAPE = /^[a-z0-9-]{1,32}$/;
+/** The meter refuses a single record above this (gov-meter MAX_CALL_CENTS). */
+const MAX_CALL_CENTS = 100_00;
+const METER_TIMEOUT_MS = 5_000;
+
+/** Channels a founder cell never opens: board officers (table, day8) and Telegram. */
+export const CELL_REFUSED_CHANNELS: ReadonlySet<string> = new Set(["table", "day8", "telegram"]);
+
+/** Env a founder cell drops, so no board, Telegram or mesh path can start. */
+const DROPPED_ENV = [
+	"TELEGRAM_BOT_TOKEN",
+	"TELEGRAM_AUTHORIZED_CHAT_IDS",
+	"EIGHT_TELEGRAM_LOCAL",
+	"GROVE_ENABLED",
+	"BOARD_MEMBER_CODE",
+	"EIGHT_DAEMON_LOCAL",
+	"EIGHT_AUTO_APPROVE",
+	"CONTROL_PLANE_URL",
+	"VESSEL_MODE",
+];
+
+type Env = Record<string, string | undefined>;
+
+export interface CellConfig {
+	mode: typeof FOUNDER_MODE;
+	tenant: string;
+	plan: string;
+	modelUrl: string;
+	model: string;
+	dataDir: string;
+	dailyTokenCap: number;
+	/** Euro cents per million tokens, for POST /usage/record. 0 records zero cost. */
+	centsPerMillionTokens: number;
+	usage: { url: string; secret: string } | null;
+}
+
+/** The cell config, or null when this is not a founder cell (the board vessel). Throws on bad env. */
+export function readCellConfig(env: Env): CellConfig | null {
+	const mode = env.CELL_MODE?.trim();
+	if (!mode) return null;
+	if (mode !== FOUNDER_MODE) throw new Error(`CELL_MODE must be "${FOUNDER_MODE}" or unset`);
+
+	const tenant = env.CELL_TENANT?.trim() ?? "";
+	if (!SLUG_SHAPE.test(tenant)) throw new Error("CELL_TENANT must be a tenant slug (a-z, 0-9, -)");
+
+	const plan = env.CELL_PLAN?.trim() || "founder";
+	if (!PLAN_SHAPE.test(plan)) throw new Error("CELL_PLAN must be a plan id (a-z, 0-9, -)");
+
+	const modelUrl = (env.CELL_MODEL_URL?.trim() ?? "").replace(/\/+$/, "");
+	if (!isHttpUrl(modelUrl)) throw new Error("CELL_MODEL_URL must be an http(s) URL");
+
+	const dailyTokenCap = Number(env.CELL_DAILY_TOKEN_CAP);
+	if (!Number.isInteger(dailyTokenCap) || dailyTokenCap <= 0) {
+		throw new Error("CELL_DAILY_TOKEN_CAP must be a whole number above zero");
+	}
+
+	const rate = Number(env.CELL_CENTS_PER_MTOK ?? 0);
+	const centsPerMillionTokens = Number.isFinite(rate) && rate >= 0 ? rate : 0;
+
+	const usageUrl = (env.USAGE_URL?.trim() ?? "").replace(/\/+$/, "");
+	const usageSecret = env.USAGE_SECRET ?? "";
+	const usage = usageUrl && usageSecret ? { url: usageUrl, secret: usageSecret } : null;
+
+	return {
+		mode: FOUNDER_MODE,
+		tenant,
+		plan,
+		modelUrl,
+		model: env.CELL_MODEL?.trim() || DEFAULT_CELL_MODEL,
+		dataDir: (env.CELL_DATA_DIR?.trim() || DEFAULT_CELL_DATA_DIR).replace(/\/+$/, "") || "/",
+		dailyTokenCap,
+		centsPerMillionTokens,
+		usage,
+	};
+}
+
+function isHttpUrl(s: string): boolean {
+	try {
+		const u = new URL(s);
+		return u.protocol === "http:" || u.protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Point the daemon at one tenant: its data on the volume, its model, its port,
+ * a token on the gateway. Drops board, Telegram and mesh env, and removes the
+ * usage secret from the env so no tool an 8gent runs inherits it.
+ */
+export function applyCellEnv(cfg: CellConfig, env: Env = process.env): void {
+	for (const k of DROPPED_ENV) delete env[k];
+	delete env.USAGE_SECRET;
+	env.HOME = cfg.dataDir;
+	env.EIGHT_DATA_DIR = `${cfg.dataDir === "/" ? "" : cfg.dataDir}/.8gent`;
+	env.EIGHGENT_DEFAULT_TENANT = cfg.tenant;
+	env.DEFAULT_RUNTIME = "lmstudio"; // the OpenAI-compatible client; the endpoint is CELL_MODEL_URL
+	env.DEFAULT_MODEL = cfg.model;
+	env.EIGHT_DAEMON_PORT = env.PORT?.trim() || DEFAULT_CELL_PORT;
+	env.DAEMON_HOSTNAME = "0.0.0.0";
+	// Listening beyond loopback needs a token: the one in <data>/.8gent/daemon.token.
+	env.EIGHT_DAEMON_REQUIRE_TOKEN = "1";
+}
+
+/** GET /health in a founder cell: the tenant slug and mode, nothing private. */
+export function cellHealth(cfg: CellConfig): { status: "ok"; mode: string; tenant: string } {
+	return { status: "ok", mode: cfg.mode, tenant: cfg.tenant };
+}
+
+export type GateResult = { allowed: true } | { allowed: false; message: string };
+
+/** What AgentPool asks before and tells after each model call in a cell. */
+export interface CellGate {
+	before(): Promise<GateResult>;
+	after(tokens: number): Promise<void>;
+}
+
+export interface CellMeterOptions {
+	tenant: string;
+	dailyTokenCap: number;
+	/** The day's count, on the volume, so a restart does not reset it. */
+	ledgerPath: string;
+	usage: { url: string; secret: string } | null;
+	centsPerMillionTokens?: number;
+	source?: string;
+	fetch?: typeof fetch;
+	now?: () => number;
+	log?: (line: string) => void;
+	timeoutMs?: number;
+}
+
+type Ledger = { day: string; tokens: number };
+
+/** The daily token cap and the usage meter, behind one gate. */
+export class CellMeter implements CellGate {
+	private readonly o: Required<Omit<CellMeterOptions, "usage">> & {
+		usage: CellMeterOptions["usage"];
+	};
+
+	constructor(opts: CellMeterOptions) {
+		this.o = {
+			tenant: opts.tenant,
+			dailyTokenCap: opts.dailyTokenCap,
+			ledgerPath: opts.ledgerPath,
+			usage: opts.usage,
+			centsPerMillionTokens: opts.centsPerMillionTokens ?? 0,
+			source: opts.source ?? "cell",
+			fetch: opts.fetch ?? globalThis.fetch,
+			now: opts.now ?? Date.now,
+			log: opts.log ?? ((l) => console.log(l)),
+			timeoutMs: opts.timeoutMs ?? METER_TIMEOUT_MS,
+		};
+	}
+
+	/** A meter call bounded by the timeout, even if the fetch ignores its abort signal. */
+	private call(url: string, init: RequestInit): Promise<Response> {
+		const ms = this.o.timeoutMs;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new DOMException("meter timeout", "TimeoutError")), ms);
+		});
+		return Promise.race([
+			this.o.fetch(url, { ...init, signal: AbortSignal.timeout(ms) }),
+			timeout,
+		]).finally(() => clearTimeout(timer));
+	}
+
+	async before(): Promise<GateResult> {
+		if (this.usedToday() >= this.o.dailyTokenCap) {
+			return { allowed: false, message: DAILY_CAP_MESSAGE };
+		}
+		const usage = this.o.usage;
+		if (!usage) return { allowed: true };
+		let res: Response;
+		try {
+			res = await this.call(
+				`${usage.url}/usage/allowed?tenant=${encodeURIComponent(this.o.tenant)}`,
+				{ method: "GET", headers: { "x-usage-secret": usage.secret } },
+			);
+		} catch (err) {
+			this.o.log(`[cell] usage meter unreachable (${errName(err)}); local daily cap only`);
+			return { allowed: true };
+		}
+		let body: unknown = null;
+		try {
+			body = await res.json();
+		} catch {}
+		if (res.ok && (body as { allowed?: unknown } | null)?.allowed === true)
+			return { allowed: true };
+		this.o.log(`[cell] usage meter says stop (status ${res.status})`);
+		return { allowed: false, message: METER_STOP_MESSAGE };
+	}
+
+	async after(tokens: number): Promise<void> {
+		const n = Number.isFinite(tokens) && tokens > 0 ? Math.ceil(tokens) : 0;
+		try {
+			const day = this.today();
+			const used = this.usedToday();
+			this.writeLedger({ day, tokens: used + n });
+		} catch (err) {
+			this.o.log(`[cell] could not write the daily usage ledger (${errName(err)})`);
+		}
+		const usage = this.o.usage;
+		if (!usage) return;
+		const costCents = Math.min(
+			MAX_CALL_CENTS,
+			Math.round(((n * this.o.centsPerMillionTokens) / 1_000_000) * 10_000) / 10_000,
+		);
+		try {
+			const res = await this.call(`${usage.url}/usage/record`, {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-usage-secret": usage.secret },
+				// PR 1307 names the slug tenantSlug; its HTTP route reads tenant. Both are sent.
+				body: JSON.stringify({
+					tenantSlug: this.o.tenant,
+					tenant: this.o.tenant,
+					costCents,
+					source: this.o.source,
+				}),
+			});
+			if (!res.ok) this.o.log(`[cell] usage record refused (status ${res.status})`);
+		} catch (err) {
+			this.o.log(`[cell] usage meter unreachable on record (${errName(err)})`);
+		}
+	}
+
+	private today(): string {
+		return new Date(this.o.now()).toISOString().slice(0, 10);
+	}
+
+	private usedToday(): number {
+		try {
+			const l = JSON.parse(readFileSync(this.o.ledgerPath, "utf8")) as Ledger;
+			return l.day === this.today() && Number.isFinite(l.tokens) ? l.tokens : 0;
+		} catch {
+			return 0;
+		}
+	}
+
+	private writeLedger(l: Ledger): void {
+		mkdirSync(dirname(this.o.ledgerPath), { recursive: true });
+		const tmp = `${this.o.ledgerPath}.tmp`;
+		writeFileSync(tmp, JSON.stringify(l), { mode: 0o600 });
+		renameSync(tmp, this.o.ledgerPath);
+	}
+}
+
+/** An error's class name only: a message can carry a URL or a header. */
+function errName(err: unknown): string {
+	return err instanceof Error ? err.name : "error";
+}

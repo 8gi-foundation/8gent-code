@@ -34,6 +34,7 @@ import { ComputerUseTraceStore, defaultTraceDbPath } from "../memory/computer-us
 import { type TaskPayload, type TaskResult, VesselMesh } from "../orchestration/vessel-mesh";
 import { installFlowTap } from "../telemetry/flow-stream";
 import { AgentPool, loadPoolConfig } from "./agent-pool";
+import { type CellConfig, CellMeter, cellHealth } from "./cell-mode";
 import { addJob, getJobs, startCron, stopCron } from "./cron";
 import { getDataDir } from "./data-dir";
 import {
@@ -209,8 +210,13 @@ export async function configuredPort(): Promise<number> {
 	return (await loadConfig()).port;
 }
 
-export async function main(): Promise<void> {
-	const localMode = isLocalMode(process.argv.slice(2));
+/**
+ * `cell`: run as a founder cell (8gi-ops#95), set only by packages/daemon/cell.ts
+ * after it has rewritten the env. Unset, every path below is the daemon as before.
+ */
+export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
+	const cell = opts.cell ?? null;
+	const localMode = !cell && isLocalMode(process.argv.slice(2));
 	if (localMode) {
 		// Set both env vars so child modules (gateway, telegram-bridge,
 		// dispatch) can branch on a single signal without re-parsing argv.
@@ -224,6 +230,17 @@ export async function main(): Promise<void> {
 
 	const config = await loadConfig();
 	const poolConfig = await loadPoolConfig();
+	if (cell) {
+		// The cell's own OpenAI-compatible endpoint and model, never a config file's.
+		poolConfig.runtime = "lmstudio";
+		poolConfig.model = cell.model;
+		poolConfig.baseUrl = cell.modelUrl;
+		poolConfig.apiKey = undefined;
+		// The founder's workspace on the volume, never the image's own source in /app.
+		poolConfig.workingDirectory = `${cell.dataDir === "/" ? "" : cell.dataDir}/workspace`;
+		mkdirSync(poolConfig.workingDirectory, { recursive: true });
+		console.log(`[cell] founder cell for tenant ${cell.tenant} (plan ${cell.plan})`);
+	}
 
 	// Resonant Flow Wave 1: mirror LLM telemetry into the local flow stream
 	// (~/.8gent/flow/telemetry.jsonl). Passive read-side tap - the existing
@@ -253,11 +270,11 @@ export async function main(): Promise<void> {
 		console.log(`[daemon] model=${modelValue} runtime=${poolConfig.runtime || "ollama"}`);
 	}
 
-	// Load vessel context for self-awareness
+	// Load vessel context for self-awareness. It describes the board vessel, so a founder cell skips it.
 	try {
 		const vesselContextPath = `${import.meta.dir}/VESSEL-CONTEXT.md`;
 		const vesselFile = Bun.file(vesselContextPath);
-		if (await vesselFile.exists()) {
+		if (!cell && (await vesselFile.exists())) {
 			process.env.EIGHT_VESSEL_CONTEXT = await vesselFile.text();
 			console.log("[daemon] vessel context loaded (self-awareness active)");
 		}
@@ -296,7 +313,23 @@ export async function main(): Promise<void> {
 	const journal = resumeOnBootEnabled()
 		? new SessionJournal(`${DATA_DIR}/sessions-journal.json`)
 		: null;
-	pool = new AgentPool(poolConfig, journal ? { journal } : {});
+	pool = new AgentPool(poolConfig, {
+		...(journal ? { journal } : {}),
+		...(cell
+			? {
+					cell: {
+						tenant: cell.tenant,
+						gate: new CellMeter({
+							tenant: cell.tenant,
+							dailyTokenCap: cell.dailyTokenCap,
+							ledgerPath: `${DATA_DIR}/cell-usage.json`,
+							usage: cell.usage,
+							centsPerMillionTokens: cell.centsPerMillionTokens,
+						}),
+					},
+				}
+			: {}),
+	});
 	// A hosted runtime is checked against its live model list (#5100). On failure
 	// sessions refuse to start (fail closed); no other provider is tried.
 	await pool.verifyRuntimeModel().catch((err) => {
@@ -432,6 +465,7 @@ export async function main(): Promise<void> {
 			hub: dispatchHub,
 		},
 		goal: goalManager,
+		...(cell ? { health: () => cellHealth(cell) } : {}),
 	});
 
 	// Where this daemon listens, for the TUI to find (#4834). No token in it; a dead pid is ignored.
@@ -457,9 +491,9 @@ export async function main(): Promise<void> {
 	// One wake queue and the speak-or-stay-quiet rule (#4868). Off unless EIGHT_WAKE_ROUTER=1.
 	if (process.env.EIGHT_WAKE_ROUTER === "1") stopWake = startWakeRouter();
 
-	// Auto-register daily CEO summary if not present
+	// Auto-register daily CEO summary if not present. An operator job: never in a founder cell.
 	const existingJobs = getJobs();
-	if (!existingJobs.find((j: any) => j.id === "daily-ceo-summary")) {
+	if (!cell && !existingJobs.find((j: any) => j.id === "daily-ceo-summary")) {
 		addJob({
 			id: "daily-ceo-summary",
 			name: "CEO Daily Summary",
@@ -500,7 +534,7 @@ export async function main(): Promise<void> {
 	// Lotus-Class Compute — peer mesh. OFF by default. Internal-only during spike.
 	// In local mode we never register with the remote mesh even if the env var
 	// leaks through, because the daemon is loopback-only.
-	if (process.env.GROVE_ENABLED === "1" && !localMode) {
+	if (process.env.GROVE_ENABLED === "1" && !localMode && !cell) {
 		const vesselId = process.env.VESSEL_ID || `local-${require("node:os").hostname()}`;
 		const vesselUrl = process.env.VESSEL_URL || `ws://localhost:${config.port}`;
 		const vesselRegion = process.env.VESSEL_REGION || "local";
