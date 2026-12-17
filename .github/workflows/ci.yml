@@ -274,6 +274,18 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
 
+      # A founder cell refuses to boot without run_command's OS sandbox, and the cell
+      # ledger's real-shell test runs a command under it (packages/daemon/cell-ledger.test.ts).
+      # Installed before the suite so that test runs here, not fails. The export tells
+      # os-read-boundary-linux.test.ts (slow lane) that run_command now wraps in bwrap.
+      - name: Install bubblewrap (run_command OS sandbox)
+        run: |
+          sudo apt-get install -y -qq bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --dev-bind / / /bin/true
+          echo "EIGHT_OS_READ_E2E_BWRAP=1" >> "$GITHUB_ENV"
+
       # The suite is split by COST, not by importance. test-lanes.json says which
       # files are in the slow lane, measured: 101 files held 1239.6 s of the 1306 s
       # the suite measured on 2026-11-28. The fast lane is the check a person
@@ -291,16 +303,12 @@ jobs:
         run: bash bin/fast-tests.sh --slow
 
       # #4132 (8SO): the HMAC key probes must run under a real run_command boundary on Linux.
-      # bwrap is installed only for this step, after the main suite, so other tests keep
-      # their unwrapped behaviour. EIGHT_REQUIRE_RUN_COMMAND_SANDBOX=1 makes the probe file
-      # fail, not skip, when bwrap cannot create a namespace here.
+      # bwrap is installed before the suite (step above). EIGHT_REQUIRE_RUN_COMMAND_SANDBOX=1
+      # makes the probe file fail, not skip, when bwrap cannot create a namespace here.
       - name: "run_command sandbox live probes (bwrap)"
         env:
           EIGHT_REQUIRE_RUN_COMMAND_SANDBOX: "1"
         run: |
-          sudo apt-get install -y -qq bubblewrap
-          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --version
           bun test packages/permissions/goal-state-hmac-keypath.probe.test.ts
 
