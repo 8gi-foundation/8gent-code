@@ -26,33 +26,48 @@ import {
 	runCommandSandboxStatus,
 	wrapRunCommand,
 } from "../permissions/run-command-sandbox";
-import { CellMeter, DAILY_CAP_MESSAGE, METER_STOP_MESSAGE, cellLedgerPath } from "./cell-mode";
+import {
+	CellMeter,
+	DAILY_CAP_MESSAGE,
+	METER_STOP_MESSAGE,
+	applyCellEnv,
+	cellLedgerPath,
+	readCellConfig,
+} from "./cell-mode";
 
 const KEY = "24e5e36648a2efd1d83823c5fccd2215d78b5f4e69029095e1dac9d390e724cb";
 
 let root: string;
 let dataDir: string;
 let ledger: string;
-const saved = { data: process.env.EIGHT_DATA_DIR, home: process.env.HOME };
+const saved = { ...process.env };
 
 beforeAll(() => {
-	// As the cell sets it: HOME is the volume, EIGHT_DATA_DIR is <volume>/.8gent.
+	// Cell mode, as cell.ts boots it: HOME is the volume, EIGHT_DATA_DIR is
+	// <volume>/.8gent, and EIGHT_SEATBELT=require whatever the caller set.
 	root = realpathSync(mkdtempSync(join(tmpdir(), "cell-ledger-")));
-	dataDir = join(root, ".8gent");
 	mkdirSync(join(root, "workspace"), { recursive: true });
-	process.env.EIGHT_DATA_DIR = dataDir;
+	const env = process.env as Record<string, string | undefined>;
+	Object.assign(env, {
+		CELL_MODE: "founder",
+		CELL_TENANT: "acme",
+		CELL_MODEL_URL: "http://127.0.0.1:9",
+		CELL_DAILY_TOKEN_CAP: "100",
+		CELL_DATA_DIR: root,
+		EIGHT_SEATBELT: "0",
+	});
+	const cfg = readCellConfig(env);
+	if (!cfg) throw new Error("expected a cell config");
+	applyCellEnv(cfg, env);
 	refreshSecurityEnvForTests();
+	dataDir = join(root, ".8gent");
 	ledger = cellLedgerPath(dataDir);
 });
 
 afterAll(() => {
-	for (const [k, v] of [
-		["EIGHT_DATA_DIR", saved.data],
-		["HOME", saved.home],
-	] as const) {
-		if (v === undefined) Reflect.deleteProperty(process.env, k);
-		else process.env[k] = v;
-	}
+	for (const k of Object.keys(process.env))
+		if (!(k in saved)) Reflect.deleteProperty(process.env, k);
+	Object.assign(process.env, saved);
 	refreshSecurityEnvForTests();
 	rmSync(root, { recursive: true, force: true });
 });
@@ -87,8 +102,14 @@ describe("the ledger is out of the tools' reach", () => {
 		expect(buildBwrapArgs(p).join(" ")).toContain(dirname(ledger));
 	});
 
-	const sandbox = runCommandSandboxStatus();
-	test.if(sandbox.applied)("a sandboxed shell can neither read, overwrite nor delete it", () => {
+	// 8SO B1 hold: this runs on every host. In cell mode a host with no run_command
+	// OS sandbox is a failure here, never a skip: the cell refuses to boot there.
+	test("cell mode: a sandboxed shell can neither read, overwrite nor delete it", () => {
+		expect(process.env.EIGHT_SEATBELT).toBe("require");
+		expect(runCommandSandboxStatus()).toEqual({
+			applied: true,
+			mechanism: process.platform === "darwin" ? "seatbelt" : "bwrap",
+		});
 		const meter = new CellMeter({
 			tenant: "acme",
 			dailyTokenCap: 100,

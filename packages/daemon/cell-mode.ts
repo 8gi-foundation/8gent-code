@@ -22,7 +22,8 @@
  *
  * Nothing here logs the usage key, the model endpoint or any figure the
  * founder could see. Imports nothing from the daemon: cell.ts runs this before
- * the daemon modules read their env at import time.
+ * the daemon modules read their env at import time. The run_command sandbox
+ * module is imported only inside cellSandboxProbe, after the env is applied.
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -166,6 +167,44 @@ export function applyCellEnv(cfg: CellConfig, env: Env = process.env): void {
 	env.DAEMON_HOSTNAME = "0.0.0.0";
 	// Listening beyond loopback needs a token: the one in <data>/.8gent/daemon.token.
 	env.EIGHT_DAEMON_REQUIRE_TOKEN = "1";
+	// 8SO B1: the ledger is only out of a shell's reach inside the run_command OS
+	// sandbox, so a cell never runs a command without it, whatever the caller set.
+	env.EIGHT_SEATBELT = "require";
+}
+
+/** What the boot probe reports: can run_command's OS sandbox be applied here. */
+export type CellSandboxStatus = { applied: true } | { applied: false; reason: string };
+
+/**
+ * The boot probe: run_command's own status check (bwrap on Linux, seatbelt on
+ * macOS), read through the sandbox module's env snapshot. Imported here, after
+ * applyCellEnv, so that snapshot holds EIGHT_SEATBELT=require; a snapshot that
+ * does not (the module loaded too early) is a refusal too.
+ */
+export async function cellSandboxProbe(): Promise<CellSandboxStatus> {
+	const sb = await import("../permissions/run-command-sandbox");
+	sb.refreshSecurityEnvForTests(); // a no-op outside test mode
+	if (sb.securityEnvSnapshot().values.EIGHT_SEATBELT !== "require")
+		return { applied: false, reason: "EIGHT_SEATBELT=require did not reach run_command" };
+	const status = sb.runCommandSandboxStatus();
+	return status.applied ? { applied: true } : { applied: false, reason: status.reason };
+}
+
+/**
+ * Read the cell env, apply it, then refuse to start unless run_command's OS
+ * sandbox can be applied on this host. Throws one line naming what is missing.
+ */
+export async function bootCell(
+	env: Env,
+	probe: () => Promise<CellSandboxStatus> = cellSandboxProbe,
+): Promise<CellConfig> {
+	const cfg = readCellConfig(env);
+	if (!cfg) throw new Error("CELL_MODE is unset");
+	applyCellEnv(cfg, env);
+	const status = await probe();
+	if (!status.applied)
+		throw new Error(`run_command OS sandbox cannot be applied: ${status.reason}`);
+	return cfg;
 }
 
 /** GET /health in a founder cell: the tenant slug and mode, nothing private. */

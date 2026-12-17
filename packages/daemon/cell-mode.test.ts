@@ -15,7 +15,9 @@ import {
 	DEFAULT_CELL_MODEL,
 	METER_STOP_MESSAGE,
 	applyCellEnv,
+	bootCell,
 	cellHealth,
+	cellSandboxProbe,
 	readCellConfig,
 } from "./cell-mode";
 
@@ -200,6 +202,70 @@ describe("applyCellEnv", () => {
 		if (!cfg) throw new Error("expected a cell config");
 		applyCellEnv(cfg, env);
 		expect(env.EIGHT_DAEMON_PORT).toBe("3000");
+	});
+
+	// 8SO B1 hold: without the run_command OS sandbox a shell can delete the ledger.
+	for (const weaker of [undefined, "", "0", "off", "false", "no"]) {
+		test(`EIGHT_SEATBELT=${JSON.stringify(weaker)} is forced to require`, () => {
+			const env = founderEnv({ EIGHT_SEATBELT: weaker });
+			const cfg = readCellConfig(env);
+			if (!cfg) throw new Error("expected a cell config");
+			applyCellEnv(cfg, env);
+			expect(env.EIGHT_SEATBELT).toBe("require");
+		});
+	}
+});
+
+describe("bootCell: no run_command OS sandbox, no cell (8SO B1)", () => {
+	test("refuses to start when the sandbox probe fails, naming what is missing", async () => {
+		const env = founderEnv({ EIGHT_SEATBELT: "0" });
+		let seen: string | undefined;
+		const probe = async () => {
+			seen = env.EIGHT_SEATBELT;
+			return { applied: false as const, reason: "bwrap not installed" };
+		};
+		await expect(bootCell(env, probe)).rejects.toThrow(
+			"run_command OS sandbox cannot be applied: bwrap not installed",
+		);
+		// The probe ran with the cell's env already applied: require, not the caller's 0.
+		expect(seen).toBe("require");
+	});
+
+	test("starts when the sandbox applies", async () => {
+		const env = founderEnv({ EIGHT_SEATBELT: "0" });
+		const cfg = await bootCell(env, async () => ({ applied: true as const }));
+		expect(cfg.tenant).toBe("acme");
+		expect(env.EIGHT_SEATBELT).toBe("require");
+	});
+
+	test("bad env refuses before the probe runs", async () => {
+		let probed = false;
+		await expect(
+			bootCell(founderEnv({ CELL_TENANT: "Bad Slug" }), async () => {
+				probed = true;
+				return { applied: true as const };
+			}),
+		).rejects.toThrow("CELL_TENANT");
+		expect(probed).toBe(false);
+	});
+
+	test("the real probe sees require through run_command's own snapshot, whatever the caller set", async () => {
+		const saved = { ...process.env };
+		try {
+			Object.assign(process.env, founderEnv({ CELL_DATA_DIR: dir, EIGHT_SEATBELT: "0" }));
+			const cfg = readCellConfig(process.env);
+			if (!cfg) throw new Error("expected a cell config");
+			applyCellEnv(cfg, process.env);
+			const status = await cellSandboxProbe();
+			const sb = await import("../permissions/run-command-sandbox");
+			expect(sb.securityEnvSnapshot().values.EIGHT_SEATBELT).toBe("require");
+			// The same answer run_command itself gets on this host.
+			expect(status.applied).toBe(sb.runCommandSandboxStatus().applied);
+		} finally {
+			for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+			Object.assign(process.env, saved);
+			(await import("../permissions/run-command-sandbox")).refreshSecurityEnvForTests();
+		}
 	});
 });
 
