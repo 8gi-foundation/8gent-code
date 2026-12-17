@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { removeDir } from "../../tests/temp-dirs";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const SECRET = "e2e-usage-secret-0123456789-abcdefghijklmnop";
+const KEY = "e5b76f0a1744c4916cbfb4cb329c382059fb852bec3bedf216fd41bbcb05d418";
 const TG = "123456:telegram-token-should-never-be-used";
 
 let dataDir: string;
@@ -20,7 +20,7 @@ let stub: ReturnType<typeof Bun.serve>;
 let cell: ReturnType<typeof Bun.spawn>;
 let port: number;
 let output = "";
-const meterCalls: Array<{ path: string; secret: string | null }> = [];
+const meterCalls: Array<{ path: string; key: string | null }> = [];
 let modelCalls = 0;
 
 async function freePort(): Promise<number> {
@@ -50,7 +50,7 @@ beforeAll(async () => {
 			if (url.pathname.startsWith("/usage/")) {
 				meterCalls.push({
 					path: url.pathname + url.search,
-					secret: req.headers.get("x-usage-secret"),
+					key: req.headers.get("x-usage-key"),
 				});
 				return Response.json({ allowed: true });
 			}
@@ -88,7 +88,8 @@ beforeAll(async () => {
 			CELL_DATA_DIR: dataDir,
 			PORT: String(port),
 			USAGE_URL: `http://127.0.0.1:${stub.port}`,
-			USAGE_SECRET: SECRET,
+			USAGE_KEY: KEY,
+			CELL_CENTS_PER_MTOK: "50",
 			TELEGRAM_BOT_TOKEN: TG,
 			EIGHT_TELEGRAM_LOCAL: "1",
 			BOARD_MEMBER_CODE: "8EO",
@@ -174,7 +175,7 @@ describe("founder cell, booted", () => {
 		expect(modelCalls).toBe(1);
 		const paths = meterCalls.map((c) => c.path);
 		expect(paths).toEqual(["/usage/allowed?tenant=acme", "/usage/record"]);
-		for (const c of meterCalls) expect(c.secret).toBe(SECRET);
+		for (const c of meterCalls) expect(c.key).toBe(KEY);
 	}, 45_000);
 
 	test("no Telegram, no board, no mesh, and the secrets are never printed", () => {
@@ -182,7 +183,7 @@ describe("founder cell, booted", () => {
 		expect(output).not.toContain("telegram bridge attached");
 		expect(output).not.toContain("grove mesh started");
 		expect(output).not.toContain("CEO");
-		expect(output).not.toContain(SECRET);
+		expect(output).not.toContain(KEY);
 		expect(output).not.toContain(TG);
 	});
 });

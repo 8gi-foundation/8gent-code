@@ -19,7 +19,7 @@ import {
 	readCellConfig,
 } from "./cell-mode";
 
-const SECRET = "s3cret-usage-key-that-is-long-enough-0123456789";
+const KEY = "24e5e36648a2efd1d83823c5fccd2215d78b5f4e69029095e1dac9d390e724cb";
 
 function founderEnv(
 	extra: Record<string, string | undefined> = {},
@@ -94,20 +94,61 @@ describe("readCellConfig", () => {
 		);
 	});
 
-	test("the meter is on only with both USAGE_URL and USAGE_SECRET", () => {
-		expect(readCellConfig(founderEnv({ USAGE_URL: "https://meter.example" }))?.usage).toBeNull();
-		expect(readCellConfig(founderEnv({ USAGE_SECRET: SECRET }))?.usage).toBeNull();
+	test("the meter is on with USAGE_URL; it needs the cell's key and a rate", () => {
+		expect(readCellConfig(founderEnv({ USAGE_KEY: KEY }))?.usage).toBeNull();
 		const cfg = readCellConfig(
-			founderEnv({ USAGE_URL: "https://meter.example/", USAGE_SECRET: SECRET }),
+			founderEnv({
+				USAGE_URL: "https://meter.example/",
+				USAGE_KEY: KEY,
+				CELL_CENTS_PER_MTOK: "50",
+			}),
 		);
 		expect(cfg?.usage?.url).toBe("https://meter.example");
+		expect(cfg?.usage?.key).toBe(KEY);
+		expect(cfg?.centsPerMillionTokens).toBe(50);
+		const on = { USAGE_URL: "https://meter.example", CELL_CENTS_PER_MTOK: "50" };
+		for (const bad of [undefined, "", "abc", KEY.slice(1), `${KEY}0`, `${KEY.slice(1)}g`]) {
+			expect(() => readCellConfig(founderEnv({ ...on, USAGE_KEY: bad }))).toThrow(/USAGE_KEY/);
+		}
+	});
+
+	test("the root USAGE_SECRET in the env refuses to start, without its value", () => {
+		const root = "root-usage-secret-must-never-be-echoed-0123456789";
+		for (const extra of [
+			{ USAGE_SECRET: root },
+			{
+				USAGE_SECRET: root,
+				USAGE_URL: "https://meter.example",
+				USAGE_KEY: KEY,
+				CELL_CENTS_PER_MTOK: "50",
+			},
+			{ USAGE_SECRET: "" },
+		]) {
+			let msg = "";
+			try {
+				readCellConfig(founderEnv(extra));
+			} catch (err) {
+				msg = String(err);
+			}
+			expect(msg).toContain("root usage secret present");
+			expect(msg).not.toContain(root);
+		}
+	});
+
+	test("meter on with no, zero or a non-whole rate refuses to start (never 0)", () => {
+		const on = { USAGE_URL: "https://meter.example", USAGE_KEY: KEY };
+		for (const rate of [undefined, "", "0", "00", "-5", "1.5", "abc", "1e3", " "]) {
+			expect(() => readCellConfig(founderEnv({ ...on, CELL_CENTS_PER_MTOK: rate }))).toThrow(
+				/CELL_CENTS_PER_MTOK/,
+			);
+		}
 	});
 
 	test("an error never carries the secret", () => {
 		try {
-			readCellConfig(founderEnv({ CELL_TENANT: "BAD SLUG", USAGE_SECRET: SECRET, USAGE_URL: "x" }));
+			readCellConfig(founderEnv({ CELL_TENANT: "BAD SLUG", USAGE_KEY: KEY, USAGE_URL: "x" }));
 		} catch (err) {
-			expect(String(err)).not.toContain(SECRET);
+			expect(String(err)).not.toContain(KEY);
 		}
 	});
 });
@@ -117,7 +158,8 @@ describe("applyCellEnv", () => {
 		const env = founderEnv({
 			CELL_DATA_DIR: "/data",
 			USAGE_URL: "https://meter.example",
-			USAGE_SECRET: SECRET,
+			USAGE_KEY: KEY,
+			CELL_CENTS_PER_MTOK: "50",
 			TELEGRAM_BOT_TOKEN: "tg-token",
 			TELEGRAM_AUTHORIZED_CHAT_IDS: "1",
 			EIGHT_TELEGRAM_LOCAL: "1",
@@ -147,9 +189,9 @@ describe("applyCellEnv", () => {
 		]) {
 			expect(env[k]).toBeUndefined();
 		}
-		// The secret is held by the meter only: tools the 8gents run never inherit it.
-		expect(env.USAGE_SECRET).toBeUndefined();
-		expect(cfg.usage?.secret).toBe(SECRET);
+		// The key is held by the meter only: tools the 8gents run never inherit it.
+		expect(env.USAGE_KEY).toBeUndefined();
+		expect(cfg.usage?.key).toBe(KEY);
 	});
 
 	test("PORT, when the host sets one, is the daemon port", () => {
@@ -166,7 +208,8 @@ describe("cellHealth", () => {
 		const cfg = readCellConfig(
 			founderEnv({
 				USAGE_URL: "https://meter.example",
-				USAGE_SECRET: SECRET,
+				USAGE_KEY: KEY,
+				CELL_CENTS_PER_MTOK: "50",
 				CELL_PLAN: "startup",
 			}),
 		);
@@ -174,7 +217,7 @@ describe("cellHealth", () => {
 		const body = cellHealth(cfg);
 		expect(body).toEqual({ status: "ok", mode: "founder", tenant: "acme" });
 		const text = JSON.stringify(body);
-		for (const priv of [SECRET, "meter.example", "model.internal", "1000", "startup"]) {
+		for (const priv of [KEY, "meter.example", "model.internal", "1000", "startup"]) {
 			expect(text).not.toContain(priv);
 		}
 	});
@@ -210,7 +253,7 @@ function meter(opts: {
 		tenant: "acme",
 		dailyTokenCap: opts.cap ?? 1000,
 		ledgerPath: join(ledgerDir, "cell-usage.json"),
-		usage: opts.usage === false ? null : { url: "https://meter.example", secret: SECRET },
+		usage: opts.usage === false ? null : { url: "https://meter.example", key: KEY },
 		fetch: opts.fetch,
 		now: opts.now,
 		log: opts.log ?? (() => {}),
@@ -267,7 +310,7 @@ describe("usage meter", () => {
 		expect(f.calls).toHaveLength(1);
 		expect(f.calls[0].method).toBe("GET");
 		expect(f.calls[0].url).toBe("https://meter.example/usage/allowed?tenant=acme");
-		expect(f.calls[0].headers.get("x-usage-secret")).toBe(SECRET);
+		expect(f.calls[0].headers.get("x-usage-key")).toBe(KEY);
 	});
 
 	test("stop: the meter saying no refuses the call (fail closed)", async () => {
@@ -319,7 +362,7 @@ describe("usage meter", () => {
 			tenant: "acme",
 			dailyTokenCap: 100,
 			ledgerPath: join(mkdtempSync(join(dir, "ledger-")), "u.json"),
-			usage: { url: "https://meter.example", secret: SECRET },
+			usage: { url: "https://meter.example", key: KEY },
 			fetch: f.fn,
 			timeoutMs: 50,
 			log: () => {},
@@ -335,7 +378,7 @@ describe("usage meter", () => {
 		const c = f.calls[0];
 		expect(c.method).toBe("POST");
 		expect(c.url).toBe("https://meter.example/usage/record");
-		expect(c.headers.get("x-usage-secret")).toBe(SECRET);
+		expect(c.headers.get("x-usage-key")).toBe(KEY);
 		expect(c.headers.get("content-type")).toBe("application/json");
 		const body = JSON.parse(c.body ?? "{}");
 		expect(body.tenantSlug).toBe("acme");
@@ -362,10 +405,10 @@ describe("usage meter", () => {
 		try {
 			const answers: Array<() => Response | Promise<Response>> = [
 				() => Response.json({ allowed: true }),
-				() => Response.json({ allowed: false, message: SECRET }),
-				() => new Response(SECRET, { status: 401 }),
+				() => Response.json({ allowed: false, message: KEY }),
+				() => new Response(KEY, { status: 401 }),
 				() => {
-					throw new Error(`refused ${SECRET}`);
+					throw new Error(`refused ${KEY}`);
 				},
 			];
 			for (const a of answers) {
@@ -373,7 +416,7 @@ describe("usage meter", () => {
 				await m.before();
 				await m.after(10);
 				const r = await m.before();
-				if (!r.allowed) expect(r.message).not.toContain(SECRET);
+				if (!r.allowed) expect(r.message).not.toContain(KEY);
 			}
 		} finally {
 			console.log = orig.log;
@@ -381,7 +424,7 @@ describe("usage meter", () => {
 			console.error = orig.error;
 		}
 		expect(lines.length).toBeGreaterThan(0);
-		for (const l of [...lines, ...consoleLines]) expect(l).not.toContain(SECRET);
+		for (const l of [...lines, ...consoleLines]) expect(l).not.toContain(KEY);
 	});
 });
 

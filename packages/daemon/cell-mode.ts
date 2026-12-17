@@ -5,14 +5,18 @@
  *
  * This file reads the cell's env, rewrites the daemon env for one tenant, and
  * holds the gate every model call passes: a local daily token cap, and, when
- * USAGE_URL and USAGE_SECRET are set, the usage meter (8gi-governance PR 1307).
+ * USAGE_URL is set, the usage meter (8gi-governance PR 1307).
+ *
+ * The cell holds only its own key, USAGE_KEY = HMAC-SHA256(root, "usage:" + slug)
+ * as hex, made by the provisioner and sent as x-usage-key. A cell that finds the
+ * root USAGE_SECRET in its env refuses to start: that is a provisioning bug.
  *
  * The meter: GET /usage/allowed before each call, POST /usage/record after.
  * Any answer that is not `{ allowed: true }` is a stop (fail closed). Only a
  * meter that cannot be reached (network error or timeout) falls back to the
  * local daily cap alone. The local cap applies on every path.
  *
- * Nothing here logs the usage secret, the model endpoint or any figure the
+ * Nothing here logs the usage key, the model endpoint or any figure the
  * founder could see. Imports nothing from the daemon: cell.ts runs this before
  * the daemon modules read their env at import time.
  */
@@ -42,6 +46,8 @@ const PLAN_SHAPE = /^[a-z0-9-]{1,32}$/;
 /** The meter refuses a single record above this (gov-meter MAX_CALL_CENTS). */
 const MAX_CALL_CENTS = 100_00;
 const METER_TIMEOUT_MS = 5_000;
+/** The cell's own meter key: HMAC-SHA256 as hex. */
+const USAGE_KEY_SHAPE = /^[0-9a-f]{64}$/;
 
 /** Channels a founder cell never opens: board officers (table, day8) and Telegram. */
 export const CELL_REFUSED_CHANNELS: ReadonlySet<string> = new Set(["table", "day8", "telegram"]);
@@ -69,9 +75,9 @@ export interface CellConfig {
 	model: string;
 	dataDir: string;
 	dailyTokenCap: number;
-	/** Euro cents per million tokens, for POST /usage/record. 0 records zero cost. */
+	/** Euro cents per million tokens, for POST /usage/record. Above 0 when the meter is on. */
 	centsPerMillionTokens: number;
-	usage: { url: string; secret: string } | null;
+	usage: { url: string; key: string } | null;
 }
 
 /** The cell config, or null when this is not a founder cell (the board vessel). Throws on bad env. */
@@ -79,6 +85,9 @@ export function readCellConfig(env: Env): CellConfig | null {
 	const mode = env.CELL_MODE?.trim();
 	if (!mode) return null;
 	if (mode !== FOUNDER_MODE) throw new Error(`CELL_MODE must be "${FOUNDER_MODE}" or unset`);
+	// The root secret signs every tenant's key. A cell never holds it, so its
+	// presence is a provisioning bug. The value is never read or echoed.
+	if (env.USAGE_SECRET !== undefined) throw new Error("root usage secret present");
 
 	const tenant = env.CELL_TENANT?.trim() ?? "";
 	if (!SLUG_SHAPE.test(tenant)) throw new Error("CELL_TENANT must be a tenant slug (a-z, 0-9, -)");
@@ -94,12 +103,25 @@ export function readCellConfig(env: Env): CellConfig | null {
 		throw new Error("CELL_DAILY_TOKEN_CAP must be a whole number above zero");
 	}
 
-	const rate = Number(env.CELL_CENTS_PER_MTOK ?? 0);
-	const centsPerMillionTokens = Number.isFinite(rate) && rate >= 0 ? rate : 0;
-
+	// The meter is on whenever USAGE_URL is set. Then the key and a real rate are
+	// required: a missing key or a zero rate would let the cell run unmetered.
 	const usageUrl = (env.USAGE_URL?.trim() ?? "").replace(/\/+$/, "");
-	const usageSecret = env.USAGE_SECRET ?? "";
-	const usage = usageUrl && usageSecret ? { url: usageUrl, secret: usageSecret } : null;
+	let usage: CellConfig["usage"] = null;
+	let centsPerMillionTokens = 0;
+	if (usageUrl) {
+		if (!isHttpUrl(usageUrl)) throw new Error("USAGE_URL must be an http(s) URL");
+		const key = env.USAGE_KEY?.trim().toLowerCase() ?? "";
+		if (!USAGE_KEY_SHAPE.test(key)) throw new Error("USAGE_KEY must be 64 hex characters");
+		const rawRate = env.CELL_CENTS_PER_MTOK?.trim() ?? "";
+		const rate = /^\d+$/.test(rawRate) ? Number(rawRate) : Number.NaN;
+		if (!Number.isSafeInteger(rate) || rate <= 0) {
+			throw new Error(
+				"CELL_CENTS_PER_MTOK must be a whole number above zero when USAGE_URL is set",
+			);
+		}
+		usage = { url: usageUrl, key };
+		centsPerMillionTokens = rate;
+	}
 
 	return {
 		mode: FOUNDER_MODE,
@@ -126,11 +148,11 @@ function isHttpUrl(s: string): boolean {
 /**
  * Point the daemon at one tenant: its data on the volume, its model, its port,
  * a token on the gateway. Drops board, Telegram and mesh env, and removes the
- * usage secret from the env so no tool an 8gent runs inherits it.
+ * usage key from the env so no tool an 8gent runs inherits it.
  */
 export function applyCellEnv(cfg: CellConfig, env: Env = process.env): void {
 	for (const k of DROPPED_ENV) delete env[k];
-	delete env.USAGE_SECRET;
+	delete env.USAGE_KEY;
 	env.HOME = cfg.dataDir;
 	env.EIGHT_DATA_DIR = `${cfg.dataDir === "/" ? "" : cfg.dataDir}/.8gent`;
 	env.EIGHGENT_DEFAULT_TENANT = cfg.tenant;
@@ -160,7 +182,7 @@ export interface CellMeterOptions {
 	dailyTokenCap: number;
 	/** The day's count, on the volume, so a restart does not reset it. */
 	ledgerPath: string;
-	usage: { url: string; secret: string } | null;
+	usage: { url: string; key: string } | null;
 	centsPerMillionTokens?: number;
 	source?: string;
 	fetch?: typeof fetch;
@@ -215,7 +237,7 @@ export class CellMeter implements CellGate {
 		try {
 			res = await this.call(
 				`${usage.url}/usage/allowed?tenant=${encodeURIComponent(this.o.tenant)}`,
-				{ method: "GET", headers: { "x-usage-secret": usage.secret } },
+				{ method: "GET", headers: { "x-usage-key": usage.key } },
 			);
 		} catch (err) {
 			this.o.log(`[cell] usage meter unreachable (${errName(err)}); local daily cap only`);
@@ -249,7 +271,7 @@ export class CellMeter implements CellGate {
 		try {
 			const res = await this.call(`${usage.url}/usage/record`, {
 				method: "POST",
-				headers: { "content-type": "application/json", "x-usage-secret": usage.secret },
+				headers: { "content-type": "application/json", "x-usage-key": usage.key },
 				// PR 1307 names the slug tenantSlug; its HTTP route reads tenant. Both are sent.
 				body: JSON.stringify({
 					tenantSlug: this.o.tenant,

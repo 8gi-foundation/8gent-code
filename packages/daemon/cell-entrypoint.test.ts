@@ -46,16 +46,51 @@ describe("image start command", () => {
 	});
 
 	test("CELL_MODE=founder: the founder cell, never the board vessel", () => {
-		const r = run({ CELL_MODE: "founder", CELL_TENANT: "acme", USAGE_SECRET: "x".repeat(40) });
+		const r = run({ CELL_MODE: "founder", CELL_TENANT: "acme", USAGE_KEY: "a".repeat(64) });
 		expect(r.code).toBe(0);
 		expect(r.ran).toBe("run packages/daemon/cell.ts");
 		expect(r.out).not.toContain("board-vessel] Starting");
-		expect(r.out).not.toContain("x".repeat(40));
+		expect(r.out).not.toContain("a".repeat(64));
 	});
 
 	test("an unknown CELL_MODE refuses to start rather than run the board", () => {
 		const r = run({ CELL_MODE: "boardroom" });
 		expect(r.code).not.toBe(0);
 		expect(r.ran).toBe("");
+	});
+});
+
+describe("founder cell start command (cell.ts)", () => {
+	function start(env: Record<string, string>) {
+		const p = Bun.spawnSync([process.execPath, "run", "packages/daemon/cell.ts"], {
+			cwd: ROOT,
+			env: {
+				PATH: process.env.PATH ?? "",
+				CELL_MODE: "founder",
+				CELL_TENANT: "acme",
+				CELL_MODEL_URL: "http://127.0.0.1:9",
+				CELL_DAILY_TOKEN_CAP: "1000",
+				CELL_DATA_DIR: join(tmpdir(), "cell-never-started"),
+				...env,
+			},
+			// A cell that wrongly starts is killed, not left running.
+			timeout: 4_000,
+		});
+		return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
+	}
+
+	test("the root usage secret in the env refuses to start, and is never printed", () => {
+		const root = "root-usage-secret-must-never-be-echoed-0123456789";
+		const r = start({ USAGE_SECRET: root });
+		expect(r.code).toBe(1);
+		expect(r.out.trim()).toBe("[cell] refusing to start: root usage secret present");
+		expect(r.out).not.toContain(root);
+	});
+
+	test("the meter on with no rate refuses to start", () => {
+		const r = start({ USAGE_URL: "http://127.0.0.1:9", USAGE_KEY: "a".repeat(64) });
+		expect(r.code).toBe(1);
+		expect(r.out).toContain("[cell] refusing to start: CELL_CENTS_PER_MTOK");
+		expect(r.out).not.toContain("a".repeat(64));
 	});
 });
