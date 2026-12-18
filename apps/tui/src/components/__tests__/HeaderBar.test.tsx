@@ -91,6 +91,15 @@ describe("HeaderBar", () => {
 		expect(brandPillWidth("0.17.3", null, true)).toBe(22);
 	});
 
+	test("the pill carries 8gent Code and the version only, at every width (#433)", () => {
+		// The INFINITE chip, the tab tag and the footer perm already name the
+		// mode. The persona line repeated on every frame, so it no longer
+		// draws at any width, including wide terminals.
+		for (const width of [100, 120, 160, 200, 240]) {
+			expect(planHeader({ ...live, width, mark: false }).compactBrand).toBe(true);
+		}
+	});
+
 	test("the pill reads 8gent Code v0.17.3, with no stray full stop", () => {
 		type El = React.ReactElement<{ children?: React.ReactNode }>;
 		const texts: string[] = [];
