@@ -21,6 +21,17 @@ COPY packages/ packages/
 RUN mkdir -p /var/lib/8gent /tmp/8gent-work
 ENV EIGHT_HOME=/var/lib/8gent
 
+# The daemon and the bridges run as the image's non-root `bun` user (uid 1000), never root
+# (8SO on PR 71). run_command's sandbox protects 8gent's own paths only; as root a
+# sandboxed command could replace /usr/bin/git or /bin/sh, which the vessel loop runs
+# with the forge token, so vessel-work.ts refuses to start as uid 0. /app stays root-owned
+# and read-only to this user. A new eight-data volume takes this ownership; an existing
+# one, written by the old root daemon, needs one chown to 1000:1000 (see README).
+RUN chown -R bun:bun /var/lib/8gent /tmp/8gent-work \
+ && chmod 700 /var/lib/8gent /tmp/8gent-work
+ENV HOME=/var/lib/8gent
+USER bun
+
 EXPOSE 18789
 
 # Default: daemon. Compose overrides for the bridge services.

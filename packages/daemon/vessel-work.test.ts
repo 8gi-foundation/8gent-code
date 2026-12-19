@@ -18,6 +18,7 @@ import {
 	type WorkDeps,
 	authorMayWrite,
 	bootVesselWork,
+	bwrapPidIsolation,
 	forbiddenPath,
 	forgeCallConfig,
 	forgeTokenPath,
@@ -138,6 +139,8 @@ test("vessel work starts only with run_command's OS sandbox required and applied
 			dataDir,
 			hasCap,
 			sandbox,
+			uid: 1000,
+			platform: "linux",
 			log: (l) => lines.push(l),
 			start: () => {
 				started++;
@@ -153,9 +156,13 @@ test("vessel work starts only with run_command's OS sandbox required and applied
 		"not started: run_command OS sandbox is not applied (EIGHT_SEATBELT=require",
 	);
 	const deniedDirs = [path.join(dataDir, "keys")];
-	expect(await boot({ applied: true, mechanism: "bwrap", deniedDirs }, false)).toBeNull();
+	expect(
+		await boot({ applied: true, mechanism: "bwrap", deniedDirs, pidIsolated: true }, false),
+	).toBeNull();
 	expect(started).toBe(0);
-	expect(await boot({ applied: true, mechanism: "bwrap", deniedDirs })).not.toBeNull();
+	expect(
+		await boot({ applied: true, mechanism: "bwrap", deniedDirs, pidIsolated: true }),
+	).not.toBeNull();
 	expect(started).toBe(1);
 	expect(lines.at(-1)).toBe("[vessel-work] run_command OS sandbox applied: bwrap");
 });
@@ -1371,7 +1378,9 @@ test("8GO 9: boot refuses when the git root is not inside a dir the applied sand
 			env,
 			dataDir,
 			hasCap: true,
-			sandbox: { applied: true, mechanism: "seatbelt", deniedDirs },
+			sandbox: { applied: true, mechanism: "seatbelt", deniedDirs, pidIsolated: true },
+			uid: 1000,
+			platform: "darwin",
 			log: (l) => lines.push(l),
 			start: () => {
 				started++;
@@ -1401,4 +1410,113 @@ test("8GO 9: boot refuses when the git root is not inside a dir the applied sand
 		if (saved === undefined) delete process.env.EIGHT_DATA_DIR;
 		else process.env.EIGHT_DATA_DIR = saved;
 	}
+});
+
+// ── 8SO on PR 71 at 17469338: Linux /proc bypass and a root daemon ──
+
+test("8SO: vessel work never starts as root, and on Linux never without bwrap's own PID namespace and /proc", async () => {
+	const dataDir = path.join(root, "data");
+	const deniedDirs = [path.join(dataDir, "keys")];
+	const lines: string[] = [];
+	let started = 0;
+	const boot = (sandbox: SandboxStatus, uid: number, platform: NodeJS.Platform) =>
+		bootVesselWork({
+			env: { EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "8to" },
+			dataDir,
+			hasCap: true,
+			sandbox,
+			uid,
+			platform,
+			log: (l) => lines.push(l),
+			start: () => {
+				started++;
+				return () => {};
+			},
+		});
+	const isolated = { applied: true as const, mechanism: "bwrap", deniedDirs, pidIsolated: true };
+	// Root: a sandboxed command could replace /usr/bin/git or /bin/sh.
+	expect(await boot(isolated, 0, "linux")).toBeNull();
+	expect(await boot({ ...isolated, mechanism: "seatbelt" }, 0, "darwin")).toBeNull();
+	expect(lines.at(-1)).toContain("runs as root (uid 0)");
+	// Linux, bwrap without the PID namespace: /proc/<daemon pid>/root reaches keys/.
+	const leaky = {
+		...isolated,
+		pidIsolated: false,
+		isolationReason: "bwrap runs without --unshare-pid --proc /proc",
+	};
+	expect(await boot(leaky, 1000, "linux")).toBeNull();
+	expect(lines.at(-1)).toContain("not in its own PID namespace with a fresh /proc");
+	expect(lines.at(-1)).toContain("--unshare-pid");
+	expect(await boot({ ...isolated, mechanism: "seatbelt" }, 1000, "linux")).toBeNull();
+	expect(started).toBe(0);
+	expect(await boot(isolated, 1000, "linux")).not.toBeNull();
+	expect(await boot({ ...isolated, mechanism: "seatbelt" }, 1000, "darwin")).not.toBeNull();
+	expect(started).toBe(2);
+});
+
+test("8SO: the PID isolation probe wants --unshare-pid --proc /proc and catches a /proc/<pid>/root read", () => {
+	const keys = path.join(root, "data", "keys");
+	const args = buildBwrapArgs({ roots: [], files: [], dirs: [keys] });
+	const run = (argv: string[]) =>
+		(Bun.spawnSync(argv, { stdout: "ignore", stderr: "ignore" }).exitCode ?? 1) as number;
+	const noWrap = (bin: string, a: string[]) => [bin, ...a];
+	// The args: each flag is required.
+	expect(bwrapPidIsolation(["--dev-bind", "/", "/"], [keys], run, noWrap)).toContain(
+		"--unshare-pid",
+	);
+	expect(
+		bwrapPidIsolation(
+			args.filter((a) => a !== "--unshare-pid"),
+			[keys],
+			run,
+			noWrap,
+		),
+	).toContain("--unshare-pid");
+	const seen: string[][] = [];
+	expect(
+		bwrapPidIsolation(
+			args,
+			[keys],
+			(argv) => {
+				seen.push(argv);
+				return 1;
+			},
+			noWrap,
+			4242,
+		),
+	).toBeNull();
+	expect(seen[0]?.join(" ")).toContain(`/proc/4242/root${keys}/.proc-canary-4242`);
+	expect(fs.readdirSync(keys).filter((f) => f.startsWith(".proc-canary"))).toEqual([]);
+	if (process.platform !== "linux") return;
+	// Linux, live: unwrapped, the canary opens through /proc/<pid>/root (8SO's bypass) and
+	// the probe refuses.
+	expect(bwrapPidIsolation(args, [keys], run, noWrap)).toContain("through /proc/");
+	// With a PID namespace and a fresh /proc (util-linux unshare standing in for bwrap,
+	// which no Linux host here has), the same read fails and the probe passes.
+	const unshare = (bin: string, a: string[]) => [
+		"unshare",
+		...(process.getuid?.() === 0 ? [] : ["--user", "--map-root-user"]),
+		"--pid",
+		"--fork",
+		"--mount-proc",
+		bin,
+		...a,
+	];
+	if (run(unshare("true", [])) !== 0) return;
+	expect(bwrapPidIsolation(args, [keys], run, unshare)).toBeNull();
+});
+
+test("8SO: the daemon image (infra/hetzner/Dockerfile) runs as a non-root user", () => {
+	const file = path.join(import.meta.dir, "..", "..", "infra", "hetzner", "Dockerfile");
+	const lines = fs.readFileSync(file, "utf8").split("\n");
+	const lastFrom = lines.findLastIndex((l) => /^FROM\s/i.test(l));
+	const users = lines
+		.slice(lastFrom)
+		.filter((l) => /^USER\s/i.test(l))
+		.map((l) => l.replace(/^USER\s+/i, "").trim());
+	expect(users.length).toBeGreaterThan(0);
+	const user = users.at(-1) as string;
+	expect(["root", "0", "0:0", "root:root"]).not.toContain(user);
+	// The daemon's data dir is that user's, so it can run there at all.
+	expect(lines.some((l) => l.includes(`chown -R ${user}:${user} /var/lib/8gent`))).toBe(true);
 });

@@ -863,8 +863,19 @@ export async function vesselWorkTick(deps: WorkDeps): Promise<WorkOutcome | null
 
 /** run_command's OS sandbox as this daemon applies it. */
 export type SandboxStatus =
-	/** `deniedDirs`: the dirs the applied profile denies read and write (keys/, secrets/). */
-	{ applied: true; mechanism: string; deniedDirs: string[] } | { applied: false; reason: string };
+	/**
+	 * `deniedDirs`: the dirs the applied profile denies read and write (keys/, secrets/).
+	 * `pidIsolated`: a sandboxed command cannot open a file through /proc/<daemon pid>/root
+	 * (bwrap with its own PID namespace and /proc; seatbelt on macOS, which has no /proc).
+	 */
+	| {
+			applied: true;
+			mechanism: string;
+			deniedDirs: string[];
+			pidIsolated: boolean;
+			isolationReason?: string;
+	  }
+	| { applied: false; reason: string };
 
 /**
  * Required AND applied, the founder cell's rule (cell-mode.ts bootCell): <data>/keys/
@@ -872,6 +883,36 @@ export type SandboxStatus =
  * an unattended `cat keys/forge-token` would be auto-approved and run (8SO, PR 70).
  * The operator sets EIGHT_SEATBELT=require; this only reads it, it never turns it on.
  */
+/**
+ * Why run_command's bwrap does not isolate this daemon's /proc, or null (8SO on PR 71).
+ * Two checks: the args carry --unshare-pid and --proc /proc, and, live, a command run
+ * through the real wrapper cannot open a canary in a denied dir by the path
+ * /proc/<daemon pid>/root/<dir>/<canary>, which is how it would read past the tmpfs.
+ */
+export function bwrapPidIsolation(
+	args: readonly string[],
+	deniedDirs: readonly string[],
+	run: (argv: string[]) => number,
+	wrap: (bin: string, args: string[]) => string[],
+	pid: number = process.pid,
+): string | null {
+	const proc = args.indexOf("--proc");
+	if (!args.includes("--unshare-pid") || proc < 0 || args[proc + 1] !== "/proc")
+		return "bwrap runs without --unshare-pid --proc /proc";
+	for (const dir of deniedDirs) {
+		if (!existsSync(dir)) continue;
+		const canary = join(dir, `.proc-canary-${pid}`);
+		writeFileSync(canary, "", { mode: 0o600 });
+		try {
+			if (run(wrap("head", ["-c", "0", `/proc/${pid}/root${canary}`])) === 0)
+				return `a sandboxed command opened ${dir} through /proc/${pid}/root`;
+		} finally {
+			rmSync(canary, { force: true });
+		}
+	}
+	return null;
+}
+
 export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 	const sb = await import("../permissions/run-command-sandbox");
 	if (sb.securityEnvSnapshot().values.EIGHT_SEATBELT !== "require")
@@ -882,7 +923,22 @@ export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 	const deniedDirs = sb
 		.protectedRunCommandPaths()
 		.dirs.filter((d) => readDenied.has(d.split(sep).pop() ?? ""));
-	return { applied: true, mechanism: status.mechanism, deniedDirs };
+	if (status.mechanism !== "bwrap")
+		return { applied: true, mechanism: status.mechanism, deniedDirs, pidIsolated: true };
+	const iso = bwrapPidIsolation(
+		sb.buildBwrapArgs(),
+		deniedDirs,
+		(argv) =>
+			spawnSync(argv[0] as string, argv.slice(1), { stdio: "ignore", timeout: 10_000 }).status ?? 1,
+		(bin, args) => sb.wrapRunCommandArgv(bin, args),
+	);
+	return {
+		applied: true,
+		mechanism: status.mechanism,
+		deniedDirs,
+		pidIsolated: iso === null,
+		...(iso ? { isolationReason: iso } : {}),
+	};
 }
 
 /**
@@ -896,6 +952,9 @@ export async function bootVesselWork(opts: {
 	sandbox: SandboxStatus;
 	start: (cfg: VesselWorkConfig) => () => void;
 	log?: (line: string) => void;
+	/** For tests; the daemon's own values otherwise. */
+	uid?: number;
+	platform?: NodeJS.Platform;
 }): Promise<(() => void) | null> {
 	const log = opts.log ?? ((l: string) => console.error(l));
 	const cfg = readVesselWorkConfig(opts.env, opts.dataDir);
@@ -913,6 +972,22 @@ export async function bootVesselWork(opts: {
 	if (!opts.sandbox.applied) {
 		log(
 			`[vessel-work] not started: run_command OS sandbox is not applied (${opts.sandbox.reason}); without it a command can read <data>/keys/`,
+		);
+		return null;
+	}
+	// As root, a sandboxed command could replace /usr/bin/git or /bin/sh, which the steps
+	// after the turn run with the token (8SO on PR 71). The sandbox only protects 8gent's paths.
+	const uid = opts.uid ?? process.getuid?.();
+	if (uid === 0) {
+		log(
+			"[vessel-work] not started: the daemon runs as root (uid 0); a sandboxed command could replace /usr/bin/git or /bin/sh. Run it as a non-root user",
+		);
+		return null;
+	}
+	const platform = opts.platform ?? process.platform;
+	if (platform === "linux" && (opts.sandbox.mechanism !== "bwrap" || !opts.sandbox.pidIsolated)) {
+		log(
+			`[vessel-work] not started: run_command's bwrap is not in its own PID namespace with a fresh /proc (${opts.sandbox.isolationReason ?? opts.sandbox.mechanism}); a command could open /proc/<daemon pid>/root/<data>/keys/`,
 		);
 		return null;
 	}
