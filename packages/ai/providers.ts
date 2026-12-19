@@ -8,6 +8,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
 import { resolveLlamaServerUrl } from "../local-model-server/select";
+import { promptCacheExtractor } from "./prompt-cache";
 import { trustedEnvValue, trustedProxyFor } from "../permissions/run-command-sandbox";
 import {
 	missingKeyMessage,
@@ -130,6 +131,9 @@ export function createModel(config: ProviderConfig): LanguageModel {
 					},
 				}
 			: {}),
+		// Prompt-cache counts off the raw reply (#78): llama-server's `timings`
+		// never reach the SDK's usage, so read them here into providerMetadata.
+		metadataExtractor: promptCacheExtractor,
 	});
 
 	return scrubModelErrors(provider(config.model), apiKey);

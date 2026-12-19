@@ -76,6 +76,8 @@ export interface FooterData {
 	tokensPerSecond?: number;
 	/** "92% local today" from the locality ledger (#4607). Absent: nothing measured yet. */
 	localChip?: string;
+	/** The last model call's prompt-cache line (#78). Absent: no call yet. */
+	cache?: string;
 	sessionTime?: string;
 	/**
 	 * The focused tab's permission mode (#3170): plan, ask, guarded or
@@ -205,6 +207,16 @@ export function buildFooterSegments(d: FooterData): FooterSegment[] {
 	}
 	if (d.localChip) {
 		out.push({ key: "local", value: d.localChip, color: ui.teal, priority: 2 });
+	}
+	if (d.cache) {
+		// A miss is what makes a local turn take minutes: it outranks the standing facts.
+		const miss = d.cache.includes(" - MISS: ");
+		out.push({
+			key: "cache",
+			value: d.cache,
+			color: miss ? ui.orange : ui.muted,
+			priority: miss ? 1 : 4,
+		});
 	}
 	if (!perm && known(d.permissions) && d.permissions !== "ask") {
 		const infinite = d.permissions === "infinite";

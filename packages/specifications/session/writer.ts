@@ -23,6 +23,8 @@ import type {
 	HookExecution,
 	ModelInfo,
 	ModelRoundEntry,
+	PromptCacheEntry,
+	PromptCacheSummary,
 	ResponseMeta,
 	SessionEntry,
 	SessionError,
@@ -238,6 +240,19 @@ export class SessionWriter {
 	}
 
 	private modelRounds = 0;
+	private promptCache?: PromptCacheSummary;
+
+	/** One call's prompt-cache line and the session total so far (#78); the total also goes into session_end. */
+	writePromptCache(r: Omit<PromptCacheEntry, "type" | "timestamp" | "sequenceNumber">): void {
+		this.promptCache = { ...r.totals };
+		this.write({
+			type: "prompt_cache",
+			timestamp: this.now(),
+			sequenceNumber: this.nextSeq(),
+			...r,
+			totals: this.promptCache,
+		});
+	}
 
 	/** Prefill meter (#3655): one line per model request, numbered per session. */
 	writeModelRound(
@@ -461,6 +476,7 @@ export class SessionWriter {
 				exitReason,
 				reportId: reportId ?? null,
 				...(readCardsShown === undefined ? {} : { read_cards_shown: readCardsShown }),
+				...(this.promptCache ? { promptCache: this.promptCache } : {}),
 			},
 		});
 

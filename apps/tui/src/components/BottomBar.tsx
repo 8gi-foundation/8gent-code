@@ -54,6 +54,8 @@ interface BottomBarProps {
 	tokensPerSecond?: number;
 	/** "92% local today"; absent until a call has been measured (#4607). */
 	localChip?: string | null;
+	/** The last model call's prompt-cache line (#78); absent until a call reports. */
+	cache?: string;
 	/** System One judge warm-up; undefined when System One is off. */
 	judge?: JudgeState;
 	/** Why run_command runs without its OS sandbox; undefined when it has one (#4013). */
@@ -103,6 +105,7 @@ export function BottomBar(props: BottomBarProps) {
 							mode: props.mode,
 							tokensPerSecond: props.tokensPerSecond,
 							localChip: props.localChip ?? undefined,
+							cache: props.cache,
 							sessionTime: props.sessionTime,
 							permissions: props.permissions,
 							permHeld: props.permHeld,

@@ -282,6 +282,17 @@ export interface SessionSummary {
 	reportId?: string | null;
 	/** Read-boundary cards shown to the person this session (#4897). */
 	read_cards_shown?: number;
+	/** Prompt-cache totals across the session's model calls (#78); provider counts only. */
+	promptCache?: PromptCacheSummary;
+}
+
+/** Prompt-cache totals (#78). Calls the provider gave no counts for are `notReported`. */
+export interface PromptCacheSummary {
+	calls: number;
+	notReported: number;
+	cachedTokens: number;
+	freshTokens: number;
+	misses: number;
 }
 
 // ============================================
@@ -407,6 +418,21 @@ export interface ErrorEntry extends BaseEntry {
 }
 
 /** Prefill meter (#3655, EIGHT_PREFIX_METER=1): one model request's counts and timings. */
+/**
+ * Prompt cache (#78): one model call's cached and fresh prompt tokens as the
+ * provider reported them (null = not reported), a flagged miss with its likely
+ * cause, and the session total so far, so the record holds the total even when
+ * no session_end is written (a one-shot run).
+ */
+export interface PromptCacheEntry extends BaseEntry {
+	type: "prompt_cache";
+	cached: number | null;
+	fresh: number | null;
+	miss: boolean;
+	cause?: string;
+	totals: PromptCacheSummary;
+}
+
 export interface ModelRoundEntry extends BaseEntry {
 	type: "model_round";
 	/** 0-based index of this request within the session. */
@@ -504,6 +530,7 @@ export type SessionEntry =
 	| StepEndEntry
 	| ToolErrorEntry
 	| ModelRoundEntry
+	| PromptCacheEntry
 	| TurnGateEntry
 	// v1 only (legacy, still parsed)
 	| AssistantMessageEntry

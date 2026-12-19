@@ -22,6 +22,7 @@ import {
 } from "../ai/harness-profile";
 import { notePlanTask } from "../ai/plan-file";
 import { postMessageAvailable } from "../ai/post-message";
+import { formatCacheLine, PromptCacheTracker, readPromptCache } from "../ai/prompt-cache";
 import { firstReplyLog, modelSupportsVision, prefixMeterSink, shouldDeclareTools } from "../ai/text-tool-endpoint";
 import {
 	emptyReplyNote,
@@ -556,6 +557,8 @@ export class Agent {
 	private sessionWriter: SessionWriter;
 	/** Per-session friction counts (#4511); one record is written at cleanup. */
 	private friction = new Friction();
+	/** Prompt-cache hits and misses per model call, and the session total (#78). */
+	readonly promptCache = new PromptCacheTracker();
 	private frictionWritten = false;
 	private messageHistory: Array<{ role: string; content: string }> = [];
 	/** #3487: the user's communication style, restated as the last message of every local text-tool request; null when no style is set. */
@@ -3872,6 +3875,21 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					// Bridge import failure: ignore. Agent loop unaffected.
 				}
 
+				// Prompt-cache line (#78): the provider's own counts, or "not reported".
+				const cacheTurn = this.promptCache.record(
+					event.requestBody,
+					readPromptCache(event.providerMetadata, event.usage.raw),
+				);
+				const cacheLine = formatCacheLine(cacheTurn);
+				console.log(`[Step ${event.stepNumber}] ${cacheLine}`);
+				this.sessionWriter.writePromptCache({
+					cached: cacheTurn.reading?.cached ?? null,
+					fresh: cacheTurn.reading?.fresh ?? null,
+					miss: cacheTurn.miss,
+					...(cacheTurn.cause ? { cause: cacheTurn.cause } : {}),
+					totals: this.promptCache.totals,
+				});
+
 				this.events.onStepFinish?.({
 					stepNumber: event.stepNumber,
 					finishReason: event.finishReason,
@@ -3887,6 +3905,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					},
 					durationMs: (event as any).durationMs,
 					tokensPerSecond: (event as any).tokensPerSecond,
+					promptCache: cacheLine,
 				});
 
 				// Check for premature completion claims

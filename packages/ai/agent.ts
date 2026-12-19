@@ -174,6 +174,8 @@ export interface StepFinishEvent {
 	};
 	/** Provider-specific pass-through metadata */
 	providerMetadata?: Record<string, unknown>;
+	/** The request body this step sent; read only to hash its parts for the cache line (#78). */
+	requestBody?: unknown;
 }
 
 /** A string refuses the call; { args } runs it with other arguments; null lets it run as it is. */
@@ -485,6 +487,7 @@ export function createEightAgent(config: EightAgentConfig): ToolLoopAgent<never,
 								}
 							: undefined,
 						providerMetadata: event.providerMetadata || undefined,
+						requestBody: event.request?.body,
 					};
 					return config.onStepFinish?.(stepEvent);
 				}
