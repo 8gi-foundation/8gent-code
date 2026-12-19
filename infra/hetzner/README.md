@@ -62,6 +62,24 @@ bash infra/hetzner/deploy.sh [REDACTED-IP] status
 bash infra/hetzner/deploy.sh [REDACTED-IP] down
 ```
 
+## Non-root daemon (since PR 71)
+
+The image runs as the `bun` user (uid 1000), not root. A new `eight-data` volume gets that
+ownership from the image. A volume the old root daemon already wrote needs one chown before
+the first `up` on the new image, or the daemon cannot write its own data:
+
+```bash
+docker compose -f infra/hetzner/docker-compose.yml down
+docker run --rm -v eight-vessel_eight-data:/v oven/bun:1 chown -R 1000:1000 /v
+docker compose -f infra/hetzner/docker-compose.yml up -d --build
+```
+
+Vessel work (`EIGHT_VESSEL_WORK=1`) also needs run_command's bwrap sandbox with its own PID
+namespace. This image has no bubblewrap, and Docker's default seccomp profile blocks the
+namespaces bwrap needs, so vessel work refuses to start here and says why. Running it in a
+container needs bubblewrap in the image plus the run flags the founder cell uses
+(`.github/workflows/cell-image.yml`): an infra decision, not a default.
+
 ## Smoke test
 
 After `up`, both bots should respond to a ping in their own chat.

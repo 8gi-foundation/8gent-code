@@ -34,6 +34,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -46,6 +47,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { mcpServerPids } from "../mcp/transport";
 import type { TurnResult } from "./capped-turn";
 
 type Env = Record<string, string | undefined>;
@@ -291,43 +293,146 @@ function defaultSecretValues(): string[] {
 		.map(([, v]) => v as string);
 }
 
+/** Single-quote for sh. */
+function shq(s: string): string {
+	return `'${s.replaceAll("'", `'\\''`)}'`;
+}
+
 /**
- * Run git with a git dir the loop chose, never one found in the tree. `withToken`
- * is set only for clone, ls-remote and push, against git dirs git has just
- * written; every step that reads the model's tree runs without the token. Hooks,
- * fsmonitor, system and global config are off for every call.
+ * What a call that talks to the forge is pinned to (8SO, PR 70 follow-up). The token
+ * reaches git through a credential helper that reads the 0600 file when git asks,
+ * so it is in no process's environment or argv, and a process the model left
+ * behind cannot read it from /proc/<git>/environ. TLS is verified and no proxy is
+ * used: `http.proxy` set empty turns curl's proxy off, environment included, and
+ * the per-forge keys beat any less specific URL match. (git has no https.proxy key;
+ * no *_PROXY variable is ever passed to git, see the env below.)
  */
-async function git(
-	deps: WorkDeps,
-	gitDir: string | null,
-	tree: string | null,
-	args: string[],
-	opts: { withToken?: boolean; index?: string } = {},
-): Promise<{ code: number; out: string; err: string }> {
-	const { forgeUrl, gitName, gitEmail } = deps.cfg;
-	const pre = [
-		...(gitDir ? [`--git-dir=${gitDir}`] : []),
-		...(tree ? [`--work-tree=${tree}`] : []),
+/** The transport of a clone URL: https in production, file for a local path (tests). */
+export function cloneScheme(url: string): string {
+	return /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase() ?? "file";
+}
+
+/**
+ * Where every git dir, index and HOME of an issue's git calls lives: a fresh 0700
+ * folder under `<keys>/vessel-git/`, which run_command's OS sandbox denies read and
+ * write exactly as it denies the token file (8GO ruling on PR 71). Nothing the model
+ * or a process it left behind can write is ever read as git config by a call that
+ * holds the token. Pins stay as a second layer; they are not the control.
+ */
+export interface GitPlace {
+	/** cwd of every call, and the parent of the git dirs. */
+	dir: string;
+	/** An empty HOME: no ~/.gitconfig, no XDG config. */
+	home: string;
+	/** GIT_CEILING_DIRECTORIES: discovery never walks out of `dir`. */
+	ceiling: string;
+	/** GIT_ALLOW_PROTOCOL: the clone URL's scheme only. */
+	scheme: string;
+}
+
+export function vesselGitRoot(cfg: Pick<VesselWorkConfig, "keysDir">): string {
+	return join(cfg.keysDir, "vessel-git");
+}
+
+export function openGitPlace(cfg: VesselWorkConfig, url: string): GitPlace {
+	const root = vesselGitRoot(cfg);
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	chmodSync(root, 0o700);
+	const dir = mkdtempSync(join(root, "issue-"));
+	const home = join(dir, "home");
+	mkdirSync(home, { mode: 0o700 });
+	return { dir, home, ceiling: root, scheme: cloneScheme(url) };
+}
+
+/**
+ * Why vessel work may not start with this git root, or null. The root must sit inside
+ * a dir the applied sandbox profile denies both read and write (`<data>/keys/`), so
+ * no sandboxed command, and no process one left running, can plant config there.
+ * Checked by real path, against the dirs taken from the live profile at boot.
+ */
+export function gitRootRefusal(root: string, deniedDirs: readonly string[]): string | null {
+	let real: string;
+	try {
+		mkdirSync(root, { recursive: true, mode: 0o700 });
+		real = realpathSync(root);
+	} catch (e) {
+		return `cannot create ${root}: ${String(e).slice(0, 80)}`;
+	}
+	const inside = deniedDirs.some((d) => {
+		let r: string;
+		try {
+			r = realpathSync(d);
+		} catch {
+			return false;
+		}
+		return real === r || real.startsWith(r + sep);
+	});
+	if (!inside)
+		return `${root} is not inside a dir the run_command sandbox denies (read and write); the git dirs that carry the forge token must be`;
+	const st = statSync(real);
+	if (typeof process.getuid === "function" && st.uid !== process.getuid())
+		return `${root} is not owned by the daemon's user`;
+	return null;
+}
+
+export function forgeCallConfig(
+	cfg: Pick<VesselWorkConfig, "forgeUrl" | "tokenFile" | "keysDir">,
+	/** The exact URL this call talks to: the clone URL. */
+	url: string,
+): Array<[string, string]> {
+	readForgeToken(cfg); // path and mode are checked at every call, as before
+	const helper = `!f() { test "$1" = get || exit 0; printf 'username=vessel\\npassword=%s\\n' "$(cat ${shq(cfg.tokenFile)})"; }; f`;
+	const u = cfg.forgeUrl;
+	// The one transport this call may use: the clone URL's own (https in production,
+	// where VESSEL_FORGE_URL must be https; a local path in tests). A url.insteadOf
+	// that points elsewhere, or an ext:: or ssh URL, is refused by git itself.
+	const scheme = cloneScheme(url);
+	const pins: Array<[string, string]> = [
+		["protocol.allow", "never"],
+		[`protocol.${scheme}.allow`, "always"],
+		// The helper answers for the forge only: generic list reset, then scoped to the
+		// forge URL, so another host (a redirect, an insteadOf) is never given the token.
+		["credential.helper", ""],
+		[`credential.${u}.helper`, helper],
+		["http.sslVerify", "true"],
+		[`http.${u}/.sslVerify`, "true"],
+		["http.proxy", ""],
+		[`http.${u}/.proxy`, ""],
 	];
+	// A repo-local http.<full repo url>.* is more specific than the per-host pins and
+	// would win; pinned on the exact URL too, these come last and win the tie.
+	if (scheme === "http" || scheme === "https")
+		pins.push([`http.${url}.sslVerify`, "true"], [`http.${url}.proxy`, ""]);
+	return pins;
+}
+
+/**
+/**
+ * The whole environment of a vessel git call: built, never inherited, so no *_PROXY,
+ * GIT_SSL_NO_VERIFY or other GIT_* of the daemon's reaches git.
+ */
+export function gitEnv(
+	cfg: VesselWorkConfig,
+	place: GitPlace,
+	opts: { forge?: string; index?: string } = {},
+): Record<string, string> {
 	const config: Array<[string, string]> = [
 		["core.hooksPath", "/dev/null"],
 		["core.fsmonitor", "false"],
 	];
-	if (opts.withToken)
-		config.push([
-			`http.${forgeUrl}/.extraHeader`,
-			`Authorization: token ${readForgeToken(deps.cfg)}`,
-		]);
+	if (opts.forge !== undefined) config.push(...forgeCallConfig(cfg, opts.forge));
 	const env: Record<string, string> = {
 		PATH: process.env.PATH ?? "/usr/bin:/bin",
-		HOME: deps.dataDir,
+		HOME: place.home,
+		GIT_CEILING_DIRECTORIES: place.ceiling,
+		GIT_ALLOW_PROTOCOL: place.scheme,
 		GIT_TERMINAL_PROMPT: "0",
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_AUTHOR_NAME: gitName,
-		GIT_AUTHOR_EMAIL: gitEmail,
-		GIT_COMMITTER_NAME: gitName,
-		GIT_COMMITTER_EMAIL: gitEmail,
+		GIT_AUTHOR_NAME: cfg.gitName,
+		GIT_AUTHOR_EMAIL: cfg.gitEmail,
+		GIT_COMMITTER_NAME: cfg.gitName,
+		GIT_COMMITTER_EMAIL: cfg.gitEmail,
 		GIT_CONFIG_COUNT: String(config.length),
 		...(opts.index ? { GIT_INDEX_FILE: opts.index } : {}),
 	};
@@ -335,8 +440,32 @@ async function git(
 		env[`GIT_CONFIG_KEY_${i}`] = k;
 		env[`GIT_CONFIG_VALUE_${i}`] = v;
 	});
+	return env;
+}
+
+/**
+ * Run git with a git dir the loop chose, inside the issue's GitPlace, never one found
+ * in the tree. `forge` is set only for clone, ls-remote and push; every step that
+ * reads the model's tree runs without it. Hooks, fsmonitor, system and global config
+ * are off for every call; cwd and HOME are in the GitPlace, discovery stops there, and
+ * only the clone URL's transport is allowed.
+ */
+async function git(
+	deps: WorkDeps,
+	place: GitPlace,
+	gitDir: string | null,
+	tree: string | null,
+	args: string[],
+	/** `forge`: the URL a clone, ls-remote or push talks to; only those calls get the token. */
+	opts: { forge?: string; index?: string } = {},
+): Promise<{ code: number; out: string; err: string }> {
+	const pre = [
+		...(gitDir ? [`--git-dir=${gitDir}`] : []),
+		...(tree ? [`--work-tree=${tree}`] : []),
+	];
+	const env = gitEnv(deps.cfg, place, opts);
 	const proc = Bun.spawn(["git", ...pre, ...args], {
-		cwd: deps.dataDir,
+		cwd: place.dir,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -396,14 +525,107 @@ async function recheckIssue(
 	return { ok: now };
 }
 
+interface ProcRow {
+	pid: number;
+	ppid: number;
+	pgid: number;
+	/** Session id on Linux; 0 where the platform does not say. */
+	sid: number;
+	/** Start time, so a reused pid is never mistaken for the one in the snapshot. */
+	start: string;
+}
+
+/** Every process this user can see: /proc on Linux, ps on macOS. */
+function processTable(): ProcRow[] {
+	const rows: ProcRow[] = [];
+	if (process.platform === "linux") {
+		for (const e of readdirSync("/proc")) {
+			if (!/^\d+$/.test(e)) continue;
+			try {
+				const stat = readFileSync(`/proc/${e}/stat`, "utf8");
+				const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+				rows.push({
+					pid: Number(e),
+					ppid: Number(f[1]),
+					pgid: Number(f[2]),
+					sid: Number(f[3]),
+					start: f[19] ?? "",
+				});
+			} catch {}
+		}
+	} else if (process.platform === "darwin") {
+		const r = spawnSync("ps", ["-axo", "pid=,ppid=,pgid=,lstart="], {
+			encoding: "utf8",
+			timeout: 10_000,
+		});
+		for (const line of (r.stdout ?? "").split("\n")) {
+			const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/);
+			if (m) rows.push({ pid: +m[1], ppid: +m[2], pgid: +m[3], sid: 0, start: m[4] });
+		}
+	}
+	return rows;
+}
+
+const procKey = (r: ProcRow) => `${r.pid}:${r.start}`;
+
+/** The processes alive now, to compare against after the turn. */
+export function processSnapshot(): Set<string> {
+	return new Set(processTable().map(procKey));
+}
+
 /**
- * Kill every process whose working directory is inside `dir`: what the model left
- * running (a background job, a `&`) must not outlive its turn into the steps that
- * follow it. Linux reads /proc/<pid>/cwd; macOS asks lsof. A process that changed
- * directory out of the tree is not found: this narrows the window, the fresh git
- * dir and the tokenless steps are what close it. Returns the pids killed.
+ * Kill what the turn left running, by membership, not by where it stands: every
+ * process that was not alive before the turn and is in this daemon's session or
+ * process group, or descends from it, or has its cwd in `dir`. A process that
+ * changed directory is still caught; one that called setsid and double-forked out
+ * of the tree is not (no cgroup here), which is why no git call that follows holds
+ * the token in its environment.
+ *
+ * Never killed: the daemon's own helpers that it started mid-turn for its own use,
+ * recognised by pid from the registry their starter keeps (today the MCP stdio
+ * transport, `mcpServerPids`, which a server joins at spawn and leaves at exit).
+ * Only those pids are spared, not what they spawn: a server's child doing a tool
+ * call for the model is a turn process. Helpers started at boot were alive before
+ * the turn and are never candidates. Collateral: a short-lived child of another
+ * daemon session started during the turn. Returns the pids killed.
  */
-export function killProcessesIn(dir: string, self: number = process.pid): number[] {
+export function killTurnProcesses(
+	before: Set<string>,
+	dir: string,
+	self: number = process.pid,
+	own: ReadonlySet<number> = mcpServerPids(),
+): number[] {
+	const rows = processTable();
+	const me = rows.find((r) => r.pid === self);
+	const parent = new Map(rows.map((r) => [r.pid, r.ppid]));
+	const descends = (pid: number) => {
+		for (let p = parent.get(pid), n = 0; p !== undefined && p > 1 && n < 64; p = parent.get(p), n++)
+			if (p === self) return true;
+		return false;
+	};
+	const inTree = new Set(cwdIn(dir));
+	const found = rows.filter(
+		(r) =>
+			!before.has(procKey(r)) &&
+			!own.has(r.pid) &&
+			(inTree.has(r.pid) ||
+				descends(r.pid) ||
+				(me !== undefined && r.pgid === me.pgid) ||
+				(me !== undefined && me.sid !== 0 && r.sid === me.sid)),
+	);
+	const killed: number[] = [];
+	for (const { pid } of found) {
+		if (pid === self || pid <= 1) continue;
+		try {
+			process.kill(pid, "SIGKILL");
+			killed.push(pid);
+		} catch {}
+	}
+	return killed;
+}
+
+/** Pids whose working directory is inside `dir`. */
+function cwdIn(dir: string): number[] {
 	let root: string;
 	try {
 		root = realpathSync(dir);
@@ -430,8 +652,13 @@ export function killProcessesIn(dir: string, self: number = process.pid): number
 			else if (line.startsWith("n") && pid && inside(line.slice(1))) found.push(pid);
 		}
 	}
+	return found;
+}
+
+/** Kill every process whose working directory is inside `dir`. */
+export function killProcessesIn(dir: string, self: number = process.pid): number[] {
 	const killed: number[] = [];
-	for (const pid of new Set(found)) {
+	for (const pid of new Set(cwdIn(dir))) {
 		if (pid === self || pid <= 1) continue;
 		try {
 			process.kill(pid, "SIGKILL");
@@ -486,24 +713,25 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 	const comment = async (body: string) =>
 		api("POST", `/repos/${repo}/issues/${issue.number}/comments`, { body });
 	const url = deps.cloneUrl?.(issue) ?? `${cfg.forgeUrl}/${repo}.git`;
+	const place = openGitPlace(cfg, url);
 
 	try {
-		// Before the turn: clone, note the base, then remove the git dir so none exists
-		// while the model runs.
-		const pre = mkdtempSync(join(dir, "pre-"));
-		const preGit = join(pre, "git");
+		// Before the turn: clone with the git dir in the GitPlace (only the work tree lands
+		// in the model's dir), note the base, then remove the git dir and the pointer.
+		const preGit = join(place.dir, "pre.git");
 		const cl = await git(
 			deps,
+			place,
 			null,
 			null,
 			["clone", "--depth", "1", "--separate-git-dir", preGit, url, tree],
-			{ withToken: true },
+			{ forge: url },
 		);
 		if (cl.code !== 0) return { kind: "error", reason: `clone failed: ${cl.err}` };
-		const base = (await git(deps, preGit, null, ["rev-parse", "HEAD"])).out;
+		const base = (await git(deps, place, preGit, null, ["rev-parse", "HEAD"])).out;
 		const baseBranch =
-			(await git(deps, preGit, null, ["symbolic-ref", "--short", "HEAD"])).out || "main";
-		rmSync(pre, { recursive: true, force: true });
+			(await git(deps, place, preGit, null, ["symbolic-ref", "--short", "HEAD"])).out || "main";
+		rmSync(preGit, { recursive: true, force: true });
 		rmSync(join(tree, ".git"), { force: true });
 
 		// When the turn starts: a fresh read of the issue, and its author must still be a writer.
@@ -513,9 +741,10 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			log(`[vessel-work] ${issueKey(issue)}: not worked (${fresh.why})`);
 			return { kind: "skipped", why: fresh.why };
 		}
+		const before = processSnapshot();
 		const turn = await deps.runTurn(workPrompt(fresh.ok, cfg.code, baseBranch), tree, cfg.maxTurns);
 		// Nothing the model started keeps running into the steps below.
-		const killed = killProcessesIn(tree);
+		const killed = killTurnProcesses(before, tree);
 		if (killed.length > 0)
 			log(`[vessel-work] ${issueKey(issue)}: killed ${killed.length} leftover process(es)`);
 		if (turn.status === "capped") return { kind: "capped", reason: turn.reason };
@@ -525,25 +754,26 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 		const reply = turn.reply.trim().slice(0, 6000) || "(no reply)";
 		const safeReply = leaks(reply) ? "(the reply held a secret value and was not posted)" : reply;
 
-		// After the turn: a fresh git dir at a path the model could not know, written by git.
-		const post = mkdtempSync(join(dir, "post-"));
-		const postGit = join(post, "git");
-		const index = join(post, "index");
+		// After the turn: a fresh bare repo in the GitPlace, which no sandboxed process can
+		// reach. The index is there too; only the work tree is the model's.
+		const postGit = join(place.dir, "post.git");
+		const index = join(place.dir, "index");
 		const pc = await git(
 			deps,
+			place,
 			null,
 			null,
 			["clone", "--bare", "--depth", "50", "--branch", baseBranch, url, postGit],
-			{ withToken: true },
+			{ forge: url },
 		);
 		if (pc.code !== 0) return { kind: "error", reason: `clone after the turn failed: ${pc.err}` };
-		if ((await git(deps, postGit, null, ["cat-file", "-e", `${base}^{commit}`])).code !== 0)
+		if ((await git(deps, place, postGit, null, ["cat-file", "-e", `${base}^{commit}`])).code !== 0)
 			return {
 				kind: "error",
 				reason: `${baseBranch} moved too far during the turn; tried again next tick`,
 			};
 		// No token from here until ls-remote: these steps read the model's tree.
-		const local = (args: string[]) => git(deps, postGit, tree, args, { index });
+		const local = (args: string[]) => git(deps, place, postGit, tree, args, { index });
 		await local(["read-tree", base]);
 		await local(["add", "-A", "--", "."]);
 		const changed = (await local(["diff", "--cached", "--name-only", base])).out
@@ -570,15 +800,30 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			const commit = await local(["commit-tree", treeSha, "-p", base, "-m", msg]);
 			if (commit.code !== 0) return { kind: "error", reason: `commit failed: ${commit.err}` };
 			// A branch that already exists is never moved, not even by a fast-forward.
-			const existing = await git(deps, postGit, null, ["ls-remote", url, `refs/heads/${branch}`], {
-				withToken: true,
-			});
+			// ls-remote needs no repo: no git dir at all, cwd in the GitPlace.
+			const existing = await git(
+				deps,
+				place,
+				null,
+				null,
+				["ls-remote", url, `refs/heads/${branch}`],
+				{
+					forge: url,
+				},
+			);
 			const push =
 				existing.code !== 0 || existing.out !== ""
 					? { code: 1, err: existing.code !== 0 ? existing.err : "branch already exists" }
-					: await git(deps, postGit, null, ["push", url, `${commit.out}:refs/heads/${branch}`], {
-							withToken: true,
-						});
+					: await git(
+							deps,
+							place,
+							postGit,
+							null,
+							["push", url, `${commit.out}:refs/heads/${branch}`],
+							{
+								forge: url,
+							},
+						);
 			if (push.code !== 0) {
 				await comment(
 					`Vessel ${cfg.code}: could not push ${branch} (${push.err || "rejected"}); it is never overwritten.\n\n${safeReply}`,
@@ -606,6 +851,7 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 		};
 	} finally {
 		if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+		rmSync(place.dir, { recursive: true, force: true });
 	}
 }
 
@@ -617,7 +863,18 @@ export async function vesselWorkTick(deps: WorkDeps): Promise<WorkOutcome | null
 
 /** run_command's OS sandbox as this daemon applies it. */
 export type SandboxStatus =
-	| { applied: true; mechanism: string }
+	/**
+	 * `deniedDirs`: the dirs the applied profile denies read and write (keys/, secrets/).
+	 * `pidIsolated`: a sandboxed command cannot open a file through /proc/<daemon pid>/root
+	 * (bwrap with its own PID namespace and /proc; seatbelt on macOS, which has no /proc).
+	 */
+	| {
+			applied: true;
+			mechanism: string;
+			deniedDirs: string[];
+			pidIsolated: boolean;
+			isolationReason?: string;
+	  }
 	| { applied: false; reason: string };
 
 /**
@@ -626,14 +883,62 @@ export type SandboxStatus =
  * an unattended `cat keys/forge-token` would be auto-approved and run (8SO, PR 70).
  * The operator sets EIGHT_SEATBELT=require; this only reads it, it never turns it on.
  */
+/**
+ * Why run_command's bwrap does not isolate this daemon's /proc, or null (8SO on PR 71).
+ * Two checks: the args carry --unshare-pid and --proc /proc, and, live, a command run
+ * through the real wrapper cannot open a canary in a denied dir by the path
+ * /proc/<daemon pid>/root/<dir>/<canary>, which is how it would read past the tmpfs.
+ */
+export function bwrapPidIsolation(
+	args: readonly string[],
+	deniedDirs: readonly string[],
+	run: (argv: string[]) => number,
+	wrap: (bin: string, args: string[]) => string[],
+	pid: number = process.pid,
+): string | null {
+	const proc = args.indexOf("--proc");
+	if (!args.includes("--unshare-pid") || proc < 0 || args[proc + 1] !== "/proc")
+		return "bwrap runs without --unshare-pid --proc /proc";
+	for (const dir of deniedDirs) {
+		if (!existsSync(dir)) continue;
+		const canary = join(dir, `.proc-canary-${pid}`);
+		writeFileSync(canary, "", { mode: 0o600 });
+		try {
+			if (run(wrap("head", ["-c", "0", `/proc/${pid}/root${canary}`])) === 0)
+				return `a sandboxed command opened ${dir} through /proc/${pid}/root`;
+		} finally {
+			rmSync(canary, { force: true });
+		}
+	}
+	return null;
+}
+
 export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 	const sb = await import("../permissions/run-command-sandbox");
 	if (sb.securityEnvSnapshot().values.EIGHT_SEATBELT !== "require")
 		return { applied: false, reason: "EIGHT_SEATBELT=require is not set for this daemon" };
 	const status = sb.runCommandSandboxStatus();
-	return status.applied
-		? { applied: true, mechanism: status.mechanism }
-		: { applied: false, reason: status.reason };
+	if (!status.applied) return { applied: false, reason: status.reason };
+	const readDenied = new Set<string>(sb.READ_DENIED_DATA_DIRS);
+	const deniedDirs = sb
+		.protectedRunCommandPaths()
+		.dirs.filter((d) => readDenied.has(d.split(sep).pop() ?? ""));
+	if (status.mechanism !== "bwrap")
+		return { applied: true, mechanism: status.mechanism, deniedDirs, pidIsolated: true };
+	const iso = bwrapPidIsolation(
+		sb.buildBwrapArgs(),
+		deniedDirs,
+		(argv) =>
+			spawnSync(argv[0] as string, argv.slice(1), { stdio: "ignore", timeout: 10_000 }).status ?? 1,
+		(bin, args) => sb.wrapRunCommandArgv(bin, args),
+	);
+	return {
+		applied: true,
+		mechanism: status.mechanism,
+		deniedDirs,
+		pidIsolated: iso === null,
+		...(iso ? { isolationReason: iso } : {}),
+	};
 }
 
 /**
@@ -647,6 +952,9 @@ export async function bootVesselWork(opts: {
 	sandbox: SandboxStatus;
 	start: (cfg: VesselWorkConfig) => () => void;
 	log?: (line: string) => void;
+	/** For tests; the daemon's own values otherwise. */
+	uid?: number;
+	platform?: NodeJS.Platform;
 }): Promise<(() => void) | null> {
 	const log = opts.log ?? ((l: string) => console.error(l));
 	const cfg = readVesselWorkConfig(opts.env, opts.dataDir);
@@ -665,6 +973,27 @@ export async function bootVesselWork(opts: {
 		log(
 			`[vessel-work] not started: run_command OS sandbox is not applied (${opts.sandbox.reason}); without it a command can read <data>/keys/`,
 		);
+		return null;
+	}
+	// As root, a sandboxed command could replace /usr/bin/git or /bin/sh, which the steps
+	// after the turn run with the token (8SO on PR 71). The sandbox only protects 8gent's paths.
+	const uid = opts.uid ?? process.getuid?.();
+	if (uid === 0) {
+		log(
+			"[vessel-work] not started: the daemon runs as root (uid 0); a sandboxed command could replace /usr/bin/git or /bin/sh. Run it as a non-root user",
+		);
+		return null;
+	}
+	const platform = opts.platform ?? process.platform;
+	if (platform === "linux" && (opts.sandbox.mechanism !== "bwrap" || !opts.sandbox.pidIsolated)) {
+		log(
+			`[vessel-work] not started: run_command's bwrap is not in its own PID namespace with a fresh /proc (${opts.sandbox.isolationReason ?? opts.sandbox.mechanism}); a command could open /proc/<daemon pid>/root/<data>/keys/`,
+		);
+		return null;
+	}
+	const refusal = gitRootRefusal(vesselGitRoot(cfg), opts.sandbox.deniedDirs);
+	if (refusal) {
+		log(`[vessel-work] not started: ${refusal}`);
 		return null;
 	}
 	log(`[vessel-work] run_command OS sandbox applied: ${opts.sandbox.mechanism}`);

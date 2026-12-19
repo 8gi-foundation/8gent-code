@@ -903,7 +903,12 @@ export function buildBwrapArgs(p: ProtectedPaths = protectedRunCommandPaths()): 
 			fs.mkdirSync(d, { recursive: true, mode: 0o700 });
 		} catch {}
 	}
-	const args = ["--dev-bind", "/", "/"];
+	// Its own PID namespace and a fresh /proc (8SO on PR 71, #72): without them a command
+	// running as the daemon's user opens /proc/<daemon pid>/root/<data>/keys/ and reads
+	// past the tmpfs below, and a setsid double fork outlives the command. With them,
+	// no outside process is visible, and every process the command started dies when
+	// it exits (the namespace's init goes, the kernel ends the rest).
+	const args = ["--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc"];
 	for (const target of [...p.files, ...p.dirs]) {
 		if (fs.existsSync(target)) args.push("--ro-bind", target, target);
 	}
@@ -980,7 +985,9 @@ function sandboxStatusInner(): RunCommandSandbox | { applied: false; reason: str
 	if (process.platform === "linux") {
 		const bwrap = findBwrap();
 		if (!bwrap) return { applied: false, reason: "bwrap not installed" };
-		if (!probe(bwrap, ["--dev-bind", "/", "/", "/bin/true"]))
+		// Probed with the namespaces every command gets: a host that allows a mount namespace
+		// but not a PID one reports "cannot", never "applied" and then fails each command.
+		if (!probe(bwrap, ["--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc", "/bin/true"]))
 			return { applied: false, reason: "bwrap cannot create a namespace here" };
 		return { applied: true, mechanism: "bwrap" };
 	}

@@ -489,7 +489,19 @@ describe.skipIf(process.platform === "win32")("wrapping", () => {
 				`(deny file-read* (literal "${sec}") (subpath "${sec}")`,
 			);
 			const args = buildBwrapArgs(paths);
-			expect(args).toEqual(["--dev-bind", "/", "/", "--ro-bind", sec, sec, "--tmpfs", sec]);
+			expect(args).toEqual([
+				"--unshare-pid",
+				"--dev-bind",
+				"/",
+				"/",
+				"--proc",
+				"/proc",
+				"--ro-bind",
+				sec,
+				sec,
+				"--tmpfs",
+				sec,
+			]);
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}
@@ -505,10 +517,30 @@ describe.skipIf(process.platform === "win32")("wrapping", () => {
 				files: [path.join(home, ".8gent", "hooks.yaml")],
 				dirs: [ext],
 			});
-			expect(args).toEqual(["--dev-bind", "/", "/", "--ro-bind", ext, ext]);
+			expect(args).toEqual([
+				"--unshare-pid",
+				"--dev-bind",
+				"/",
+				"/",
+				"--proc",
+				"/proc",
+				"--ro-bind",
+				ext,
+				ext,
+			]);
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}
+	});
+
+	test("8SO on PR 71 (#72): bwrap gives every command its own PID namespace and a fresh /proc, mounted over /", () => {
+		const args = buildBwrapArgs({ roots: [], files: [], dirs: [] });
+		expect(args).toContain("--unshare-pid");
+		const proc = args.indexOf("--proc");
+		expect(proc).toBeGreaterThan(-1);
+		expect(args[proc + 1]).toBe("/proc");
+		// After the bind of /, so the fresh /proc is the one the command sees.
+		expect(proc).toBeGreaterThan(args.indexOf("--dev-bind"));
 	});
 });
 
