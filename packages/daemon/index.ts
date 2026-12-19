@@ -501,7 +501,7 @@ export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
 			process.env.VESSEL_CODE || "officer",
 		);
 		setAgentPromptRunner(cronRunnerFromEnv(process.env, pool, officerGate));
-		const work = readVesselWorkConfig(process.env);
+		const work = readVesselWorkConfig(process.env, DATA_DIR);
 		if (work && "error" in work) {
 			console.error(`[vessel-work] not started: ${work.error}`);
 		} else if (work && !officerGate) {

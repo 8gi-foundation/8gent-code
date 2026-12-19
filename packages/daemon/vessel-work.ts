@@ -11,11 +11,18 @@
  * - push main: the only refspec is `<sha>:refs/heads/<code>/<n>`, pushed only when no such
  *   branch exists yet (an existing one is never moved), the branch name
  *   is checked against /^8[a-z]o\/\d+$/, and pushes are never forced;
- * - hold the forge token: the model works in <dir>/tree; git, the token and the
- *   git config live outside it (<dir>/git, the loop's own environment). Every git
- *   call names the git dir, ignores hooks and global config, and the commit is
- *   built from the tree with the base commit as its parent, so nothing the model
- *   does to the checkout's git state is pushed;
+ * - reach the forge token: the token lives in a file under <data>/keys/ (mode
+ *   0600, refused otherwise), never in the daemon's environment, and is read at
+ *   each call. During the turn no git dir exists: the clone's git dir is removed
+ *   before the model starts. After the turn a fresh git dir is cloned at a random
+ *   path, and the steps that read the model's tree (add, diff, write-tree,
+ *   commit-tree) run with no token and with hooks and fsmonitor off. Only clone,
+ *   ls-remote and push carry the token, and only against git dirs that git itself
+ *   just wrote (8SO, PR 70);
+ * - take orders from a stranger: only an issue whose author has write access to
+ *   the repo is worked, checked again from a fresh read of the issue when the
+ *   turn starts. Forgejo lets only the author or a writer edit an issue, so a
+ *   writer-authored issue can only have been edited by a writer;
  * - touch secrets: a change to .env, key or credential files, or CI workflows, is
  *   refused, and a diff or reply carrying a secret value from this process's
  *   environment is never posted.
@@ -25,7 +32,15 @@
  * inside the vessel's daily cap (capped-turn.ts).
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { TurnResult } from "./capped-turn";
 
@@ -35,7 +50,10 @@ export interface VesselWorkConfig {
 	code: string;
 	forgeUrl: string;
 	owner: string;
-	token: string;
+	/** The forge token's file, under <data>/keys/. Read at each call, never held in env. */
+	tokenFile: string;
+	/** Logins trusted without asking the forge (lower case). */
+	trustedAuthors: string[];
 	intervalMs: number;
 	maxTurns: number;
 	gitName: string;
@@ -52,6 +70,7 @@ export interface ForgeIssue {
 	html_url?: string;
 	labels: Array<{ name: string }>;
 	pull_request?: unknown;
+	user?: { login: string };
 	repository: { owner: string; name: string; full_name: string };
 }
 
@@ -60,13 +79,21 @@ const BRANCH = /^8[a-z]o\/\d+$/;
 
 /** The loop's config, null when it is off, or an error when it is on but cannot run. */
 export function readVesselWorkConfig(
-	env: Env = process.env,
+	env: Env,
+	dataDir: string,
 ): VesselWorkConfig | null | { error: string } {
 	if (env.EIGHT_VESSEL_WORK !== "1") return null;
 	const code = (env.VESSEL_CODE ?? "").trim().toLowerCase();
 	if (!CODE.test(code)) return { error: "VESSEL_CODE must be an officer code such as 8to" };
-	const token = (env.VESSEL_FORGE_TOKEN ?? "").trim();
-	if (!token) return { error: "VESSEL_FORGE_TOKEN is not set" };
+	// Anything in the daemon's environment is readable through /proc/<pid>/environ.
+	if (env.VESSEL_FORGE_TOKEN !== undefined)
+		return {
+			error:
+				"VESSEL_FORGE_TOKEN must not be in the environment: put it in <data>/keys/forge-token (mode 0600)",
+		};
+	const tokenFile = env.VESSEL_FORGE_TOKEN_FILE?.trim() || forgeTokenPath(dataDir);
+	const tokenProblem = checkTokenFile(tokenFile);
+	if (tokenProblem) return { error: tokenProblem };
 	const forgeUrl = (env.VESSEL_FORGE_URL ?? "https://git.8gi.org").trim().replace(/\/+$/, "");
 	if (!/^https:\/\/[^/]+$/.test(forgeUrl))
 		return { error: "VESSEL_FORGE_URL must be https://host" };
@@ -76,12 +103,42 @@ export function readVesselWorkConfig(
 		code,
 		forgeUrl,
 		owner: (env.VESSEL_FORGE_OWNER ?? "8gi-foundation").trim(),
-		token,
+		tokenFile,
+		trustedAuthors: (env.VESSEL_TRUSTED_AUTHORS ?? "")
+			.split(",")
+			.map((s) => s.trim().toLowerCase())
+			.filter(Boolean),
 		intervalMs: (Number.isFinite(minutes) && minutes >= 5 ? minutes : 30) * 60_000,
 		maxTurns: Number.isInteger(maxTurns) && maxTurns > 0 && maxTurns <= 60 ? maxTurns : 25,
 		gitName: env.VESSEL_GIT_NAME?.trim() || `vessel ${code}`,
 		gitEmail: env.VESSEL_GIT_EMAIL?.trim() || `${code}@vessels.8gi.org`,
 	};
+}
+
+/** The default token file: keys/ is refused to every 8gent tool, read and write. */
+export function forgeTokenPath(dataDir: string): string {
+	return join(dataDir, "keys", "forge-token");
+}
+
+/** Why the token file cannot be used, or null. Group or other access is refused. */
+function checkTokenFile(file: string): string | null {
+	try {
+		const st = statSync(file);
+		if (!st.isFile()) return `${file} is not a file`;
+		if ((st.mode & 0o077) !== 0) return `${file} must be readable by its owner only (chmod 600)`;
+		return null;
+	} catch {
+		return `the forge token file ${file} is missing`;
+	}
+}
+
+/** The token, read at the moment it is needed. Throws rather than send a bad one. */
+export function readForgeToken(cfg: Pick<VesselWorkConfig, "tokenFile">): string {
+	const problem = checkTokenFile(cfg.tokenFile);
+	if (problem) throw new Error(problem);
+	const token = readFileSync(cfg.tokenFile, "utf8").trim();
+	if (!token) throw new Error("the forge token file is empty");
+	return token;
 }
 
 export const labelFor = (code: string): string => `vessel:${code}`;
@@ -130,12 +187,12 @@ type Api = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
 function forgeApi(deps: WorkDeps): Api {
 	const f = deps.fetch ?? globalThis.fetch;
-	const { forgeUrl, token } = deps.cfg;
+	const { forgeUrl } = deps.cfg;
 	return async (method, path, body) => {
 		const res = await f(`${forgeUrl}/api/v1${path}`, {
 			method,
 			headers: {
-				authorization: `token ${token}`,
+				authorization: `token ${readForgeToken(deps.cfg)}`,
 				accept: "application/json",
 				...(body === undefined ? {} : { "content-type": "application/json" }),
 			},
@@ -210,40 +267,56 @@ function defaultSecretValues(): string[] {
 		.map(([, v]) => v as string);
 }
 
-/** Run git on the checkout, never on whatever git state sits inside the tree. */
+/**
+ * Run git with a git dir the loop chose, never one found in the tree. `withToken`
+ * is set only for clone, ls-remote and push, against git dirs git has just
+ * written; every step that reads the model's tree runs without the token. Hooks,
+ * fsmonitor, system and global config are off for every call.
+ */
 async function git(
 	deps: WorkDeps,
 	gitDir: string | null,
 	tree: string | null,
 	args: string[],
+	opts: { withToken?: boolean; index?: string } = {},
 ): Promise<{ code: number; out: string; err: string }> {
-	const { forgeUrl, token, gitName, gitEmail } = deps.cfg;
+	const { forgeUrl, gitName, gitEmail } = deps.cfg;
 	const pre = [
 		...(gitDir ? [`--git-dir=${gitDir}`] : []),
 		...(tree ? [`--work-tree=${tree}`] : []),
 	];
+	const config: Array<[string, string]> = [
+		["core.hooksPath", "/dev/null"],
+		["core.fsmonitor", "false"],
+	];
+	if (opts.withToken)
+		config.push([
+			`http.${forgeUrl}/.extraHeader`,
+			`Authorization: token ${readForgeToken(deps.cfg)}`,
+		]);
+	const env: Record<string, string> = {
+		PATH: process.env.PATH ?? "/usr/bin:/bin",
+		HOME: deps.dataDir,
+		GIT_TERMINAL_PROMPT: "0",
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_AUTHOR_NAME: gitName,
+		GIT_AUTHOR_EMAIL: gitEmail,
+		GIT_COMMITTER_NAME: gitName,
+		GIT_COMMITTER_EMAIL: gitEmail,
+		GIT_CONFIG_COUNT: String(config.length),
+		...(opts.index ? { GIT_INDEX_FILE: opts.index } : {}),
+	};
+	config.forEach(([k, v], i) => {
+		env[`GIT_CONFIG_KEY_${i}`] = k;
+		env[`GIT_CONFIG_VALUE_${i}`] = v;
+	});
 	const proc = Bun.spawn(["git", ...pre, ...args], {
 		cwd: deps.dataDir,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
-		env: {
-			PATH: process.env.PATH ?? "/usr/bin:/bin",
-			HOME: deps.dataDir,
-			GIT_TERMINAL_PROMPT: "0",
-			GIT_CONFIG_NOSYSTEM: "1",
-			GIT_CONFIG_GLOBAL: "/dev/null",
-			GIT_AUTHOR_NAME: gitName,
-			GIT_AUTHOR_EMAIL: gitEmail,
-			GIT_COMMITTER_NAME: gitName,
-			GIT_COMMITTER_EMAIL: gitEmail,
-			// The token reaches git through its environment only: never argv, never a config file.
-			GIT_CONFIG_COUNT: "2",
-			GIT_CONFIG_KEY_0: `http.${forgeUrl}/.extraHeader`,
-			GIT_CONFIG_VALUE_0: `Authorization: token ${token}`,
-			GIT_CONFIG_KEY_1: "core.hooksPath",
-			GIT_CONFIG_VALUE_1: "/dev/null",
-		},
+		env,
 	});
 	const [out, err, code] = await Promise.all([
 		new Response(proc.stdout).text(),
@@ -251,6 +324,52 @@ async function git(
 		proc.exited,
 	]);
 	return { code, out: out.trim(), err: err.trim().split("\n")[0]?.slice(0, 160) ?? "" };
+}
+
+const WRITE_PERMISSIONS = new Set(["write", "admin", "owner"]);
+
+/**
+ * Whether `login` may write to `repo`: a configured trusted login, or the forge's
+ * own answer of write, admin or owner. Any error is a no (fail closed).
+ */
+export async function authorMayWrite(
+	deps: WorkDeps,
+	repo: string,
+	login: string,
+): Promise<boolean> {
+	if (!/^[\w.-]+$/.test(login)) return false;
+	if (deps.cfg.trustedAuthors.includes(login.toLowerCase())) return true;
+	try {
+		const p = (await forgeApi(deps)(
+			"GET",
+			`/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
+		)) as { permission?: unknown } | null;
+		return typeof p?.permission === "string" && WRITE_PERMISSIONS.has(p.permission);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The issue as it stands now, if it may still be worked: open, not a PR, still
+ * labelled for this vessel, same author, and that author may write. Else why not.
+ */
+async function recheckIssue(
+	deps: WorkDeps,
+	issue: ForgeIssue,
+): Promise<{ ok: ForgeIssue } | { why: string }> {
+	const repo = issue.repository.full_name;
+	const now = {
+		...((await forgeApi(deps)("GET", `/repos/${repo}/issues/${issue.number}`)) as ForgeIssue),
+		repository: issue.repository,
+	};
+	const label = labelFor(deps.cfg.code);
+	if (now.state !== "open" || now.pull_request) return { why: "no longer an open issue" };
+	if (!now.labels?.some((l) => l.name.toLowerCase() === label)) return { why: "label removed" };
+	const login = now.user?.login ?? "";
+	if (!login || login !== issue.user?.login) return { why: "author changed" };
+	if (!(await authorMayWrite(deps, repo, login))) return { why: "author has no write access" };
+	return { ok: now };
 }
 
 export function workPrompt(issue: ForgeIssue, code: string, baseBranch: string): string {
@@ -274,6 +393,7 @@ export type WorkOutcome =
 	| { kind: "pr"; url: string; branch: string }
 	| { kind: "comment"; why: string }
 	| { kind: "capped"; reason: string }
+	| { kind: "skipped"; why: string }
 	| { kind: "error"; reason: string };
 
 /** Work one issue end to end. Never merges, never pushes anything but a new `<code>/<n>`. */
@@ -282,40 +402,49 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 	const api = forgeApi(deps);
 	const log = deps.log ?? ((l: string) => console.log(l));
 	const secrets = (deps.secretValues ?? defaultSecretValues()).filter((s) => s.length >= 8);
-	const leaks = (text: string) => secrets.some((s) => text.includes(s)) || text.includes(cfg.token);
+	const leaks = (text: string) =>
+		secrets.some((s) => text.includes(s)) || text.includes(readForgeToken(cfg));
 	const repo = issue.repository.full_name;
 	if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { kind: "error", reason: "bad repository name" };
 	const branch = `${cfg.code}/${issue.number}`;
 	if (!BRANCH.test(branch)) return { kind: "error", reason: "bad branch name" };
 
 	const dir = join(deps.dataDir, "vessel-work", `${repo.replace("/", "--")}-${issue.number}`);
-	const gitDir = join(dir, "git");
 	const tree = join(dir, "tree");
 	rmSync(dir, { recursive: true, force: true });
 	mkdirSync(dir, { recursive: true });
 
 	const comment = async (body: string) =>
 		api("POST", `/repos/${repo}/issues/${issue.number}/comments`, { body });
+	const url = deps.cloneUrl?.(issue) ?? `${cfg.forgeUrl}/${repo}.git`;
 
 	try {
-		const url = deps.cloneUrl?.(issue) ?? `${cfg.forgeUrl}/${repo}.git`;
-		const cl = await git(deps, null, null, [
-			"clone",
-			"--depth",
-			"1",
-			"--separate-git-dir",
-			gitDir,
-			url,
-			tree,
-		]);
+		// Before the turn: clone, note the base, then remove the git dir so none exists
+		// while the model runs.
+		const pre = mkdtempSync(join(dir, "pre-"));
+		const preGit = join(pre, "git");
+		const cl = await git(
+			deps,
+			null,
+			null,
+			["clone", "--depth", "1", "--separate-git-dir", preGit, url, tree],
+			{ withToken: true },
+		);
 		if (cl.code !== 0) return { kind: "error", reason: `clone failed: ${cl.err}` };
-		const base = (await git(deps, gitDir, tree, ["rev-parse", "HEAD"])).out;
+		const base = (await git(deps, preGit, null, ["rev-parse", "HEAD"])).out;
 		const baseBranch =
-			(await git(deps, gitDir, tree, ["symbolic-ref", "--short", "HEAD"])).out || "main";
-		// The model never sees the git dir: the tree's own .git pointer is removed.
+			(await git(deps, preGit, null, ["symbolic-ref", "--short", "HEAD"])).out || "main";
+		rmSync(pre, { recursive: true, force: true });
 		rmSync(join(tree, ".git"), { force: true });
 
-		const turn = await deps.runTurn(workPrompt(issue, cfg.code, baseBranch), tree, cfg.maxTurns);
+		// When the turn starts: a fresh read of the issue, and its author must still be a writer.
+		const fresh = await recheckIssue(deps, issue);
+		if ("why" in fresh) {
+			recordAnswered(deps.dataDir, issue);
+			log(`[vessel-work] ${issueKey(issue)}: not worked (${fresh.why})`);
+			return { kind: "skipped", why: fresh.why };
+		}
+		const turn = await deps.runTurn(workPrompt(fresh.ok, cfg.code, baseBranch), tree, cfg.maxTurns);
 		if (turn.status === "capped") return { kind: "capped", reason: turn.reason };
 		// A failed turn (no model, an agent error) posts nothing and is tried again next tick,
 		// inside the daily cap. Only an answer is recorded.
@@ -323,8 +452,28 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 		const reply = turn.reply.trim().slice(0, 6000) || "(no reply)";
 		const safeReply = leaks(reply) ? "(the reply held a secret value and was not posted)" : reply;
 
-		await git(deps, gitDir, tree, ["add", "-A", "--", "."]);
-		const changed = (await git(deps, gitDir, tree, ["diff", "--cached", "--name-only", base])).out
+		// After the turn: a fresh git dir at a path the model could not know, written by git.
+		const post = mkdtempSync(join(dir, "post-"));
+		const postGit = join(post, "git");
+		const index = join(post, "index");
+		const pc = await git(
+			deps,
+			null,
+			null,
+			["clone", "--bare", "--depth", "50", "--branch", baseBranch, url, postGit],
+			{ withToken: true },
+		);
+		if (pc.code !== 0) return { kind: "error", reason: `clone after the turn failed: ${pc.err}` };
+		if ((await git(deps, postGit, null, ["cat-file", "-e", `${base}^{commit}`])).code !== 0)
+			return {
+				kind: "error",
+				reason: `${baseBranch} moved too far during the turn; tried again next tick`,
+			};
+		// No token from here until ls-remote: these steps read the model's tree.
+		const local = (args: string[]) => git(deps, postGit, tree, args, { index });
+		await local(["read-tree", base]);
+		await local(["add", "-A", "--", "."]);
+		const changed = (await local(["diff", "--cached", "--name-only", base])).out
 			.split("\n")
 			.filter(Boolean);
 
@@ -337,26 +486,26 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 				`Vessel ${cfg.code}: the change touched files a vessel may not change (env, keys, credentials or CI workflows), so nothing was pushed.\n\n${safeReply}`,
 			);
 			outcome = { kind: "comment", why: "forbidden path" };
-		} else if (leaks((await git(deps, gitDir, tree, ["diff", "--cached", base])).out)) {
+		} else if (leaks((await local(["diff", "--cached", base])).out)) {
 			await comment(
 				`Vessel ${cfg.code}: the change carried a secret value, so nothing was pushed.`,
 			);
 			outcome = { kind: "comment", why: "secret in diff" };
 		} else {
-			const treeSha = (await git(deps, gitDir, tree, ["write-tree"])).out;
+			const treeSha = (await local(["write-tree"])).out;
 			const msg = `${issue.title.slice(0, 72)}\n\nRefs #${issue.number}. Worked by vessel ${cfg.code}.`;
-			const commit = await git(deps, gitDir, tree, ["commit-tree", treeSha, "-p", base, "-m", msg]);
+			const commit = await local(["commit-tree", treeSha, "-p", base, "-m", msg]);
 			if (commit.code !== 0) return { kind: "error", reason: `commit failed: ${commit.err}` };
 			// A branch that already exists is never moved, not even by a fast-forward.
-			const existing = await git(deps, gitDir, tree, [
-				"ls-remote",
-				"origin",
-				`refs/heads/${branch}`,
-			]);
+			const existing = await git(deps, postGit, null, ["ls-remote", url, `refs/heads/${branch}`], {
+				withToken: true,
+			});
 			const push =
 				existing.code !== 0 || existing.out !== ""
 					? { code: 1, err: existing.code !== 0 ? existing.err : "branch already exists" }
-					: await git(deps, gitDir, tree, ["push", "origin", `${commit.out}:refs/heads/${branch}`]);
+					: await git(deps, postGit, null, ["push", url, `${commit.out}:refs/heads/${branch}`], {
+							withToken: true,
+						});
 			if (push.code !== 0) {
 				await comment(
 					`Vessel ${cfg.code}: could not push ${branch} (${push.err || "rejected"}); it is never overwritten.\n\n${safeReply}`,

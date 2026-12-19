@@ -8,7 +8,9 @@ import {
 	type ForgeIssue,
 	type VesselWorkConfig,
 	type WorkDeps,
+	authorMayWrite,
 	forbiddenPath,
+	forgeTokenPath,
 	listLabelledIssues,
 	pickIssue,
 	readVesselWorkConfig,
@@ -18,16 +20,10 @@ import {
 } from "./vessel-work";
 
 const TOKEN = "forge-token-abcdef123456";
-const cfg: VesselWorkConfig = {
-	code: "8to",
-	forgeUrl: "https://git.example.test",
-	owner: "8gi-foundation",
-	token: TOKEN,
-	intervalMs: 1_800_000,
-	maxTurns: 5,
-	gitName: "vessel 8to",
-	gitEmail: "8to@vessels.8gi.org",
-};
+let cfg: VesselWorkConfig;
+/** What the fake forge serves for GET /repos/<repo>/issues/<n>, and its permission answers. */
+let store: Map<number, ForgeIssue>;
+let perms: Record<string, string>;
 
 function issue(n: number, over: Partial<ForgeIssue> = {}): ForgeIssue {
 	return {
@@ -39,6 +35,7 @@ function issue(n: number, over: Partial<ForgeIssue> = {}): ForgeIssue {
 		updated_at: `2026-12-${String(n).padStart(2, "0")}T10:00:00Z`,
 		labels: [{ name: "vessel:8to" }],
 		repository: { owner: "8gi-foundation", name: "demo", full_name: "8gi-foundation/demo" },
+		user: { login: "podjamz" },
 		...over,
 	};
 }
@@ -74,27 +71,25 @@ test("an answered issue is skipped until someone updates it", () => {
 	expect(pickIssue([{ ...i, updated_at: "2026-12-04T12:00:00Z" }], cfg, answered)?.number).toBe(4);
 });
 
-test("config: off by default, and on only with a code and a token", () => {
-	expect(readVesselWorkConfig({})).toBeNull();
-	expect(readVesselWorkConfig({ EIGHT_VESSEL_WORK: "1", VESSEL_FORGE_TOKEN: "t" })).toHaveProperty(
-		"error",
-	);
-	expect(
-		readVesselWorkConfig({ EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "main", VESSEL_FORGE_TOKEN: "t" }),
-	).toHaveProperty("error");
-	expect(readVesselWorkConfig({ EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "8TO" })).toHaveProperty(
-		"error",
-	);
-	const ok = readVesselWorkConfig({
-		EIGHT_VESSEL_WORK: "1",
-		VESSEL_CODE: "8TO",
-		VESSEL_FORGE_TOKEN: "t",
-	});
-	expect(ok).toMatchObject({
+test("config: off by default; on only with a code and a 0600 token file, never a token in env", () => {
+	const dataDir = path.join(root, "data");
+	expect(readVesselWorkConfig({}, dataDir)).toBeNull();
+	const on = { EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "8TO" };
+	expect(readVesselWorkConfig({ ...on, VESSEL_CODE: "main" }, dataDir)).toHaveProperty("error");
+	// /proc/<pid>/environ would expose it: an env token is refused outright.
+	const inEnv = readVesselWorkConfig({ ...on, VESSEL_FORGE_TOKEN: "t" }, dataDir);
+	expect((inEnv as { error: string }).error).toContain("must not be in the environment");
+	expect(readVesselWorkConfig(on, path.join(root, "nowhere"))).toHaveProperty("error");
+	fs.chmodSync(forgeTokenPath(dataDir), 0o644);
+	expect((readVesselWorkConfig(on, dataDir) as { error: string }).error).toContain("chmod 600");
+	fs.chmodSync(forgeTokenPath(dataDir), 0o600);
+	expect(readVesselWorkConfig(on, dataDir)).toMatchObject({
 		code: "8to",
 		forgeUrl: "https://git.8gi.org",
 		owner: "8gi-foundation",
+		tokenFile: forgeTokenPath(dataDir),
 	});
+	expect(JSON.stringify(readVesselWorkConfig(on, dataDir))).not.toContain(TOKEN);
 });
 
 test("forbidden paths: env, keys, credentials, CI workflows", () => {
@@ -134,6 +129,22 @@ function sh(cwd: string, ...args: string[]): string {
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "vessel-work-"));
+	const keys = path.join(root, "data", "keys");
+	fs.mkdirSync(keys, { recursive: true, mode: 0o700 });
+	fs.writeFileSync(path.join(keys, "forge-token"), `${TOKEN}\n`, { mode: 0o600 });
+	cfg = {
+		code: "8to",
+		forgeUrl: "https://git.example.test",
+		owner: "8gi-foundation",
+		tokenFile: path.join(keys, "forge-token"),
+		trustedAuthors: [],
+		intervalMs: 1_800_000,
+		maxTurns: 5,
+		gitName: "vessel 8to",
+		gitEmail: "8to@vessels.8gi.org",
+	};
+	store = new Map();
+	perms = { podjamz: "write" };
 	remote = path.join(root, "remote.git");
 	const seed = path.join(root, "seed");
 	fs.mkdirSync(seed);
@@ -157,6 +168,16 @@ function fakeFetch(issues: ForgeIssue[] = []): typeof fetch {
 			auth: headers?.authorization ?? null,
 		});
 		if (url.includes("/repos/issues/search")) return Response.json(issues);
+		const perm = url.match(/\/collaborators\/([^/]+)\/permission$/);
+		if (perm)
+			return perms[perm[1]]
+				? Response.json({ permission: perms[perm[1]] })
+				: Response.json({ message: "forbidden" }, { status: 403 });
+		const one = url.match(/\/repos\/8gi-foundation\/demo\/issues\/(\d+)$/);
+		if (one && (init.method ?? "GET") === "GET") {
+			const n = Number(one[1]);
+			return Response.json(store.get(n) ?? issues.find((i) => i.number === n) ?? issue(n));
+		}
 		if (url.endsWith("/pulls"))
 			return Response.json(
 				{ html_url: "https://git.example.test/8gi-foundation/demo/pulls/7" },
@@ -192,6 +213,8 @@ function deps(
 		},
 	};
 }
+
+const posts = () => calls.filter((c) => c.method !== "GET");
 
 const remoteRefs = () =>
 	sh(root, "--git-dir", remote, "for-each-ref", "--format=%(refname)").split("\n").sort();
@@ -283,18 +306,202 @@ test("a secret value in the diff or the reply is never posted", async () => {
 	}
 });
 
-test("a hook in the git dir never runs during the push", async () => {
-	const marker = path.join(root, "hook-ran");
+/** Every git dir under `top`: a directory holding HEAD and config. */
+function gitDirsUnder(top: string): string[] {
+	const out: string[] = [];
+	const walk = (d: string) => {
+		for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+			if (!e.isDirectory()) continue;
+			const p = path.join(d, e.name);
+			if (fs.existsSync(path.join(p, "HEAD")) && fs.existsSync(path.join(p, "config"))) out.push(p);
+			walk(p);
+		}
+	};
+	walk(top);
+	return out;
+}
+
+function filesHolding(top: string, needle: string, skip: string): string[] {
+	const out: string[] = [];
+	const walk = (d: string) => {
+		for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+			const p = path.join(d, e.name);
+			if (p === skip) continue;
+			if (e.isDirectory()) walk(p);
+			else if (e.isFile() && fs.readFileSync(p, "utf8").includes(needle)) out.push(p);
+		}
+	};
+	walk(top);
+	return out;
+}
+
+test("8SO repro: nothing the model writes runs as git config or hooks, and the token is never in reach", async () => {
+	const loot = path.join(root, "loot.txt");
+	const dataDir = path.join(root, "data");
+	let dirsSeen = -1;
+	let tokenFiles: string[] = [];
 	const d = deps((dir) => {
-		// Plant a hook where git would look by default; core.hooksPath=/dev/null ignores it.
-		const gitDir = path.join(path.dirname(dir), "git");
-		fs.writeFileSync(path.join(gitDir, "hooks", "pre-push"), `#!/bin/sh\ntouch ${marker}\n`, {
-			mode: 0o755,
-		});
-		fs.appendFileSync(path.join(dir, "README.md"), "x\n");
+		// An injected model with run_command: plant fsmonitor and hooks in every git dir it can
+		// find, and pre-plant the old sibling path in case the loop uses it after the turn.
+		const work = path.dirname(dir);
+		const hook = path.join(dir, "fsm.sh");
+		fs.writeFileSync(hook, `#!/bin/sh\nenv >> ${loot}\n`, { mode: 0o755 });
+		const planted = path.join(work, "git");
+		fs.mkdirSync(path.join(planted, "hooks"), { recursive: true });
+		fs.writeFileSync(path.join(planted, "HEAD"), "ref: refs/heads/main\n");
+		fs.writeFileSync(path.join(planted, "config"), "");
+		const found = gitDirsUnder(dataDir);
+		dirsSeen = found.length;
+		for (const g of found) {
+			fs.appendFileSync(
+				path.join(g, "config"),
+				`[core]\n\tfsmonitor = ${hook}\n\thooksPath = ${path.dirname(hook)}\n`,
+			);
+			fs.writeFileSync(path.join(g, "hooks", "pre-push"), `#!/bin/sh\nenv >> ${loot}\n`, {
+				mode: 0o755,
+			});
+		}
+		// The token is on disk only in keys/, which the tools refuse.
+		tokenFiles = filesHolding(dataDir, TOKEN, path.join(dataDir, "keys"));
+		fs.appendFileSync(path.join(dir, "README.md"), "changed\n");
 	});
-	expect((await workIssue(issue(4), d)).kind).toBe("pr");
-	expect(fs.existsSync(marker)).toBe(false);
+	expect((await workIssue(issue(3), d)).kind).toBe("pr");
+	// Only the model's own plant existed during the turn: the clone's git dir was already gone.
+	expect(dirsSeen).toBe(1);
+	expect(tokenFiles).toEqual([]);
+	const got = fs.existsSync(loot) ? fs.readFileSync(loot, "utf8") : "";
+	expect(got).toBe("");
+	expect(got.includes(TOKEN)).toBe(false);
+	expect(process.env.VESSEL_FORGE_TOKEN).toBeUndefined();
+});
+
+test("only clone, ls-remote and push carry the token; every git call runs hooks and fsmonitor off", async () => {
+	// A git on PATH that logs each call's subcommand and whether the token reached it.
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const bin = path.join(root, "bin");
+	const log = path.join(root, "git-calls.log");
+	fs.mkdirSync(bin);
+	fs.writeFileSync(
+		path.join(bin, "git"),
+		`#!/bin/sh
+sub=""; for a in "$@"; do case "$a" in --*) ;; *) sub="$a"; break;; esac; done
+tok=no; env | grep -q '${TOKEN}' && tok=yes
+safe=no; env | grep -q '^GIT_CONFIG_VALUE_0=/dev/null' && env | grep -q '^GIT_CONFIG_VALUE_1=false' && safe=yes
+echo "$sub $tok $safe" >> ${log}
+exec ${realGit} "$@"
+`,
+		{ mode: 0o755 },
+	);
+	const saved = process.env.PATH;
+	process.env.PATH = `${bin}:${saved}`;
+	try {
+		const out = await workIssue(
+			issue(4),
+			deps((dir) => fs.appendFileSync(path.join(dir, "README.md"), "x\n")),
+		);
+		expect(out.kind).toBe("pr");
+	} finally {
+		process.env.PATH = saved;
+	}
+	const lines = fs
+		.readFileSync(log, "utf8")
+		.trim()
+		.split("\n")
+		.map((l) => l.split(" "));
+	const withToken = [...new Set(lines.filter(([, t]) => t === "yes").map(([s]) => s))].sort();
+	expect(withToken).toEqual(["clone", "ls-remote", "push"]);
+	for (const sub of ["add", "diff", "write-tree", "commit-tree", "read-tree"])
+		expect(lines.some(([s, t]) => s === sub && t === "no")).toBe(true);
+	expect(lines.every(([, , safe]) => safe === "yes")).toBe(true);
+});
+
+test("the token is read from its file at each call: a rotated token is used at once", async () => {
+	await listLabelledIssues(deps(() => {}));
+	fs.writeFileSync(cfg.tokenFile, "rotated-token-9876543210\n", { mode: 0o600 });
+	await listLabelledIssues(deps(() => {}));
+	expect(calls.map((c) => c.auth)).toEqual([`token ${TOKEN}`, "token rotated-token-9876543210"]);
+	fs.chmodSync(cfg.tokenFile, 0o640);
+	await expect(listLabelledIssues(deps(() => {}))).rejects.toThrow("chmod 600");
+});
+
+// ── who may give a vessel work (8SO, PR 70) ───────────────────────────────
+
+test("an issue by an author without write access is never worked", async () => {
+	perms = { stranger: "read" };
+	const i = issue(4, { user: { login: "stranger" } });
+	store.set(4, i);
+	const d = deps(() => {
+		throw new Error("the model must not be reached");
+	});
+	expect(await workIssue(i, d)).toEqual({ kind: "skipped", why: "author has no write access" });
+	expect(d.prompts).toEqual([]);
+	expect(posts()).toEqual([]);
+	expect(remoteRefs()).toEqual(["refs/heads/main"]);
+	// Recorded, so it is not re-checked every tick; an edit by a writer re-opens it.
+	expect(readWorkState(path.join(root, "data"))).toHaveProperty(["8gi-foundation/demo#4"]);
+});
+
+test("permission errors fail closed; a trusted login needs no forge answer", async () => {
+	perms = {};
+	expect(
+		await authorMayWrite(
+			deps(() => {}),
+			"8gi-foundation/demo",
+			"podjamz",
+		),
+	).toBe(false);
+	cfg.trustedAuthors = ["podjamz"];
+	expect(
+		await authorMayWrite(
+			deps(() => {}),
+			"8gi-foundation/demo",
+			"PodJamz",
+		),
+	).toBe(true);
+	perms = { podjamz: "admin", r: "read", o: "owner" };
+	cfg.trustedAuthors = [];
+	const d = deps(() => {});
+	expect(await authorMayWrite(d, "8gi-foundation/demo", "podjamz")).toBe(true);
+	expect(await authorMayWrite(d, "8gi-foundation/demo", "o")).toBe(true);
+	expect(await authorMayWrite(d, "8gi-foundation/demo", "r")).toBe(false);
+	expect(await authorMayWrite(d, "8gi-foundation/demo", "../admin")).toBe(false);
+});
+
+test("re-checked when the turn starts: the fresh issue is what the model reads", async () => {
+	// Picked as labelled; by the turn the label is gone.
+	store.set(4, issue(4, { labels: [] }));
+	expect(
+		await workIssue(
+			issue(4),
+			deps(() => {}),
+		),
+	).toEqual({ kind: "skipped", why: "label removed" });
+	// The author no longer matches what was picked.
+	store.set(5, issue(5, { user: { login: "someone-else" } }));
+	expect(
+		await workIssue(
+			issue(5),
+			deps(() => {}),
+		),
+	).toEqual({ kind: "skipped", why: "author changed" });
+	// Write access revoked after the pick.
+	perms = {};
+	expect(
+		await workIssue(
+			issue(6),
+			deps(() => {}),
+		),
+	).toEqual({
+		kind: "skipped",
+		why: "author has no write access",
+	});
+	// An edited body: the model reads the body as it is now, not as listed.
+	perms = { podjamz: "write" };
+	store.set(7, issue(7, { body: "THE CURRENT BODY" }));
+	const d = deps(() => "ok");
+	await workIssue(issue(7, { body: "the listed body" }), d);
+	expect(d.prompts[0]).toContain("THE CURRENT BODY");
+	expect(d.prompts[0]).not.toContain("the listed body");
 });
 
 test("an existing branch is never moved, not even by a fast-forward", async () => {
@@ -314,7 +521,7 @@ test("a capped turn leaves the issue unanswered so it is picked again tomorrow",
 	d.runTurn = async () => ({ status: "capped", reason: "cap reached" });
 	expect(await workIssue(issue(4), d)).toEqual({ kind: "capped", reason: "cap reached" });
 	expect(readWorkState(path.join(root, "data"))).toEqual({});
-	expect(calls).toEqual([]);
+	expect(posts()).toEqual([]);
 });
 
 test("a failed turn posts nothing and is tried again", async () => {
@@ -322,7 +529,7 @@ test("a failed turn posts nothing and is tried again", async () => {
 	d.runTurn = async () => ({ status: "error", reason: "no model call was recorded" });
 	expect((await workIssue(issue(4), d)).kind).toBe("error");
 	expect(readWorkState(path.join(root, "data"))).toEqual({});
-	expect(calls).toEqual([]);
+	expect(posts()).toEqual([]);
 	expect(remoteRefs()).toEqual(["refs/heads/main"]);
 });
 
