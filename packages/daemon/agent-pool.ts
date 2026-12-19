@@ -13,6 +13,7 @@ import { currentProviderPin } from "../orchestration/provider-pin";
 import { getProviderManager } from "../providers";
 import { discoverModelsAt } from "../providers/declared";
 import { getUsageMonitor } from "../providers/usage-monitor";
+import { CELL_GATE_FAILED_MESSAGE, CELL_REFUSED_CHANNELS, type CellGate } from "./cell-mode";
 import { type ApprovalTurn, withChannelApprovals } from "./channel-approvals";
 import {
 	CLASSROOM_AGENT_SCOPE,
@@ -39,6 +40,14 @@ export interface PoolConfig {
 	apiKey?: string;
 	/** Max tool-call turns per chat() invocation */
 	maxTurns?: number;
+	/** The pool runtime's endpoint, when not the runtime's default (a founder cell's CELL_MODEL_URL). */
+	baseUrl?: string;
+}
+
+/** A founder cell (8gi-ops#95): one tenant, and a gate before and after every model call. */
+export interface PoolCell {
+	tenant: string;
+	gate: CellGate;
 }
 
 interface SessionEntry {
@@ -230,6 +239,8 @@ export class AgentPool {
 	 * or the list could not be fetched.
 	 */
 	private readonly modelVerification = new Map<string, "ok" | Error>();
+	/** Set only in a founder cell (8gi-ops#95). Null: every path below is unchanged. */
+	private readonly cell: PoolCell | null;
 
 	constructor(
 		config: Partial<PoolConfig> = {},
@@ -237,8 +248,10 @@ export class AgentPool {
 			journal?: SessionJournal;
 			queue?: WorkQueue;
 			listModels?: (runtime: string) => Promise<string[]>;
+			cell?: PoolCell;
 		} = {},
 	) {
+		this.cell = options.cell ?? null;
 		this.journal = options.journal ?? null;
 		this.queue = options.queue ?? (workQueueEnabled() ? openWorkQueue() : null);
 		this.listModels = options.listModels ?? defaultListModels;
@@ -255,6 +268,7 @@ export class AgentPool {
 			workingDirectory: config.workingDirectory || process.cwd(),
 			apiKey: config.apiKey,
 			maxTurns: config.maxTurns || 15, // Hard limit for Telegram - prevents free model loops
+			baseUrl: config.baseUrl,
 		};
 
 		// Clean up idle sessions every 5 minutes
@@ -429,6 +443,17 @@ export class AgentPool {
 		 */
 		options: { journal?: boolean } = {},
 	): void {
+		// A founder cell (8gi-ops#95) holds one tenant: no officer or Telegram
+		// session, and never a session for another tenant. Checked before anything is evicted.
+		if (this.cell) {
+			if (CELL_REFUSED_CHANNELS.has(channel)) {
+				throw new Error(`channel "${channel}" is not available in a founder cell`);
+			}
+			if (overrides?.tenantId !== undefined && overrides.tenantId !== this.cell.tenant) {
+				throw new Error("this cell serves one tenant only; another tenant's session was refused");
+			}
+		}
+
 		// Per-channel cap: evict oldest idle session on the same channel first.
 		const cap = this.capFor(channel);
 		if (this.countOn(channel) >= cap) {
@@ -537,7 +562,9 @@ export class AgentPool {
 			...(onPin || overrides?.providerPinned ? { providerPinned: true } : {}),
 			// Optional explicit endpoint (e.g. an officer's local backend port).
 			// createClient() ignores it for clients that don't speak HTTP.
-			baseUrl: overrides?.baseUrl,
+			// Else the pool's own endpoint, for the pool's runtime only (a founder cell's model).
+			baseUrl:
+				overrides?.baseUrl ?? (runtime === this.config.runtime ? this.config.baseUrl : undefined),
 			// Optional per-session persona (officer character prompt). Undefined
 			// leaves the agent on its DEFAULT_SYSTEM_PROMPT.
 			systemPrompt: isClassroom ? CLASSROOM_SYSTEM_PROMPT : overrides?.systemPrompt,
@@ -574,7 +601,8 @@ export class AgentPool {
 		// Wave 4 GATE: every session must carry a tenantId. Default to
 		// "system" only for legacy callers — production paths must pass
 		// the resolved tenantId explicitly.
-		const tenantId = overrides?.tenantId ?? process.env.EIGHGENT_DEFAULT_TENANT ?? "system";
+		const tenantId =
+			this.cell?.tenant ?? overrides?.tenantId ?? process.env.EIGHGENT_DEFAULT_TENANT ?? "system";
 		this.sessions.set(sessionId, {
 			agent,
 			channel,
@@ -713,6 +741,22 @@ export class AgentPool {
 			this.release(entry);
 			return msg;
 		}
+		// Founder cell (8gi-ops#95): the daily cap and the usage meter, before the model.
+		if (this.cell) {
+			const gate = await this.cell.gate.before().catch(
+				// A gate that throws is a stop: fail closed.
+				(): { allowed: false; message: string } => ({
+					allowed: false,
+					message: CELL_GATE_FAILED_MESSAGE,
+				}),
+			);
+			if (!gate.allowed) {
+				bus.emit("agent:stream", { sessionId, chunk: gate.message, final: true });
+				forget();
+				this.release(entry);
+				return gate.message;
+			}
+		}
 		const warning = usage.getWarning();
 		if (warning) {
 			bus.emit("agent:stream", {
@@ -767,6 +811,7 @@ export class AgentPool {
 				completionTokens,
 				latencyMs: Date.now() - startMs,
 			});
+			if (this.cell) await this.cell.gate.after(promptTokens + completionTokens).catch(() => {});
 
 			// Emit the full final response (distinct from stream chunks)
 			bus.emit("agent:stream", { sessionId, chunk: response, final: true });

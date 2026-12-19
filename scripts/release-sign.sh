@@ -8,8 +8,12 @@
 # embed, so a secret that does not match what clients trust fails here.
 #
 #   MINISIGN_SECRET_KEY set              sign, then verify          -> exit 0
-#   unset, release-signing.pub empty     no release key yet: notice -> exit 0, unsigned
+#   unset, release-signing.pub empty     no release key: refuse     -> exit 1
 #   unset, release-signing.pub has a key clients would refuse       -> exit 1
+#
+# A release is never published unsigned. The clients refuse checksums no pinned
+# key can verify, so an unsigned release is one that nothing installs: the first
+# two cases are one refusal, and the script says which one it met.
 #
 # MINISIGN overrides the minisign binary. The secret key only ever lives in a
 # 0600 file under a private temp dir, removed on exit.
@@ -26,8 +30,8 @@ if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
 		echo "::error::scripts/release-signing.pub holds a release key but the MINISIGN_SECRET_KEY secret is not set; installers would refuse this release's unsigned SHA256SUMS." >&2
 		exit 1
 	fi
-	echo "::notice::no release signing key yet (scripts/release-signing.pub is empty); ${TAG} ships unsigned SHA256SUMS."
-	exit 0
+	echo "::error::no release signing key yet (scripts/release-signing.pub is empty and MINISIGN_SECRET_KEY is unset); ${TAG} cannot be published unsigned - every client refuses checksums no pinned key can verify. Create the key, put its public half in scripts/release-signing.pub, and re-run." >&2
+	exit 1
 fi
 if [ -z "$PUB" ]; then
 	echo "::error::MINISIGN_SECRET_KEY is set but scripts/release-signing.pub is empty; add the public key there (and to the installers and self-update) first." >&2

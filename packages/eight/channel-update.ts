@@ -1,9 +1,9 @@
 /**
  * The channel, as the updater sees it: which bases to try, which platform this machine is, and one staged file.
  *
- * The switch is `EIGHT_DOWNLOAD_BASE`, and it is explicit on purpose: the default base (downloads.8gi.org) is not pointed
- * at our box yet, and an updater that waits on a dead host on every run helps nobody. Once the box is pointed, the name
- * of the base is the only thing that changes - the path below is the same one.
+ * The channel is on by default: `defaultBases` names our own host, so an installed copy updates from us without anybody
+ * exporting anything. `EIGHT_DOWNLOAD_BASE` still replaces the whole list when it is set, which is how a mirror, or the
+ * dead-host red test, points the updater somewhere else.
  *
  * GitHub is not a base here. It stays the mirror: when the channel does not answer, the updater falls through to the
  * release API it always used, and when both are dead the person is told about both.
@@ -11,16 +11,24 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type BytesFetch, type FetchResult, fetchVerifiedArtifact } from "./channel-fetch.ts";
+import {
+	type BytesFetch,
+	type ChannelSigner,
+	type FetchResult,
+	fetchVerifiedArtifact,
+} from "./channel-fetch.ts";
 import { type Marker, formatMarker } from "./install-marker.ts";
-import { ChannelExhausted, type FetchLike } from "./release-channel.ts";
+import { ChannelExhausted, defaultBases, type FetchLike } from "./release-channel.ts";
 
 export type Attempt = { source: string; why: string };
 
-/** The bases to try, ours only. Empty means the channel is not switched on. */
+/**
+ * The bases to try. Ours by default, so a copy installed from our channel keeps updating from it without a variable;
+ * `EIGHT_DOWNLOAD_BASE` replaces the whole list when it is set.
+ */
 export function channelBasesFor(env: Record<string, string | undefined> = process.env): string[] {
 	const base = (env.EIGHT_DOWNLOAD_BASE ?? "").trim();
-	return base ? [base] : [];
+	return base ? [base] : defaultBases(env);
 }
 
 /** The channel's platform name for this machine, or null when the channel has no row for it. */
@@ -36,6 +44,9 @@ export function channelPlatformKey(platform: string, arch: string): string | nul
 /**
  * Resolve the channel and stage the artifact. Nothing is written before the hash matches: there is no path from a bad
  * hash to a file on disk, because the swap happens right after this returns.
+ *
+ * `signing` carries the release key and its verifier. It is injected rather than imported: `self-update.ts` owns both,
+ * and importing them here would close the cycle `self-update -> channel-update -> channel-fetch -> self-update`.
  */
 export async function stageFromChannel(o: {
 	bases: string[];
@@ -45,8 +56,19 @@ export async function stageFromChannel(o: {
 	fetchImpl: FetchLike;
 	fetchBytes: BytesFetch;
 	writeFile: (path: string, bytes: Uint8Array) => void;
+	signing?: ChannelSigner;
+	/** the caller's EIGHT_ALLOW_UNSIGNED_CHANNEL=1: accept a channel release with no signature, loudly */
+	allowUnsigned?: boolean;
 }): Promise<FetchResult> {
 	return fetchVerifiedArtifact(o);
+}
+
+/**
+ * The line a person is told when the channel cannot deliver a release and the mirror takes over - the same words the
+ * shell installer uses, so both surfaces read the same.
+ */
+export function describeChannelUnavailable(base: string): string {
+	return `8gent install: ${base} did not answer with a usable release; using the GitHub releases instead.`;
 }
 
 /** Every base that failed, and why - so the one line names all of them, not just the last. */

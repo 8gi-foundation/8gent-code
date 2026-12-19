@@ -1,0 +1,38 @@
+# The Caddy service for the compose stack, kept as a separate file so it can be reviewed on its own and added with one
+# `include` rather than an edit inside a 200-line compose file.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build
+#
+# It mounts the channel read-only. The publisher writes /opt/8gent/public on the host; the container never writes anything,
+# which is the whole reason to keep it separate from the daemon.
+
+services:
+  channel:
+    image: caddy:2-alpine
+    container_name: eight-channel
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # the release channel: published here by publish-release.py --upload-cmd
+      - /opt/8gent/public:/opt/8gent/public:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # certificate storage: losing this means re-issuing, so it is a named volume, not a bind
+      - caddy-data:/data
+      - caddy-config:/config
+      - caddy-logs:/var/log/caddy
+    networks:
+      - eight
+    healthcheck:
+      # the pointer file is the only thing that has to answer for an update to work
+      test: ["CMD", "wget", "-qO-", "http://localhost/stable"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  caddy-data:
+  caddy-config:
+  caddy-logs:
