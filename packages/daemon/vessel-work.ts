@@ -34,6 +34,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -306,6 +307,74 @@ function shq(s: string): string {
  * the per-forge keys beat any less specific URL match. (git has no https.proxy key;
  * no *_PROXY variable is ever passed to git, see the env below.)
  */
+/** The transport of a clone URL: https in production, file for a local path (tests). */
+export function cloneScheme(url: string): string {
+	return /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase() ?? "file";
+}
+
+/**
+ * Where every git dir, index and HOME of an issue's git calls lives: a fresh 0700
+ * folder under `<keys>/vessel-git/`, which run_command's OS sandbox denies read and
+ * write exactly as it denies the token file (8GO ruling on PR 71). Nothing the model
+ * or a process it left behind can write is ever read as git config by a call that
+ * holds the token. Pins stay as a second layer; they are not the control.
+ */
+export interface GitPlace {
+	/** cwd of every call, and the parent of the git dirs. */
+	dir: string;
+	/** An empty HOME: no ~/.gitconfig, no XDG config. */
+	home: string;
+	/** GIT_CEILING_DIRECTORIES: discovery never walks out of `dir`. */
+	ceiling: string;
+	/** GIT_ALLOW_PROTOCOL: the clone URL's scheme only. */
+	scheme: string;
+}
+
+export function vesselGitRoot(cfg: Pick<VesselWorkConfig, "keysDir">): string {
+	return join(cfg.keysDir, "vessel-git");
+}
+
+export function openGitPlace(cfg: VesselWorkConfig, url: string): GitPlace {
+	const root = vesselGitRoot(cfg);
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	chmodSync(root, 0o700);
+	const dir = mkdtempSync(join(root, "issue-"));
+	const home = join(dir, "home");
+	mkdirSync(home, { mode: 0o700 });
+	return { dir, home, ceiling: root, scheme: cloneScheme(url) };
+}
+
+/**
+ * Why vessel work may not start with this git root, or null. The root must sit inside
+ * a dir the applied sandbox profile denies both read and write (`<data>/keys/`), so
+ * no sandboxed command, and no process one left running, can plant config there.
+ * Checked by real path, against the dirs taken from the live profile at boot.
+ */
+export function gitRootRefusal(root: string, deniedDirs: readonly string[]): string | null {
+	let real: string;
+	try {
+		mkdirSync(root, { recursive: true, mode: 0o700 });
+		real = realpathSync(root);
+	} catch (e) {
+		return `cannot create ${root}: ${String(e).slice(0, 80)}`;
+	}
+	const inside = deniedDirs.some((d) => {
+		let r: string;
+		try {
+			r = realpathSync(d);
+		} catch {
+			return false;
+		}
+		return real === r || real.startsWith(r + sep);
+	});
+	if (!inside)
+		return `${root} is not inside a dir the run_command sandbox denies (read and write); the git dirs that carry the forge token must be`;
+	const st = statSync(real);
+	if (typeof process.getuid === "function" && st.uid !== process.getuid())
+		return `${root} is not owned by the daemon's user`;
+	return null;
+}
+
 export function forgeCallConfig(
 	cfg: Pick<VesselWorkConfig, "forgeUrl" | "tokenFile" | "keysDir">,
 	/** The exact URL this call talks to: the clone URL. */
@@ -317,7 +386,7 @@ export function forgeCallConfig(
 	// The one transport this call may use: the clone URL's own (https in production,
 	// where VESSEL_FORGE_URL must be https; a local path in tests). A url.insteadOf
 	// that points elsewhere, or an ext:: or ssh URL, is refused by git itself.
-	const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase() ?? "file";
+	const scheme = cloneScheme(url);
 	const pins: Array<[string, string]> = [
 		["protocol.allow", "never"],
 		[`protocol.${scheme}.allow`, "always"],
@@ -338,39 +407,32 @@ export function forgeCallConfig(
 }
 
 /**
- * Run git with a git dir the loop chose, never one found in the tree. `forge`
- * is set only for clone, ls-remote and push, against git dirs git has just
- * written; every step that reads the model's tree runs without it. Hooks,
- * fsmonitor, system and global config are off for every call.
+/**
+ * The whole environment of a vessel git call: built, never inherited, so no *_PROXY,
+ * GIT_SSL_NO_VERIFY or other GIT_* of the daemon's reaches git.
  */
-async function git(
-	deps: WorkDeps,
-	gitDir: string | null,
-	tree: string | null,
-	args: string[],
-	/** `forge`: the URL a clone, ls-remote or push talks to; only those calls get the token. */
+export function gitEnv(
+	cfg: VesselWorkConfig,
+	place: GitPlace,
 	opts: { forge?: string; index?: string } = {},
-): Promise<{ code: number; out: string; err: string }> {
-	const { gitName, gitEmail } = deps.cfg;
-	const pre = [
-		...(gitDir ? [`--git-dir=${gitDir}`] : []),
-		...(tree ? [`--work-tree=${tree}`] : []),
-	];
+): Record<string, string> {
 	const config: Array<[string, string]> = [
 		["core.hooksPath", "/dev/null"],
 		["core.fsmonitor", "false"],
 	];
-	if (opts.forge !== undefined) config.push(...forgeCallConfig(deps.cfg, opts.forge));
+	if (opts.forge !== undefined) config.push(...forgeCallConfig(cfg, opts.forge));
 	const env: Record<string, string> = {
 		PATH: process.env.PATH ?? "/usr/bin:/bin",
-		HOME: deps.dataDir,
+		HOME: place.home,
+		GIT_CEILING_DIRECTORIES: place.ceiling,
+		GIT_ALLOW_PROTOCOL: place.scheme,
 		GIT_TERMINAL_PROMPT: "0",
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_CONFIG_GLOBAL: "/dev/null",
-		GIT_AUTHOR_NAME: gitName,
-		GIT_AUTHOR_EMAIL: gitEmail,
-		GIT_COMMITTER_NAME: gitName,
-		GIT_COMMITTER_EMAIL: gitEmail,
+		GIT_AUTHOR_NAME: cfg.gitName,
+		GIT_AUTHOR_EMAIL: cfg.gitEmail,
+		GIT_COMMITTER_NAME: cfg.gitName,
+		GIT_COMMITTER_EMAIL: cfg.gitEmail,
 		GIT_CONFIG_COUNT: String(config.length),
 		...(opts.index ? { GIT_INDEX_FILE: opts.index } : {}),
 	};
@@ -378,8 +440,32 @@ async function git(
 		env[`GIT_CONFIG_KEY_${i}`] = k;
 		env[`GIT_CONFIG_VALUE_${i}`] = v;
 	});
+	return env;
+}
+
+/**
+ * Run git with a git dir the loop chose, inside the issue's GitPlace, never one found
+ * in the tree. `forge` is set only for clone, ls-remote and push; every step that
+ * reads the model's tree runs without it. Hooks, fsmonitor, system and global config
+ * are off for every call; cwd and HOME are in the GitPlace, discovery stops there, and
+ * only the clone URL's transport is allowed.
+ */
+async function git(
+	deps: WorkDeps,
+	place: GitPlace,
+	gitDir: string | null,
+	tree: string | null,
+	args: string[],
+	/** `forge`: the URL a clone, ls-remote or push talks to; only those calls get the token. */
+	opts: { forge?: string; index?: string } = {},
+): Promise<{ code: number; out: string; err: string }> {
+	const pre = [
+		...(gitDir ? [`--git-dir=${gitDir}`] : []),
+		...(tree ? [`--work-tree=${tree}`] : []),
+	];
+	const env = gitEnv(deps.cfg, place, opts);
 	const proc = Bun.spawn(["git", ...pre, ...args], {
-		cwd: deps.dataDir,
+		cwd: place.dir,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -627,24 +713,25 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 	const comment = async (body: string) =>
 		api("POST", `/repos/${repo}/issues/${issue.number}/comments`, { body });
 	const url = deps.cloneUrl?.(issue) ?? `${cfg.forgeUrl}/${repo}.git`;
+	const place = openGitPlace(cfg, url);
 
 	try {
-		// Before the turn: clone, note the base, then remove the git dir so none exists
-		// while the model runs.
-		const pre = mkdtempSync(join(dir, "pre-"));
-		const preGit = join(pre, "git");
+		// Before the turn: clone with the git dir in the GitPlace (only the work tree lands
+		// in the model's dir), note the base, then remove the git dir and the pointer.
+		const preGit = join(place.dir, "pre.git");
 		const cl = await git(
 			deps,
+			place,
 			null,
 			null,
 			["clone", "--depth", "1", "--separate-git-dir", preGit, url, tree],
 			{ forge: url },
 		);
 		if (cl.code !== 0) return { kind: "error", reason: `clone failed: ${cl.err}` };
-		const base = (await git(deps, preGit, null, ["rev-parse", "HEAD"])).out;
+		const base = (await git(deps, place, preGit, null, ["rev-parse", "HEAD"])).out;
 		const baseBranch =
-			(await git(deps, preGit, null, ["symbolic-ref", "--short", "HEAD"])).out || "main";
-		rmSync(pre, { recursive: true, force: true });
+			(await git(deps, place, preGit, null, ["symbolic-ref", "--short", "HEAD"])).out || "main";
+		rmSync(preGit, { recursive: true, force: true });
 		rmSync(join(tree, ".git"), { force: true });
 
 		// When the turn starts: a fresh read of the issue, and its author must still be a writer.
@@ -667,25 +754,26 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 		const reply = turn.reply.trim().slice(0, 6000) || "(no reply)";
 		const safeReply = leaks(reply) ? "(the reply held a secret value and was not posted)" : reply;
 
-		// After the turn: a fresh git dir at a path the model could not know, written by git.
-		const post = mkdtempSync(join(dir, "post-"));
-		const postGit = join(post, "git");
-		const index = join(post, "index");
+		// After the turn: a fresh bare repo in the GitPlace, which no sandboxed process can
+		// reach. The index is there too; only the work tree is the model's.
+		const postGit = join(place.dir, "post.git");
+		const index = join(place.dir, "index");
 		const pc = await git(
 			deps,
+			place,
 			null,
 			null,
 			["clone", "--bare", "--depth", "50", "--branch", baseBranch, url, postGit],
 			{ forge: url },
 		);
 		if (pc.code !== 0) return { kind: "error", reason: `clone after the turn failed: ${pc.err}` };
-		if ((await git(deps, postGit, null, ["cat-file", "-e", `${base}^{commit}`])).code !== 0)
+		if ((await git(deps, place, postGit, null, ["cat-file", "-e", `${base}^{commit}`])).code !== 0)
 			return {
 				kind: "error",
 				reason: `${baseBranch} moved too far during the turn; tried again next tick`,
 			};
 		// No token from here until ls-remote: these steps read the model's tree.
-		const local = (args: string[]) => git(deps, postGit, tree, args, { index });
+		const local = (args: string[]) => git(deps, place, postGit, tree, args, { index });
 		await local(["read-tree", base]);
 		await local(["add", "-A", "--", "."]);
 		const changed = (await local(["diff", "--cached", "--name-only", base])).out
@@ -712,15 +800,30 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			const commit = await local(["commit-tree", treeSha, "-p", base, "-m", msg]);
 			if (commit.code !== 0) return { kind: "error", reason: `commit failed: ${commit.err}` };
 			// A branch that already exists is never moved, not even by a fast-forward.
-			const existing = await git(deps, postGit, null, ["ls-remote", url, `refs/heads/${branch}`], {
-				forge: url,
-			});
+			// ls-remote needs no repo: no git dir at all, cwd in the GitPlace.
+			const existing = await git(
+				deps,
+				place,
+				null,
+				null,
+				["ls-remote", url, `refs/heads/${branch}`],
+				{
+					forge: url,
+				},
+			);
 			const push =
 				existing.code !== 0 || existing.out !== ""
 					? { code: 1, err: existing.code !== 0 ? existing.err : "branch already exists" }
-					: await git(deps, postGit, null, ["push", url, `${commit.out}:refs/heads/${branch}`], {
-							forge: url,
-						});
+					: await git(
+							deps,
+							place,
+							postGit,
+							null,
+							["push", url, `${commit.out}:refs/heads/${branch}`],
+							{
+								forge: url,
+							},
+						);
 			if (push.code !== 0) {
 				await comment(
 					`Vessel ${cfg.code}: could not push ${branch} (${push.err || "rejected"}); it is never overwritten.\n\n${safeReply}`,
@@ -748,6 +851,7 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 		};
 	} finally {
 		if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+		rmSync(place.dir, { recursive: true, force: true });
 	}
 }
 
@@ -759,8 +863,8 @@ export async function vesselWorkTick(deps: WorkDeps): Promise<WorkOutcome | null
 
 /** run_command's OS sandbox as this daemon applies it. */
 export type SandboxStatus =
-	| { applied: true; mechanism: string }
-	| { applied: false; reason: string };
+	/** `deniedDirs`: the dirs the applied profile denies read and write (keys/, secrets/). */
+	{ applied: true; mechanism: string; deniedDirs: string[] } | { applied: false; reason: string };
 
 /**
  * Required AND applied, the founder cell's rule (cell-mode.ts bootCell): <data>/keys/
@@ -773,9 +877,12 @@ export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 	if (sb.securityEnvSnapshot().values.EIGHT_SEATBELT !== "require")
 		return { applied: false, reason: "EIGHT_SEATBELT=require is not set for this daemon" };
 	const status = sb.runCommandSandboxStatus();
-	return status.applied
-		? { applied: true, mechanism: status.mechanism }
-		: { applied: false, reason: status.reason };
+	if (!status.applied) return { applied: false, reason: status.reason };
+	const readDenied = new Set<string>(sb.READ_DENIED_DATA_DIRS);
+	const deniedDirs = sb
+		.protectedRunCommandPaths()
+		.dirs.filter((d) => readDenied.has(d.split(sep).pop() ?? ""));
+	return { applied: true, mechanism: status.mechanism, deniedDirs };
 }
 
 /**
@@ -807,6 +914,11 @@ export async function bootVesselWork(opts: {
 		log(
 			`[vessel-work] not started: run_command OS sandbox is not applied (${opts.sandbox.reason}); without it a command can read <data>/keys/`,
 		);
+		return null;
+	}
+	const refusal = gitRootRefusal(vesselGitRoot(cfg), opts.sandbox.deniedDirs);
+	if (refusal) {
+		log(`[vessel-work] not started: ${refusal}`);
 		return null;
 	}
 	log(`[vessel-work] run_command OS sandbox applied: ${opts.sandbox.mechanism}`);
