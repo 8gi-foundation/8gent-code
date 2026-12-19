@@ -84,11 +84,17 @@ describe("HeaderBar", () => {
 	});
 
 	test("brand pill width matches the rendered pill", () => {
-		// "│ 8gent Code v0.17.3 │ The Infinite Gentleman │" is 47 cells: no
-		// stray full stop between the product name and the version.
-		expect(brandPillWidth("0.17.3", null)).toBe(47);
-		// Compact: "│ 8gent Code v0.17.3 │".
+		// "│ 8gent Code v0.17.3 │" is 22 cells. The pill names the product and
+		// the version only; the tagline repeated the mode on every frame (#433).
+		expect(brandPillWidth("0.17.3", null)).toBe(22);
 		expect(brandPillWidth("0.17.3", null, true)).toBe(22);
+	});
+
+	test("the wide pill does not repeat The Infinite Gentleman on every frame (#433)", () => {
+		const out = stripVTControlCharacters(renderToString(<HeaderBar {...live} width={160} />, { columns: 160 }));
+		expect(out).toContain("8gent Code");
+		expect(out).not.toContain("Gentleman");
+		expect(out).not.toContain("The Infinite");
 	});
 
 	test("the pill reads 8gent Code v0.17.3, with no stray full stop", () => {

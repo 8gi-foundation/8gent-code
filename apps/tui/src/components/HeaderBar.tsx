@@ -62,7 +62,6 @@ const ASK_CHIP = "ASK";
 /** Running without asking is the one permission mode that earns a header chip (#3174). */
 const INFINITE_CHIP = "INFINITE";
 const MIC_CHIP = "● MIC";
-const BRAND_TAGLINE = " The Infinite Gentleman";
 
 interface HeaderBarProps {
 	updateAvailable?: { latest: string; current: string } | null;
@@ -105,7 +104,6 @@ export function brandPillWidth(
 	const text =
 		"8gent Code" +
 		(version ? ` v${version}` : "") +
-		(compact ? "" : " │" + BRAND_TAGLINE) +
 		(updateAvailable ? `  │ ↑ v${updateAvailable.latest}` : "");
 	return cellWidth(text) + BORDER_AND_PADDING;
 }
@@ -311,14 +309,6 @@ function BrandPill({
 					<Text color={ui.muted}>v{version}</Text>
 				</>
 			) : null}
-			{compact ? null : (
-				<>
-					<Text color={ui.dim}> </Text>
-					<Text color={ui.dim}>│</Text>
-					<Text color={ui.muted}> The Infinite </Text>
-					<Text color={ui.teal}>Gentleman</Text>
-				</>
-			)}
 			{updateAvailable ? (
 				<>
 					<Text color={ui.dim}>  │ </Text>
