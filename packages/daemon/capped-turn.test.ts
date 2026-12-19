@@ -14,6 +14,16 @@ import {
 import type { CellGate } from "./cell-mode";
 import { type CronJob, setAgentPromptRunner, startCron, stopCron } from "./cron";
 import { bus } from "./events";
+import type { SandboxStatus } from "./vessel-work";
+
+/** A sandbox that passes the unattended-turn rule, and a host that is not root. */
+const OK: SandboxStatus = {
+	applied: true,
+	mechanism: "seatbelt",
+	deniedDirs: [],
+	pidIsolated: true,
+};
+const HOST = { uid: 1000, platform: "darwin" as NodeJS.Platform };
 
 /** A pool that records what reached it and charges a fixed token count per turn. */
 function fakePool(tokensPerTurn = 100) {
@@ -116,8 +126,8 @@ test("a gate that throws is a stop", async () => {
 
 test("cron runner: off unless EIGHT_CRON_RUN=1; on without a cap it refuses every job", async () => {
 	const { pool, calls } = fakePool();
-	expect(cronRunnerFromEnv({}, pool, null, null)).toBeNull();
-	const refusing = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, null, null);
+	expect(cronRunnerFromEnv({}, pool, null, OK, HOST)).toBeNull();
+	const refusing = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, null, OK, HOST);
 	expect(refusing).not.toBeNull();
 	const r = await refusing!({ id: "j", payload: "p" } as CronJob);
 	expect(r).toEqual({ status: "error", reason: NO_CAP_MESSAGE });
@@ -127,11 +137,51 @@ test("cron runner: off unless EIGHT_CRON_RUN=1; on without a cap it refuses ever
 test("cron runner: without run_command's OS sandbox it refuses every job, cap or not", async () => {
 	const { pool, calls } = fakePool();
 	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
-	const runner = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, "bwrap not installed");
+	const runner = cronRunnerFromEnv(
+		{ EIGHT_CRON_RUN: "1" },
+		pool,
+		gate,
+		{ applied: false, reason: "bwrap not installed" },
+		HOST,
+	);
 	const r = await runner!({ id: "j", payload: "p" } as CronJob);
 	expect(r.status).toBe("error");
 	expect((r as { reason: string }).reason).toContain("bwrap not installed");
 	expect(calls).toEqual([]);
+});
+
+test("8SO on PR 73: cron refuses as root, and on Linux without bwrap's own PID namespace (mount-only host)", async () => {
+	const { pool, calls } = fakePool();
+	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
+	const bwrap = { applied: true as const, mechanism: "bwrap", deniedDirs: [], pidIsolated: true };
+	const mountOnly = {
+		...bwrap,
+		pidIsolated: false,
+		isolationReason: "bwrap runs without --unshare-pid --proc /proc",
+	};
+	const job = { id: "j", payload: "p" } as CronJob;
+	const reason = async (sandbox: SandboxStatus, uid: number, platform: NodeJS.Platform) => {
+		const runner = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, sandbox, {
+			uid,
+			platform,
+		});
+		const r = await (runner as NonNullable<typeof runner>)(job);
+		return r.status === "error" ? r.reason : r.status;
+	};
+	// A mount-only host is "applied" since PR 73; cron must still refuse it on Linux.
+	expect(await reason(mountOnly, 1000, "linux")).toContain("not in its own PID namespace");
+	expect(await reason(mountOnly, 1000, "linux")).toContain("no unattended turn");
+	// Root, on any platform.
+	expect(await reason(bwrap, 0, "linux")).toContain("runs as root (uid 0)");
+	expect(await reason({ ...bwrap, mechanism: "seatbelt" }, 0, "darwin")).toContain("uid 0");
+	// Seatbelt claimed on Linux is not bwrap: refused.
+	expect(await reason({ ...bwrap, mechanism: "seatbelt" }, 1000, "linux")).toContain(
+		"PID namespace",
+	);
+	expect(calls).toEqual([]);
+	// Isolated bwrap as a normal user: the turn runs.
+	expect(await reason(bwrap, 1000, "linux")).toBe("ran");
+	expect(calls).toEqual(["p"]);
 });
 
 function agentJob(): CronJob {
@@ -151,7 +201,7 @@ function agentJob(): CronJob {
 test("a due agent-prompt job really runs one turn, not `queued: true`", async () => {
 	const { pool, calls } = fakePool();
 	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
-	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, null));
+	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, OK, HOST));
 	const results: unknown[] = [];
 	bus.on("tool:result", (e) => {
 		if (e.tool === "cron:agent-prompt") results.push(e.output);
@@ -170,7 +220,7 @@ test("a capped cron job makes no model call and is not a failure", async () => {
 	const day = new Date().toISOString().slice(0, 10);
 	fs.writeFileSync(officerLedgerPath(root), JSON.stringify({ day, tokens: 5000 }));
 	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
-	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, null));
+	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, OK, HOST));
 	fs.writeFileSync(path.join(root, "cron.json"), JSON.stringify([agentJob()]));
 	await startCron();
 	expect(calls).toEqual([]);

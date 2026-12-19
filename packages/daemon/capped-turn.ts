@@ -26,6 +26,7 @@ import type { AgentPool, SessionOverrides } from "./agent-pool";
 import { type CellGate, CellMeter } from "./cell-mode";
 import type { AgentPromptRunner, CronJob } from "./cron";
 import { bus } from "./events";
+import { type SandboxStatus, unattendedRefusal } from "./vessel-work";
 
 type Env = Record<string, string | undefined>;
 
@@ -108,14 +109,18 @@ export function cronRunnerFromEnv(
 	env: Env,
 	pool: TurnPool,
 	gate: CellGate | null,
-	/** Why run_command's OS sandbox is not applied, or null when it is (8SO, PR 70). */
-	sandboxRefusal: string | null,
+	/** The daemon's one sandbox read (runCommandSandboxProbe), shared with vessel work. */
+	sandbox: SandboxStatus,
+	/** For tests; the daemon's own values otherwise. */
+	opts: { uid?: number; platform?: NodeJS.Platform } = {},
 ): AgentPromptRunner | null {
 	if (env.EIGHT_CRON_RUN !== "1") return null;
 	// The cap's ledger sits in <data>/keys/, out of a command's reach only inside the
-	// sandbox: an unattended turn without it could rewrite its own cap.
+	// sandbox: an unattended turn without it could rewrite its own cap. Same rule as
+	// vessel work (8SO on PR 73): applied, not root, and on Linux a PID namespace.
+	const sandboxRefusal = unattendedRefusal(sandbox, opts);
 	if (sandboxRefusal !== null) {
-		const why = `run_command OS sandbox is not applied (${sandboxRefusal}): no unattended turn`;
+		const why = `${sandboxRefusal}: no unattended turn`;
 		return async () => ({ status: "error", reason: why });
 	}
 	if (!gate) {

@@ -26,10 +26,12 @@ import {
 	RunCommandSandboxRequired,
 	buildBwrapArgs,
 	buildRunCommandProfile,
+	bwrapArgsForStatus,
 	canApplySeatbelt,
 	caseInsensitivePathRegex,
 	dotenvDeclaredKeys,
 	isTestMode,
+	linuxBwrapStatus,
 	onRunCommandUnsandboxed,
 	protectedRunCommandPaths,
 	refreshSecurityEnvForTests,
@@ -531,6 +533,28 @@ describe.skipIf(process.platform === "win32")("wrapping", () => {
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}
+	});
+
+	test("8SO after PR 71: a host with a mount namespace but no PID namespace keeps bwrap, mount-only", () => {
+		// Both namespaces: the full args.
+		expect(linuxBwrapStatus(() => true)).toEqual({ applied: true, mechanism: "bwrap" });
+		// Mount only: still applied, flagged, never "cannot" (the regression 8SO found).
+		const seen: string[][] = [];
+		const status = linuxBwrapStatus((a) => {
+			seen.push(a);
+			return !a.includes("--unshare-pid");
+		});
+		expect(status).toEqual({ applied: true, mechanism: "bwrap", withoutPidNamespace: true });
+		expect(seen[0]).toContain("--unshare-pid");
+		expect(seen[1]).toEqual(["--dev-bind", "/", "/"]);
+		// Neither: no bwrap.
+		expect(linuxBwrapStatus(() => false)).toEqual({
+			applied: false,
+			reason: "bwrap cannot create a namespace here",
+		});
+		const p = { roots: [], files: [], dirs: [] };
+		expect(bwrapArgsForStatus({ withoutPidNamespace: true }, p)).toEqual(["--dev-bind", "/", "/"]);
+		expect(bwrapArgsForStatus({}, p)).toEqual(buildBwrapArgs(p));
 	});
 
 	test("8SO on PR 71 (#72): bwrap gives every command its own PID namespace and a fresh /proc, mounted over /", () => {

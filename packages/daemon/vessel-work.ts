@@ -46,7 +46,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { mcpServerPids } from "../mcp/transport";
 import type { TurnResult } from "./capped-turn";
 
@@ -885,9 +885,11 @@ export type SandboxStatus =
  */
 /**
  * Why run_command's bwrap does not isolate this daemon's /proc, or null (8SO on PR 71).
- * Two checks: the args carry --unshare-pid and --proc /proc, and, live, a command run
- * through the real wrapper cannot open a canary in a denied dir by the path
- * /proc/<daemon pid>/root/<dir>/<canary>, which is how it would read past the tmpfs.
+ * Three checks: the args carry --unshare-pid and --proc /proc; a positive control, the
+ * same wrapper opening a file it may open (beside the denied dir, through
+ * /proc/self/root), so a wrapper that runs nothing at all can never pass; and, live, the
+ * same wrapper cannot open a canary in a denied dir through /proc/<daemon pid>/root,
+ * which is how it would read past the tmpfs.
  */
 export function bwrapPidIsolation(
 	args: readonly string[],
@@ -901,13 +903,18 @@ export function bwrapPidIsolation(
 		return "bwrap runs without --unshare-pid --proc /proc";
 	for (const dir of deniedDirs) {
 		if (!existsSync(dir)) continue;
+		const control = join(dirname(dir), `.proc-control-${pid}`);
 		const canary = join(dir, `.proc-canary-${pid}`);
+		writeFileSync(control, "", { mode: 0o644 });
 		writeFileSync(canary, "", { mode: 0o600 });
 		try {
+			if (run(wrap("head", ["-c", "0", `/proc/self/root${control}`])) !== 0)
+				return `positive control failed: the sandboxed wrapper could not open ${control} through /proc/self/root, so a blocked read proves nothing`;
 			if (run(wrap("head", ["-c", "0", `/proc/${pid}/root${canary}`])) === 0)
 				return `a sandboxed command opened ${dir} through /proc/${pid}/root`;
 		} finally {
 			rmSync(canary, { force: true });
+			rmSync(control, { force: true });
 		}
 	}
 	return null;
@@ -925,8 +932,10 @@ export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 		.dirs.filter((d) => readDenied.has(d.split(sep).pop() ?? ""));
 	if (status.mechanism !== "bwrap")
 		return { applied: true, mechanism: status.mechanism, deniedDirs, pidIsolated: true };
+	// The args commands really get here: mount-only where the host has no PID namespace
+	// for bwrap, which the args check below refuses.
 	const iso = bwrapPidIsolation(
-		sb.buildBwrapArgs(),
+		sb.bwrapArgsForStatus(status),
 		deniedDirs,
 		(argv) =>
 			spawnSync(argv[0] as string, argv.slice(1), { stdio: "ignore", timeout: 10_000 }).status ?? 1,
@@ -939,6 +948,29 @@ export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 		pidIsolated: iso === null,
 		...(iso ? { isolationReason: iso } : {}),
 	};
+}
+
+/**
+ * Why no unattended turn (vessel work or a cron job) may run under this sandbox, or null.
+ * One rule for both (8SO on PR 71 and PR 73): the OS sandbox applied; the daemon not
+ * root, since the sandbox protects 8gent's paths only and a root command could replace
+ * /usr/bin/git or /bin/sh; and on Linux, bwrap in its own PID namespace with a fresh
+ * /proc, proven by runCommandSandboxProbe, or a command opens
+ * /proc/<daemon pid>/root/<data>/keys/ (the cap ledger, the forge token).
+ */
+export function unattendedRefusal(
+	sandbox: SandboxStatus,
+	opts: { uid?: number; platform?: NodeJS.Platform } = {},
+): string | null {
+	if (!sandbox.applied)
+		return `run_command OS sandbox is not applied (${sandbox.reason}); without it a command can read <data>/keys/`;
+	const uid = opts.uid ?? process.getuid?.();
+	if (uid === 0)
+		return "the daemon runs as root (uid 0); a sandboxed command could replace /usr/bin/git or /bin/sh. Run it as a non-root user";
+	const platform = opts.platform ?? process.platform;
+	if (platform === "linux" && (sandbox.mechanism !== "bwrap" || !sandbox.pidIsolated))
+		return `run_command's bwrap is not in its own PID namespace with a fresh /proc (${sandbox.isolationReason ?? sandbox.mechanism}); a command could open /proc/<daemon pid>/root/<data>/keys/`;
+	return null;
 }
 
 /**
@@ -969,26 +1001,9 @@ export async function bootVesselWork(opts: {
 		);
 		return null;
 	}
-	if (!opts.sandbox.applied) {
-		log(
-			`[vessel-work] not started: run_command OS sandbox is not applied (${opts.sandbox.reason}); without it a command can read <data>/keys/`,
-		);
-		return null;
-	}
-	// As root, a sandboxed command could replace /usr/bin/git or /bin/sh, which the steps
-	// after the turn run with the token (8SO on PR 71). The sandbox only protects 8gent's paths.
-	const uid = opts.uid ?? process.getuid?.();
-	if (uid === 0) {
-		log(
-			"[vessel-work] not started: the daemon runs as root (uid 0); a sandboxed command could replace /usr/bin/git or /bin/sh. Run it as a non-root user",
-		);
-		return null;
-	}
-	const platform = opts.platform ?? process.platform;
-	if (platform === "linux" && (opts.sandbox.mechanism !== "bwrap" || !opts.sandbox.pidIsolated)) {
-		log(
-			`[vessel-work] not started: run_command's bwrap is not in its own PID namespace with a fresh /proc (${opts.sandbox.isolationReason ?? opts.sandbox.mechanism}); a command could open /proc/<daemon pid>/root/<data>/keys/`,
-		);
+	const unsafe = unattendedRefusal(opts.sandbox, opts);
+	if (unsafe !== null || !opts.sandbox.applied) {
+		log(`[vessel-work] not started: ${unsafe}`);
 		return null;
 	}
 	const refusal = gitRootRefusal(vesselGitRoot(cfg), opts.sandbox.deniedDirs);
