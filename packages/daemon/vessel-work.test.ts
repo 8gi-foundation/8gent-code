@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { StdioTransport, mcpServerPids } from "../mcp/transport";
 import type { TurnResult } from "./capped-turn";
 import {
 	type ForgeIssue,
@@ -198,6 +199,36 @@ test("a process the model left running is killed before the steps after the turn
 	expect(killProcessesIn(path.join(root, "no-such-dir"))).toEqual([]);
 });
 
+test("the daemon's own MCP server, started mid-turn, is spared; the model's process is not", async () => {
+	let model: ReturnType<typeof Bun.spawn> | null = null;
+	const server = new StdioTransport("sh", ["-c", "exec sleep 300"]);
+	const d = deps(async (dir) => {
+		await server.start(); // the daemon starts a server lazily, mid-turn
+		model = Bun.spawn(["sh", "-c", "cd / && exec sleep 300"], {
+			cwd: dir,
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		fs.appendFileSync(path.join(dir, "README.md"), "x\n");
+	});
+	try {
+		expect((await workIssue(issue(4), d)).kind).toBe("pr");
+		const m = model as unknown as ReturnType<typeof Bun.spawn>;
+		const ended = await Promise.race([
+			m.exited.then(() => true),
+			Bun.sleep(3000).then(() => false),
+		]);
+		if (!ended) m.kill("SIGKILL");
+		expect(ended).toBe(true);
+		const [pid] = [...mcpServerPids()];
+		expect(pid).toBeGreaterThan(1);
+		expect(() => process.kill(pid as number, 0)).not.toThrow();
+		expect(server.closed).toBe(false);
+	} finally {
+		server.close();
+	}
+});
+
 test("forbidden paths: env, keys, credentials, CI workflows", () => {
 	for (const p of [
 		".env",
@@ -311,7 +342,7 @@ function deps(
 			prompts.push(prompt);
 			// The model never gets the git dir: the checkout has no .git pointer.
 			expect(fs.existsSync(path.join(dir, ".git"))).toBe(false);
-			const said = agent(dir);
+			const said = await agent(dir);
 			return {
 				status: "ran",
 				reply: typeof said === "string" ? said : "Changed README.md and read it back.",
@@ -495,7 +526,7 @@ test("the token is in no git process's env or argv; only clone, ls-remote and pu
 sub=""; for a in "$@"; do case "$a" in --*) ;; *) sub="$a"; break;; esac; done
 tok=no; { env; echo "$@"; } | grep -q '${TOKEN}' && tok=yes
 safe=no; env | grep -q '^GIT_CONFIG_VALUE_0=/dev/null' && env | grep -q '^GIT_CONFIG_VALUE_1=false' && safe=yes
-forge=no; env | grep -q '^GIT_CONFIG_KEY_.*=credential.helper$' && env | grep -q '=http.sslVerify$' && env | grep -q '=http.proxy$' && forge=yes
+forge=no; env | grep -q '^GIT_CONFIG_KEY_.*=credential.helper$' && env | grep -q '^GIT_CONFIG_KEY_.*=credential.https://git.example.test.helper$' && env | grep -q '=protocol.allow$' && env | grep -q '=http.sslVerify$' && env | grep -q '=http.proxy$' && forge=yes
 proxyenv=no; env | grep -qiE '^(https?_proxy|all_proxy|GIT_SSL_NO_VERIFY)=' && proxyenv=yes
 echo "$sub $tok $safe $forge $proxyenv" >> ${log}
 exec ${realGit} "$@"
@@ -538,17 +569,8 @@ exec ${realGit} "$@"
 	expect(lines.every(([, , , , p]) => p === "no")).toBe(true);
 });
 
-test("forge pins: helper answers with the token from the file; TLS on and proxy off, per forge URL too", () => {
-	const pins = forgeCallConfig(cfg);
-	const get = (k: string) => pins.filter(([key]) => key === k).map(([, v]) => v);
-	expect(get("http.sslVerify")).toEqual(["true"]);
-	expect(get(`http.${cfg.forgeUrl}/.sslVerify`)).toEqual(["true"]);
-	expect(get("http.proxy")).toEqual([""]);
-	expect(get(`http.${cfg.forgeUrl}/.proxy`)).toEqual([""]);
-	// The helper list is reset first, then ours: no other helper can answer.
-	expect(get("credential.helper")[0]).toBe("");
-	expect(JSON.stringify(pins)).not.toContain(TOKEN);
-	// The real path: git's own credential fill runs the helper and gets the token.
+/** The env a token-carrying git call gets: these pins as GIT_CONFIG pairs, nothing else. */
+function pinnedEnv(pins: Array<[string, string]>): NodeJS.ProcessEnv {
 	const env: Record<string, string> = {
 		PATH: process.env.PATH ?? "",
 		HOME: root,
@@ -561,15 +583,162 @@ test("forge pins: helper answers with the token from the file; TLS on and proxy 
 		env[`GIT_CONFIG_KEY_${i}`] = k;
 		env[`GIT_CONFIG_VALUE_${i}`] = v;
 	});
-	const out = execFileSync("git", ["credential", "fill"], {
-		cwd: root,
-		env: env as NodeJS.ProcessEnv,
-		input: "protocol=https\nhost=git.example.test\n\n",
-		encoding: "utf8",
+	return env as NodeJS.ProcessEnv;
+}
+
+/** `git credential fill` for one host, under these pins. */
+function fill(pins: Array<[string, string]>, host: string): string {
+	try {
+		return execFileSync("git", ["credential", "fill"], {
+			cwd: root,
+			env: pinnedEnv(pins),
+			input: `protocol=https\nhost=${host}\n\n`,
+			encoding: "utf8",
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+	} catch (e) {
+		return String((e as { stdout?: string }).stdout ?? "");
+	}
+}
+
+/** A git dir with `config` planted in it, as a hostile process could leave one. */
+function plantedGitDir(config: Array<[string, string]>): string {
+	const dir = fs.mkdtempSync(path.join(root, "planted-"));
+	execFileSync("git", ["init", "-q", "--bare", dir]);
+	for (const [k, v] of config) execFileSync("git", ["--git-dir", dir, "config", k, v]);
+	return dir;
+}
+
+/** An HTTP server that answers 401 and records every Authorization header it gets. */
+function authRecorder() {
+	const seen: string[] = [];
+	let hits = 0;
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch(req) {
+			hits++;
+			const a = req.headers.get("authorization");
+			if (a) seen.push(a);
+			return new Response("no", {
+				status: 401,
+				headers: { "www-authenticate": 'Basic realm="forge"' },
+			});
+		},
 	});
-	expect(out).toContain(`password=${TOKEN}`);
+	return {
+		url: `http://127.0.0.1:${server.port}`,
+		seen,
+		hits: () => hits,
+		stop: () => server.stop(true),
+	};
+}
+
+async function gitAsync(
+	args: string[],
+	env: NodeJS.ProcessEnv,
+): Promise<{ code: number; err: string }> {
+	const p = Bun.spawn(["git", ...args], { env, stdout: "ignore", stderr: "pipe" });
+	const err = await new Response(p.stderr).text();
+	return { code: await p.exited, err };
+}
+
+const basic = (t: string) => `Basic ${Buffer.from(`vessel:${t}`).toString("base64")}`;
+
+test("forge pins: helper answers with the token from the file; TLS on and proxy off, per forge URL too", () => {
+	const url = `${cfg.forgeUrl}/8gi-foundation/demo.git`;
+	const pins = forgeCallConfig(cfg, url);
+	const get = (k: string) => pins.filter(([key]) => key === k).map(([, v]) => v);
+	expect(get("http.sslVerify")).toEqual(["true"]);
+	expect(get(`http.${cfg.forgeUrl}/.sslVerify`)).toEqual(["true"]);
+	expect(get("http.proxy")).toEqual([""]);
+	expect(get(`http.${cfg.forgeUrl}/.proxy`)).toEqual([""]);
+	// The generic helper list is reset; no generic helper is added back.
+	expect(get("credential.helper")).toEqual([""]);
+	expect(JSON.stringify(pins)).not.toContain(TOKEN);
+	// The real path: git's own credential fill runs the helper and gets the token.
+	expect(fill(pins, "git.example.test")).toContain(`password=${TOKEN}`);
 	fs.chmodSync(cfg.tokenFile, 0o644);
-	expect(() => forgeCallConfig(cfg)).toThrow("chmod 600");
+	expect(() => forgeCallConfig(cfg, url)).toThrow("chmod 600");
+});
+
+test("8SO: the helper answers for the forge only; another host gets nothing", () => {
+	const pins = forgeCallConfig(cfg, `${cfg.forgeUrl}/8gi-foundation/demo.git`);
+	expect(fill(pins, "git.example.test")).toContain(`password=${TOKEN}`);
+	for (const host of ["evil.example", "git.example.test.evil.example", "example.test"])
+		expect(fill(pins, host)).not.toContain(TOKEN);
+});
+
+test("8SO: a url.insteadOf redirect in the repo config gets no token over the wire", async () => {
+	const forge = authRecorder();
+	const evil = authRecorder();
+	try {
+		const c = { ...cfg, forgeUrl: forge.url };
+		const url = `${forge.url}/8gi-foundation/demo.git`;
+		const env = pinnedEnv(forgeCallConfig(c, url));
+		// Control: straight to the forge, the token is sent on the 401.
+		const clean = plantedGitDir([]);
+		expect((await gitAsync(["--git-dir", clean, "ls-remote", url], env)).code).not.toBe(0);
+		expect(forge.seen).toContain(basic(TOKEN));
+		// Redirected: the push or ls-remote lands on another host, which gets no token.
+		const redirected = plantedGitDir([[`url.${evil.url}/.insteadOf`, `${forge.url}/`]]);
+		await gitAsync(["--git-dir", redirected, "ls-remote", url], env);
+		expect(evil.hits()).toBeGreaterThan(0);
+		expect(evil.seen.join("\n")).not.toContain(Buffer.from(`vessel:${TOKEN}`).toString("base64"));
+		expect(evil.seen).toEqual([]);
+	} finally {
+		forge.stop();
+		evil.stop();
+	}
+});
+
+test("8SO: pins hold against a planted repo-local http.<full repo url> override", async () => {
+	const forge = authRecorder();
+	let proxied = 0;
+	const proxy = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch() {
+			proxied++;
+			return new Response("no", { status: 502 });
+		},
+	});
+	try {
+		const c = { ...cfg, forgeUrl: forge.url };
+		const url = `${forge.url}/8gi-foundation/demo.git`;
+		const env = pinnedEnv(forgeCallConfig(c, url));
+		const planted = plantedGitDir([
+			[`http.${url}.sslVerify`, "false"],
+			[`http.${url}.proxy`, `http://127.0.0.1:${proxy.port}`],
+		]);
+		const urlmatch = (key: string) =>
+			execFileSync("git", ["--git-dir", planted, "config", "--get-urlmatch", key, url], {
+				env,
+				encoding: "utf8",
+			}).trim();
+		expect(urlmatch("http.sslVerify")).toBe("true");
+		expect(urlmatch("http.proxy")).toBe("");
+		// Over the wire: the call goes to the forge, never through the planted proxy.
+		await gitAsync(["--git-dir", planted, "ls-remote", url], env);
+		expect(forge.hits()).toBeGreaterThan(0);
+		expect(proxied).toBe(0);
+	} finally {
+		forge.stop();
+		proxy.stop(true);
+	}
+});
+
+test("8SO: only the clone URL's own transport is allowed; a redirect to file:// or ext:: is refused", async () => {
+	const bare = path.join(root, "remote.git");
+	const url = `${cfg.forgeUrl}/8gi-foundation/demo.git`;
+	const env = pinnedEnv(forgeCallConfig(cfg, url));
+	for (const target of [`file://${bare}`, `ext::sh -c touch% ${path.join(root, "pwned")}`]) {
+		const planted = plantedGitDir([[`url.${target}.insteadOf`, url]]);
+		const r = await gitAsync(["--git-dir", planted, "ls-remote", url], env);
+		expect(r.code).not.toBe(0);
+		expect(r.err).toContain("not allowed");
+	}
+	expect(fs.existsSync(path.join(root, "pwned"))).toBe(false);
 });
 
 test("the token is read from its file at each call: a rotated token is used at once", async () => {

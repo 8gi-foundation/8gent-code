@@ -46,6 +46,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { mcpServerPids } from "../mcp/transport";
 import type { TurnResult } from "./capped-turn";
 
 type Env = Record<string, string | undefined>;
@@ -307,22 +308,37 @@ function shq(s: string): string {
  */
 export function forgeCallConfig(
 	cfg: Pick<VesselWorkConfig, "forgeUrl" | "tokenFile" | "keysDir">,
+	/** The exact URL this call talks to: the clone URL. */
+	url: string,
 ): Array<[string, string]> {
 	readForgeToken(cfg); // path and mode are checked at every call, as before
 	const helper = `!f() { test "$1" = get || exit 0; printf 'username=vessel\\npassword=%s\\n' "$(cat ${shq(cfg.tokenFile)})"; }; f`;
 	const u = cfg.forgeUrl;
-	return [
+	// The one transport this call may use: the clone URL's own (https in production,
+	// where VESSEL_FORGE_URL must be https; a local path in tests). A url.insteadOf
+	// that points elsewhere, or an ext:: or ssh URL, is refused by git itself.
+	const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase() ?? "file";
+	const pins: Array<[string, string]> = [
+		["protocol.allow", "never"],
+		[`protocol.${scheme}.allow`, "always"],
+		// The helper answers for the forge only: generic list reset, then scoped to the
+		// forge URL, so another host (a redirect, an insteadOf) is never given the token.
 		["credential.helper", ""],
-		["credential.helper", helper],
+		[`credential.${u}.helper`, helper],
 		["http.sslVerify", "true"],
 		[`http.${u}/.sslVerify`, "true"],
 		["http.proxy", ""],
 		[`http.${u}/.proxy`, ""],
 	];
+	// A repo-local http.<full repo url>.* is more specific than the per-host pins and
+	// would win; pinned on the exact URL too, these come last and win the tie.
+	if (scheme === "http" || scheme === "https")
+		pins.push([`http.${url}.sslVerify`, "true"], [`http.${url}.proxy`, ""]);
+	return pins;
 }
 
 /**
- * Run git with a git dir the loop chose, never one found in the tree. `withToken`
+ * Run git with a git dir the loop chose, never one found in the tree. `forge`
  * is set only for clone, ls-remote and push, against git dirs git has just
  * written; every step that reads the model's tree runs without it. Hooks,
  * fsmonitor, system and global config are off for every call.
@@ -332,7 +348,8 @@ async function git(
 	gitDir: string | null,
 	tree: string | null,
 	args: string[],
-	opts: { withToken?: boolean; index?: string } = {},
+	/** `forge`: the URL a clone, ls-remote or push talks to; only those calls get the token. */
+	opts: { forge?: string; index?: string } = {},
 ): Promise<{ code: number; out: string; err: string }> {
 	const { gitName, gitEmail } = deps.cfg;
 	const pre = [
@@ -343,7 +360,7 @@ async function git(
 		["core.hooksPath", "/dev/null"],
 		["core.fsmonitor", "false"],
 	];
-	if (opts.withToken) config.push(...forgeCallConfig(deps.cfg));
+	if (opts.forge !== undefined) config.push(...forgeCallConfig(deps.cfg, opts.forge));
 	const env: Record<string, string> = {
 		PATH: process.env.PATH ?? "/usr/bin:/bin",
 		HOME: deps.dataDir,
@@ -476,13 +493,21 @@ export function processSnapshot(): Set<string> {
  * process group, or descends from it, or has its cwd in `dir`. A process that
  * changed directory is still caught; one that called setsid and double-forked out
  * of the tree is not (no cgroup here), which is why no git call that follows holds
- * the token in its environment. Collateral: a process another session of this
- * daemon started during the turn is killed too. Returns the pids killed.
+ * the token in its environment.
+ *
+ * Never killed: the daemon's own helpers that it started mid-turn for its own use,
+ * recognised by pid from the registry their starter keeps (today the MCP stdio
+ * transport, `mcpServerPids`, which a server joins at spawn and leaves at exit).
+ * Only those pids are spared, not what they spawn: a server's child doing a tool
+ * call for the model is a turn process. Helpers started at boot were alive before
+ * the turn and are never candidates. Collateral: a short-lived child of another
+ * daemon session started during the turn. Returns the pids killed.
  */
 export function killTurnProcesses(
 	before: Set<string>,
 	dir: string,
 	self: number = process.pid,
+	own: ReadonlySet<number> = mcpServerPids(),
 ): number[] {
 	const rows = processTable();
 	const me = rows.find((r) => r.pid === self);
@@ -496,6 +521,7 @@ export function killTurnProcesses(
 	const found = rows.filter(
 		(r) =>
 			!before.has(procKey(r)) &&
+			!own.has(r.pid) &&
 			(inTree.has(r.pid) ||
 				descends(r.pid) ||
 				(me !== undefined && r.pgid === me.pgid) ||
@@ -612,7 +638,7 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			null,
 			null,
 			["clone", "--depth", "1", "--separate-git-dir", preGit, url, tree],
-			{ withToken: true },
+			{ forge: url },
 		);
 		if (cl.code !== 0) return { kind: "error", reason: `clone failed: ${cl.err}` };
 		const base = (await git(deps, preGit, null, ["rev-parse", "HEAD"])).out;
@@ -650,7 +676,7 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			null,
 			null,
 			["clone", "--bare", "--depth", "50", "--branch", baseBranch, url, postGit],
-			{ withToken: true },
+			{ forge: url },
 		);
 		if (pc.code !== 0) return { kind: "error", reason: `clone after the turn failed: ${pc.err}` };
 		if ((await git(deps, postGit, null, ["cat-file", "-e", `${base}^{commit}`])).code !== 0)
@@ -687,13 +713,13 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			if (commit.code !== 0) return { kind: "error", reason: `commit failed: ${commit.err}` };
 			// A branch that already exists is never moved, not even by a fast-forward.
 			const existing = await git(deps, postGit, null, ["ls-remote", url, `refs/heads/${branch}`], {
-				withToken: true,
+				forge: url,
 			});
 			const push =
 				existing.code !== 0 || existing.out !== ""
 					? { code: 1, err: existing.code !== 0 ? existing.err : "branch already exists" }
 					: await git(deps, postGit, null, ["push", url, `${commit.out}:refs/heads/${branch}`], {
-							withToken: true,
+							forge: url,
 						});
 			if (push.code !== 0) {
 				await comment(
