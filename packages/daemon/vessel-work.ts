@@ -951,6 +951,29 @@ export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 }
 
 /**
+ * Why no unattended turn (vessel work or a cron job) may run under this sandbox, or null.
+ * One rule for both (8SO on PR 71 and PR 73): the OS sandbox applied; the daemon not
+ * root, since the sandbox protects 8gent's paths only and a root command could replace
+ * /usr/bin/git or /bin/sh; and on Linux, bwrap in its own PID namespace with a fresh
+ * /proc, proven by runCommandSandboxProbe, or a command opens
+ * /proc/<daemon pid>/root/<data>/keys/ (the cap ledger, the forge token).
+ */
+export function unattendedRefusal(
+	sandbox: SandboxStatus,
+	opts: { uid?: number; platform?: NodeJS.Platform } = {},
+): string | null {
+	if (!sandbox.applied)
+		return `run_command OS sandbox is not applied (${sandbox.reason}); without it a command can read <data>/keys/`;
+	const uid = opts.uid ?? process.getuid?.();
+	if (uid === 0)
+		return "the daemon runs as root (uid 0); a sandboxed command could replace /usr/bin/git or /bin/sh. Run it as a non-root user";
+	const platform = opts.platform ?? process.platform;
+	if (platform === "linux" && (sandbox.mechanism !== "bwrap" || !sandbox.pidIsolated))
+		return `run_command's bwrap is not in its own PID namespace with a fresh /proc (${sandbox.isolationReason ?? sandbox.mechanism}); a command could open /proc/<daemon pid>/root/<data>/keys/`;
+	return null;
+}
+
+/**
  * Start the loop only when it can run safely: a valid config, a daily cap, and the
  * OS sandbox required and applied. Otherwise one log line says why, and null.
  */
@@ -978,26 +1001,9 @@ export async function bootVesselWork(opts: {
 		);
 		return null;
 	}
-	if (!opts.sandbox.applied) {
-		log(
-			`[vessel-work] not started: run_command OS sandbox is not applied (${opts.sandbox.reason}); without it a command can read <data>/keys/`,
-		);
-		return null;
-	}
-	// As root, a sandboxed command could replace /usr/bin/git or /bin/sh, which the steps
-	// after the turn run with the token (8SO on PR 71). The sandbox only protects 8gent's paths.
-	const uid = opts.uid ?? process.getuid?.();
-	if (uid === 0) {
-		log(
-			"[vessel-work] not started: the daemon runs as root (uid 0); a sandboxed command could replace /usr/bin/git or /bin/sh. Run it as a non-root user",
-		);
-		return null;
-	}
-	const platform = opts.platform ?? process.platform;
-	if (platform === "linux" && (opts.sandbox.mechanism !== "bwrap" || !opts.sandbox.pidIsolated)) {
-		log(
-			`[vessel-work] not started: run_command's bwrap is not in its own PID namespace with a fresh /proc (${opts.sandbox.isolationReason ?? opts.sandbox.mechanism}); a command could open /proc/<daemon pid>/root/<data>/keys/`,
-		);
+	const unsafe = unattendedRefusal(opts.sandbox, opts);
+	if (unsafe !== null || !opts.sandbox.applied) {
+		log(`[vessel-work] not started: ${unsafe}`);
 		return null;
 	}
 	const refusal = gitRootRefusal(vesselGitRoot(cfg), opts.sandbox.deniedDirs);

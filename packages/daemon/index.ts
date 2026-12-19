@@ -505,16 +505,15 @@ export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
 			DATA_DIR,
 			process.env.VESSEL_CODE || "officer",
 		);
-		// One sandbox read for both: required AND applied, as bootCell does (8SO, PR 70).
+		// One sandbox read for both: required AND applied (8SO, PR 70), PID-isolated on Linux.
 		const unattended = process.env.EIGHT_CRON_RUN === "1" || process.env.EIGHT_VESSEL_WORK === "1";
 		const sandbox: SandboxStatus = unattended
 			? await runCommandSandboxProbe().catch(
 					(err): SandboxStatus => ({ applied: false, reason: String(err).slice(0, 120) }),
 				)
 			: { applied: false, reason: "not probed" };
-		setAgentPromptRunner(
-			cronRunnerFromEnv(process.env, pool, officerGate, sandbox.applied ? null : sandbox.reason),
-		);
+		// The same gate as vessel work: applied, not root, a PID namespace on Linux (8SO, PR 73).
+		setAgentPromptRunner(cronRunnerFromEnv(process.env, pool, officerGate, sandbox));
 		const p = pool;
 		stopVesselWork = await bootVesselWork({
 			env: process.env,
