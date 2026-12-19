@@ -91,6 +91,16 @@ describe("HeaderBar", () => {
 		expect(brandPillWidth("0.17.3", null, true)).toBe(22);
 	});
 
+	test("the main screen pill never repeats the persona line, at any width (#433)", () => {
+		// The tab tag and the footer already name the mode; the pill carries
+		// the product and the version only, even on a wide terminal.
+		for (const width of [80, 100, 120, 160, 200]) {
+			const out = stripVTControlCharacters(renderToString(<HeaderBar {...live} width={width} />, { columns: width }));
+			expect(out).not.toContain("Infinite Gentleman");
+			expect(out).toContain("8gent Code v0.17.3");
+		}
+	});
+
 	test("the pill reads 8gent Code v0.17.3, with no stray full stop", () => {
 		type El = React.ReactElement<{ children?: React.ReactNode }>;
 		const texts: string[] = [];
