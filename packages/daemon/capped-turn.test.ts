@@ -116,11 +116,21 @@ test("a gate that throws is a stop", async () => {
 
 test("cron runner: off unless EIGHT_CRON_RUN=1; on without a cap it refuses every job", async () => {
 	const { pool, calls } = fakePool();
-	expect(cronRunnerFromEnv({}, pool, null)).toBeNull();
-	const refusing = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, null);
+	expect(cronRunnerFromEnv({}, pool, null, null)).toBeNull();
+	const refusing = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, null, null);
 	expect(refusing).not.toBeNull();
 	const r = await refusing!({ id: "j", payload: "p" } as CronJob);
 	expect(r).toEqual({ status: "error", reason: NO_CAP_MESSAGE });
+	expect(calls).toEqual([]);
+});
+
+test("cron runner: without run_command's OS sandbox it refuses every job, cap or not", async () => {
+	const { pool, calls } = fakePool();
+	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
+	const runner = cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, "bwrap not installed");
+	const r = await runner!({ id: "j", payload: "p" } as CronJob);
+	expect(r.status).toBe("error");
+	expect((r as { reason: string }).reason).toContain("bwrap not installed");
 	expect(calls).toEqual([]);
 });
 
@@ -141,7 +151,7 @@ function agentJob(): CronJob {
 test("a due agent-prompt job really runs one turn, not `queued: true`", async () => {
 	const { pool, calls } = fakePool();
 	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
-	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate));
+	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, null));
 	const results: unknown[] = [];
 	bus.on("tool:result", (e) => {
 		if (e.tool === "cron:agent-prompt") results.push(e.output);
@@ -160,7 +170,7 @@ test("a capped cron job makes no model call and is not a failure", async () => {
 	const day = new Date().toISOString().slice(0, 10);
 	fs.writeFileSync(officerLedgerPath(root), JSON.stringify({ day, tokens: 5000 }));
 	const gate = officerGateFromEnv({ DAILY_TOKEN_CAP: "1000" }, root, "8to");
-	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate));
+	setAgentPromptRunner(cronRunnerFromEnv({ EIGHT_CRON_RUN: "1" }, pool, gate, null));
 	fs.writeFileSync(path.join(root, "cron.json"), JSON.stringify([agentJob()]));
 	await startCron();
 	expect(calls).toEqual([]);

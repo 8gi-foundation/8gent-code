@@ -9,6 +9,8 @@
  *
  * No cap, no run: EIGHT_CRON_RUN=1 without a valid DAILY_TOKEN_CAP gives a runner
  * that refuses every job, so an unattended vessel can never spend without a limit.
+ * Likewise without run_command's OS sandbox required and applied, since the cap's
+ * ledger is protected only inside it.
  *
  * The cap is the founder cell's own gate (CellMeter, cell-mode.ts): a ledger on
  * the volume under <data>/keys/, fail closed. The charge is the agent's measured
@@ -106,8 +108,16 @@ export function cronRunnerFromEnv(
 	env: Env,
 	pool: TurnPool,
 	gate: CellGate | null,
+	/** Why run_command's OS sandbox is not applied, or null when it is (8SO, PR 70). */
+	sandboxRefusal: string | null,
 ): AgentPromptRunner | null {
 	if (env.EIGHT_CRON_RUN !== "1") return null;
+	// The cap's ledger sits in <data>/keys/, out of a command's reach only inside the
+	// sandbox: an unattended turn without it could rewrite its own cap.
+	if (sandboxRefusal !== null) {
+		const why = `run_command OS sandbox is not applied (${sandboxRefusal}): no unattended turn`;
+		return async () => ({ status: "error", reason: why });
+	}
 	if (!gate) {
 		const why = (readDailyTokenCap(env) as { error?: string }).error ?? NO_CAP_MESSAGE;
 		return async () => ({ status: "error", reason: why });

@@ -65,7 +65,12 @@ import {
 	settleInterruptedToolCalls,
 } from "./session-journal";
 import type { DaemonChannel } from "./types";
-import { readVesselWorkConfig, startVesselWork } from "./vessel-work";
+import {
+	type SandboxStatus,
+	bootVesselWork,
+	runCommandSandboxProbe,
+	startVesselWork,
+} from "./vessel-work";
 import { startWakeRouter } from "./wake-wiring";
 
 // EIGHT_DAEMON_PORT is a test-only override (default unchanged) so an
@@ -500,30 +505,37 @@ export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
 			DATA_DIR,
 			process.env.VESSEL_CODE || "officer",
 		);
-		setAgentPromptRunner(cronRunnerFromEnv(process.env, pool, officerGate));
-		const work = readVesselWorkConfig(process.env, DATA_DIR);
-		if (work && "error" in work) {
-			console.error(`[vessel-work] not started: ${work.error}`);
-		} else if (work && !officerGate) {
-			console.error(
-				"[vessel-work] not started: DAILY_TOKEN_CAP must be a whole number above zero: no cap, no run",
-			);
-		} else if (work && officerGate) {
-			const p = pool;
-			stopVesselWork = startVesselWork({
-				cfg: work,
-				dataDir: DATA_DIR,
-				runTurn: (prompt, workingDirectory, maxTurns) =>
-					runCappedTurn({
-						pool: p,
-						gate: officerGate,
-						prompt,
-						sessionId: `work_${work.code}_${Date.now().toString(36)}`,
-						channel: "api",
-						overrides: { workingDirectory, maxTurns },
-					}),
-			});
-		}
+		// One sandbox read for both: required AND applied, as bootCell does (8SO, PR 70).
+		const unattended = process.env.EIGHT_CRON_RUN === "1" || process.env.EIGHT_VESSEL_WORK === "1";
+		const sandbox: SandboxStatus = unattended
+			? await runCommandSandboxProbe().catch(
+					(err): SandboxStatus => ({ applied: false, reason: String(err).slice(0, 120) }),
+				)
+			: { applied: false, reason: "not probed" };
+		setAgentPromptRunner(
+			cronRunnerFromEnv(process.env, pool, officerGate, sandbox.applied ? null : sandbox.reason),
+		);
+		const p = pool;
+		stopVesselWork = await bootVesselWork({
+			env: process.env,
+			dataDir: DATA_DIR,
+			hasCap: officerGate !== null,
+			sandbox,
+			start: (work) =>
+				startVesselWork({
+					cfg: work,
+					dataDir: DATA_DIR,
+					runTurn: (prompt, workingDirectory, maxTurns) =>
+						runCappedTurn({
+							pool: p,
+							gate: officerGate as NonNullable<typeof officerGate>,
+							prompt,
+							sessionId: `work_${work.code}_${Date.now().toString(36)}`,
+							channel: "api",
+							overrides: { workingDirectory, maxTurns },
+						}),
+				}),
+		});
 	}
 
 	// Start cron scheduler

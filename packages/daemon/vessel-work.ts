@@ -32,16 +32,20 @@
  * inside the vessel's daily cap (capped-turn.ts).
  */
 
+import { spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
+	readlinkSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { TurnResult } from "./capped-turn";
 
 type Env = Record<string, string | undefined>;
@@ -52,6 +56,8 @@ export interface VesselWorkConfig {
 	owner: string;
 	/** The forge token's file, under <data>/keys/. Read at each call, never held in env. */
 	tokenFile: string;
+	/** <data>/keys: the only place the token file may sit (8SO, PR 70). */
+	keysDir: string;
 	/** Logins trusted without asking the forge (lower case). */
 	trustedAuthors: string[];
 	intervalMs: number;
@@ -91,8 +97,9 @@ export function readVesselWorkConfig(
 			error:
 				"VESSEL_FORGE_TOKEN must not be in the environment: put it in <data>/keys/forge-token (mode 0600)",
 		};
+	const keysDir = join(dataDir, "keys");
 	const tokenFile = env.VESSEL_FORGE_TOKEN_FILE?.trim() || forgeTokenPath(dataDir);
-	const tokenProblem = checkTokenFile(tokenFile);
+	const tokenProblem = checkTokenFile(tokenFile, keysDir);
 	if (tokenProblem) return { error: tokenProblem };
 	const forgeUrl = (env.VESSEL_FORGE_URL ?? "https://git.8gi.org").trim().replace(/\/+$/, "");
 	if (!/^https:\/\/[^/]+$/.test(forgeUrl))
@@ -104,6 +111,7 @@ export function readVesselWorkConfig(
 		forgeUrl,
 		owner: (env.VESSEL_FORGE_OWNER ?? "8gi-foundation").trim(),
 		tokenFile,
+		keysDir,
 		trustedAuthors: (env.VESSEL_TRUSTED_AUTHORS ?? "")
 			.split(",")
 			.map((s) => s.trim().toLowerCase())
@@ -120,8 +128,24 @@ export function forgeTokenPath(dataDir: string): string {
 	return join(dataDir, "keys", "forge-token");
 }
 
-/** Why the token file cannot be used, or null. Group or other access is refused. */
-function checkTokenFile(file: string): string | null {
+/** Whether `p`, symlinks resolved, sits inside `dir`. */
+function insideDir(p: string, dir: string): boolean {
+	try {
+		const rel = relative(realpathSync(dir), realpathSync(p));
+		return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Why the token file cannot be used, or null. It must sit in <data>/keys/ (the
+ * one dir run_command's OS sandbox hides from the model; a symlink out of it is
+ * resolved and refused) and be readable by its owner only.
+ */
+function checkTokenFile(file: string, keysDir: string): string | null {
+	if (!existsSync(file)) return `the forge token file ${file} is missing`;
+	if (!insideDir(file, keysDir)) return `the forge token file must sit in ${keysDir}`;
 	try {
 		const st = statSync(file);
 		if (!st.isFile()) return `${file} is not a file`;
@@ -133,8 +157,8 @@ function checkTokenFile(file: string): string | null {
 }
 
 /** The token, read at the moment it is needed. Throws rather than send a bad one. */
-export function readForgeToken(cfg: Pick<VesselWorkConfig, "tokenFile">): string {
-	const problem = checkTokenFile(cfg.tokenFile);
+export function readForgeToken(cfg: Pick<VesselWorkConfig, "tokenFile" | "keysDir">): string {
+	const problem = checkTokenFile(cfg.tokenFile, cfg.keysDir);
 	if (problem) throw new Error(problem);
 	const token = readFileSync(cfg.tokenFile, "utf8").trim();
 	if (!token) throw new Error("the forge token file is empty");
@@ -372,6 +396,51 @@ async function recheckIssue(
 	return { ok: now };
 }
 
+/**
+ * Kill every process whose working directory is inside `dir`: what the model left
+ * running (a background job, a `&`) must not outlive its turn into the steps that
+ * follow it. Linux reads /proc/<pid>/cwd; macOS asks lsof. A process that changed
+ * directory out of the tree is not found: this narrows the window, the fresh git
+ * dir and the tokenless steps are what close it. Returns the pids killed.
+ */
+export function killProcessesIn(dir: string, self: number = process.pid): number[] {
+	let root: string;
+	try {
+		root = realpathSync(dir);
+	} catch {
+		return [];
+	}
+	const inside = (cwd: string) => cwd === root || cwd.startsWith(root + sep);
+	const found: number[] = [];
+	if (process.platform === "linux") {
+		for (const e of readdirSync("/proc")) {
+			if (!/^\d+$/.test(e)) continue;
+			try {
+				if (inside(readlinkSync(`/proc/${e}/cwd`))) found.push(Number(e));
+			} catch {}
+		}
+	} else if (process.platform === "darwin") {
+		const r = spawnSync("lsof", ["-a", "-d", "cwd", "-F", "pn"], {
+			encoding: "utf8",
+			timeout: 10_000,
+		});
+		let pid = 0;
+		for (const line of (r.stdout ?? "").split("\n")) {
+			if (line.startsWith("p")) pid = Number(line.slice(1));
+			else if (line.startsWith("n") && pid && inside(line.slice(1))) found.push(pid);
+		}
+	}
+	const killed: number[] = [];
+	for (const pid of new Set(found)) {
+		if (pid === self || pid <= 1) continue;
+		try {
+			process.kill(pid, "SIGKILL");
+			killed.push(pid);
+		} catch {}
+	}
+	return killed;
+}
+
 export function workPrompt(issue: ForgeIssue, code: string, baseBranch: string): string {
 	return [
 		`You are vessel ${code}, working forge issue ${issueKey(issue)}.`,
@@ -445,6 +514,10 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			return { kind: "skipped", why: fresh.why };
 		}
 		const turn = await deps.runTurn(workPrompt(fresh.ok, cfg.code, baseBranch), tree, cfg.maxTurns);
+		// Nothing the model started keeps running into the steps below.
+		const killed = killProcessesIn(tree);
+		if (killed.length > 0)
+			log(`[vessel-work] ${issueKey(issue)}: killed ${killed.length} leftover process(es)`);
 		if (turn.status === "capped") return { kind: "capped", reason: turn.reason };
 		// A failed turn (no model, an agent error) posts nothing and is tried again next tick,
 		// inside the daily cap. Only an answer is recorded.
@@ -540,6 +613,62 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 export async function vesselWorkTick(deps: WorkDeps): Promise<WorkOutcome | null> {
 	const issue = pickIssue(await listLabelledIssues(deps), deps.cfg, readWorkState(deps.dataDir));
 	return issue ? workIssue(issue, deps) : null;
+}
+
+/** run_command's OS sandbox as this daemon applies it. */
+export type SandboxStatus =
+	| { applied: true; mechanism: string }
+	| { applied: false; reason: string };
+
+/**
+ * Required AND applied, the founder cell's rule (cell-mode.ts bootCell): <data>/keys/
+ * is out of a command's reach only inside run_command's OS sandbox, and with it off
+ * an unattended `cat keys/forge-token` would be auto-approved and run (8SO, PR 70).
+ * The operator sets EIGHT_SEATBELT=require; this only reads it, it never turns it on.
+ */
+export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
+	const sb = await import("../permissions/run-command-sandbox");
+	if (sb.securityEnvSnapshot().values.EIGHT_SEATBELT !== "require")
+		return { applied: false, reason: "EIGHT_SEATBELT=require is not set for this daemon" };
+	const status = sb.runCommandSandboxStatus();
+	return status.applied
+		? { applied: true, mechanism: status.mechanism }
+		: { applied: false, reason: status.reason };
+}
+
+/**
+ * Start the loop only when it can run safely: a valid config, a daily cap, and the
+ * OS sandbox required and applied. Otherwise one log line says why, and null.
+ */
+export async function bootVesselWork(opts: {
+	env: Env;
+	dataDir: string;
+	hasCap: boolean;
+	sandbox: SandboxStatus;
+	start: (cfg: VesselWorkConfig) => () => void;
+	log?: (line: string) => void;
+}): Promise<(() => void) | null> {
+	const log = opts.log ?? ((l: string) => console.error(l));
+	const cfg = readVesselWorkConfig(opts.env, opts.dataDir);
+	if (!cfg) return null;
+	if ("error" in cfg) {
+		log(`[vessel-work] not started: ${cfg.error}`);
+		return null;
+	}
+	if (!opts.hasCap) {
+		log(
+			"[vessel-work] not started: DAILY_TOKEN_CAP must be a whole number above zero: no cap, no run",
+		);
+		return null;
+	}
+	if (!opts.sandbox.applied) {
+		log(
+			`[vessel-work] not started: run_command OS sandbox is not applied (${opts.sandbox.reason}); without it a command can read <data>/keys/`,
+		);
+		return null;
+	}
+	log(`[vessel-work] run_command OS sandbox applied: ${opts.sandbox.mechanism}`);
+	return opts.start(cfg);
 }
 
 /** Start the loop: one tick per interval, never two at once. Returns a stop function. */

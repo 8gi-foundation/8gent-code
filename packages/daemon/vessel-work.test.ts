@@ -9,10 +9,13 @@ import {
 	type VesselWorkConfig,
 	type WorkDeps,
 	authorMayWrite,
+	bootVesselWork,
 	forbiddenPath,
 	forgeTokenPath,
+	killProcessesIn,
 	listLabelledIssues,
 	pickIssue,
+	readForgeToken,
 	readVesselWorkConfig,
 	readWorkState,
 	vesselWorkTick,
@@ -92,6 +95,72 @@ test("config: off by default; on only with a code and a 0600 token file, never a
 	expect(JSON.stringify(readVesselWorkConfig(on, dataDir))).not.toContain(TOKEN);
 });
 
+test("the token file must sit in <data>/keys/: another path, or a symlink out, is refused", () => {
+	const dataDir = path.join(root, "data");
+	const on = { EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "8to" };
+	const outside = path.join(root, "token-outside");
+	fs.writeFileSync(outside, TOKEN, { mode: 0o600 });
+	const r1 = readVesselWorkConfig({ ...on, VESSEL_FORGE_TOKEN_FILE: outside }, dataDir);
+	expect((r1 as { error: string }).error).toContain("must sit in");
+	const link = path.join(dataDir, "keys", "link-out");
+	fs.symlinkSync(outside, link);
+	const r2 = readVesselWorkConfig({ ...on, VESSEL_FORGE_TOKEN_FILE: link }, dataDir);
+	expect((r2 as { error: string }).error).toContain("must sit in");
+	// Checked again at each read, not only at boot.
+	expect(() => readForgeToken({ tokenFile: link, keysDir: path.join(dataDir, "keys") })).toThrow(
+		"must sit in",
+	);
+});
+
+type Sandbox = { applied: true; mechanism: string } | { applied: false; reason: string };
+
+test("vessel work starts only with run_command's OS sandbox required and applied", async () => {
+	const dataDir = path.join(root, "data");
+	const env = { EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "8to" };
+	const lines: string[] = [];
+	let started = 0;
+	const boot = (sandbox: Sandbox, hasCap = true) =>
+		bootVesselWork({
+			env,
+			dataDir,
+			hasCap,
+			sandbox,
+			log: (l) => lines.push(l),
+			start: () => {
+				started++;
+				return () => {};
+			},
+		});
+	expect(
+		await boot({ applied: false, reason: "EIGHT_SEATBELT=require is not set for this daemon" }),
+	).toBeNull();
+	expect(await boot({ applied: false, reason: "bwrap not installed" })).toBeNull();
+	expect(started).toBe(0);
+	expect(lines[0]).toContain(
+		"not started: run_command OS sandbox is not applied (EIGHT_SEATBELT=require",
+	);
+	expect(await boot({ applied: true, mechanism: "bwrap" }, false)).toBeNull();
+	expect(started).toBe(0);
+	expect(await boot({ applied: true, mechanism: "bwrap" })).not.toBeNull();
+	expect(started).toBe(1);
+	expect(lines.at(-1)).toBe("[vessel-work] run_command OS sandbox applied: bwrap");
+});
+
+test("a process the model left running is killed before the steps after the turn", async () => {
+	let child: ReturnType<typeof Bun.spawn> | null = null;
+	const d = deps((dir) => {
+		child = Bun.spawn(["sleep", "300"], { cwd: dir, stdout: "ignore", stderr: "ignore" });
+		fs.appendFileSync(path.join(dir, "README.md"), "x\n");
+	});
+	expect((await workIssue(issue(4), d)).kind).toBe("pr");
+	const c = child as unknown as ReturnType<typeof Bun.spawn>;
+	const ended = await Promise.race([c.exited.then(() => true), Bun.sleep(3000).then(() => false)]);
+	if (!ended) c.kill("SIGKILL");
+	expect(ended).toBe(true);
+	expect(c.signalCode).toBe("SIGKILL");
+	expect(killProcessesIn(path.join(root, "no-such-dir"))).toEqual([]);
+});
+
 test("forbidden paths: env, keys, credentials, CI workflows", () => {
 	for (const p of [
 		".env",
@@ -137,6 +206,7 @@ beforeEach(() => {
 		forgeUrl: "https://git.example.test",
 		owner: "8gi-foundation",
 		tokenFile: path.join(keys, "forge-token"),
+		keysDir: keys,
 		trustedAuthors: [],
 		intervalMs: 1_800_000,
 		maxTurns: 5,
