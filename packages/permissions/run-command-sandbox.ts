@@ -137,6 +137,8 @@ export const SECURITY_ENV_KEYS = [
 	"BUN_ENV",
 	// Where post_message and /telegram setup send the bot key (#4594): a .env must not move it.
 	"EIGHT_TG_API_BASE",
+	// The hooks.yaml file whose commands run on every tool call (#76): a .env must not name it.
+	"EIGHT_HOOKS_YAML",
 ] as const;
 type SecurityKey = (typeof SECURITY_ENV_KEYS)[number];
 

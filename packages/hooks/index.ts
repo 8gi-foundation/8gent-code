@@ -11,7 +11,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { killProcessTree, spawnShell } from "../core/shell";
-import { type CompatHooks, runCompatPreToolUse } from "./compat-hooks";
+import { trustedSecurityValue } from "../permissions/run-command-sandbox";
+import { type CompatHooks, compatShapeError, runCompatPreToolUse } from "./compat-hooks";
 
 // ============================================
 // Types
@@ -141,10 +142,13 @@ export interface YamlHookFireResult {
 	}>;
 }
 
-const YAML_HOOKS_PATH = path.join(
-	process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
-	"hooks.yaml",
-);
+/**
+ * The data dir that holds hooks.json and hooks.yaml. Read through the security
+ * snapshot, so a project .env cannot point it at a folder of its own (8SO F3 on #77).
+ */
+function hooksDataDir(): string {
+	return trustedSecurityValue("EIGHT_DATA_DIR") || path.join(os.homedir(), ".8gent");
+}
 
 const DEFAULT_YAML_TIMEOUT = 5000;
 
@@ -277,9 +281,7 @@ export class HookManager {
 	private compatError: string | null = null;
 
 	constructor(configPath?: string) {
-		this.configPath =
-			configPath ||
-			path.join(process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"), "hooks.json");
+		this.configPath = configPath || path.join(hooksDataDir(), "hooks.json");
 		this.config = this.loadConfig();
 		this.yamlHooks = this.loadYamlHooks();
 		this.sessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -295,8 +297,27 @@ export class HookManager {
 				const data = fs.readFileSync(this.configPath, "utf-8");
 				const parsed = JSON.parse(data);
 				// The settings.json shape: `hooks` is an object keyed by event (compat-hooks.ts).
-				if (parsed?.hooks && typeof parsed.hooks === "object" && !Array.isArray(parsed.hooks)) {
-					this.compatHooks = parsed.hooks as CompatHooks;
+				const compatShape =
+					parsed?.hooks && typeof parsed.hooks === "object" && !Array.isArray(parsed.hooks);
+				// A gate block missing its "hooks" wrapper, or a `hooks` that is neither shape (8SO F7).
+				const strayBlock =
+					!compatShape &&
+					(parsed === null ||
+						typeof parsed !== "object" ||
+						Array.isArray(parsed) ||
+						"PreToolUse" in parsed ||
+						(parsed.hooks !== undefined && !Array.isArray(parsed.hooks)));
+				if (compatShape || strayBlock) {
+					const shape = strayBlock
+						? "PreToolUse" in (parsed ?? {})
+							? 'PreToolUse is at the top level; it belongs inside "hooks"'
+							: '"hooks" is neither an array nor an object of events'
+						: compatShapeError(parsed);
+					if (shape) {
+						this.compatError = `${this.configPath} is not a well-formed gate file (${shape}), so every tool call is refused`;
+					} else {
+						this.compatHooks = parsed.hooks as CompatHooks;
+					}
 					return { hooks: [], globalTimeout: 30000, enabled: true };
 				}
 				return parsed;
@@ -319,7 +340,8 @@ export class HookManager {
 	 * Load YAML hook configs from ~/.8gent/hooks.yaml
 	 */
 	private loadYamlHooks(): YamlHookConfig[] {
-		const yamlPath = process.env.EIGHT_HOOKS_YAML || YAML_HOOKS_PATH;
+		const yamlPath =
+			trustedSecurityValue("EIGHT_HOOKS_YAML") || path.join(hooksDataDir(), "hooks.yaml");
 		try {
 			if (!fs.existsSync(yamlPath)) return [];
 			const raw = fs.readFileSync(yamlPath, "utf-8");
