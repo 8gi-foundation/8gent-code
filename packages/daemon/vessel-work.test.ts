@@ -11,6 +11,7 @@ import {
 	authorMayWrite,
 	bootVesselWork,
 	forbiddenPath,
+	forgeCallConfig,
 	forgeTokenPath,
 	killProcessesIn,
 	listLabelledIssues,
@@ -144,6 +145,42 @@ test("vessel work starts only with run_command's OS sandbox required and applied
 	expect(await boot({ applied: true, mechanism: "bwrap" })).not.toBeNull();
 	expect(started).toBe(1);
 	expect(lines.at(-1)).toBe("[vessel-work] run_command OS sandbox applied: bwrap");
+});
+
+test("survivors that left the work tree are killed too: a cd out, and an orphaned double fork", async () => {
+	const pidFile = path.join(root, "orphan.pid");
+	let moved: ReturnType<typeof Bun.spawn> | null = null;
+	const d = deps((dir) => {
+		// Moves out of the tree, then waits.
+		moved = Bun.spawn(["sh", "-c", "cd / && exec sleep 300"], {
+			cwd: dir,
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		// Leaves the tree and its parent exits: the sleep is orphaned, cwd /.
+		execFileSync("sh", ["-c", `cd / && (sleep 300 >/dev/null 2>&1 & echo $! > ${pidFile})`], {
+			cwd: dir,
+		});
+		fs.appendFileSync(path.join(dir, "README.md"), "x\n");
+	});
+	await Bun.sleep(200); // nothing yet: the turn has not run
+	expect((await workIssue(issue(4), d)).kind).toBe("pr");
+	const m = moved as unknown as ReturnType<typeof Bun.spawn>;
+	const ended = await Promise.race([m.exited.then(() => true), Bun.sleep(3000).then(() => false)]);
+	if (!ended) m.kill("SIGKILL");
+	expect(ended).toBe(true);
+	const orphan = Number(fs.readFileSync(pidFile, "utf8").trim());
+	let alive = true;
+	for (let i = 0; i < 30 && alive; i++) {
+		try {
+			process.kill(orphan, 0);
+			await Bun.sleep(100);
+		} catch {
+			alive = false;
+		}
+	}
+	if (alive) process.kill(orphan, "SIGKILL");
+	expect(alive).toBe(false);
 });
 
 test("a process the model left running is killed before the steps after the turn", async () => {
@@ -445,8 +482,9 @@ test("8SO repro: nothing the model writes runs as git config or hooks, and the t
 	expect(process.env.VESSEL_FORGE_TOKEN).toBeUndefined();
 });
 
-test("only clone, ls-remote and push carry the token; every git call runs hooks and fsmonitor off", async () => {
-	// A git on PATH that logs each call's subcommand and whether the token reached it.
+test("the token is in no git process's env or argv; only clone, ls-remote and push get the helper, TLS and no proxy", async () => {
+	// A git on PATH that logs each call: subcommand, token seen in env or argv, the
+	// hook and fsmonitor pins, and the forge pins (helper, sslVerify, empty proxy).
 	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 	const bin = path.join(root, "bin");
 	const log = path.join(root, "git-calls.log");
@@ -455,15 +493,24 @@ test("only clone, ls-remote and push carry the token; every git call runs hooks 
 		path.join(bin, "git"),
 		`#!/bin/sh
 sub=""; for a in "$@"; do case "$a" in --*) ;; *) sub="$a"; break;; esac; done
-tok=no; env | grep -q '${TOKEN}' && tok=yes
+tok=no; { env; echo "$@"; } | grep -q '${TOKEN}' && tok=yes
 safe=no; env | grep -q '^GIT_CONFIG_VALUE_0=/dev/null' && env | grep -q '^GIT_CONFIG_VALUE_1=false' && safe=yes
-echo "$sub $tok $safe" >> ${log}
+forge=no; env | grep -q '^GIT_CONFIG_KEY_.*=credential.helper$' && env | grep -q '=http.sslVerify$' && env | grep -q '=http.proxy$' && forge=yes
+proxyenv=no; env | grep -qiE '^(https?_proxy|all_proxy|GIT_SSL_NO_VERIFY)=' && proxyenv=yes
+echo "$sub $tok $safe $forge $proxyenv" >> ${log}
 exec ${realGit} "$@"
 `,
 		{ mode: 0o755 },
 	);
-	const saved = process.env.PATH;
-	process.env.PATH = `${bin}:${saved}`;
+	const saved = {
+		PATH: process.env.PATH,
+		HTTPS_PROXY: process.env.HTTPS_PROXY,
+		NV: process.env.GIT_SSL_NO_VERIFY,
+	};
+	process.env.PATH = `${bin}:${saved.PATH}`;
+	// A hostile daemon environment: none of it may reach git.
+	process.env.HTTPS_PROXY = "http://127.0.0.1:9";
+	process.env.GIT_SSL_NO_VERIFY = "1";
 	try {
 		const out = await workIssue(
 			issue(4),
@@ -471,18 +518,58 @@ exec ${realGit} "$@"
 		);
 		expect(out.kind).toBe("pr");
 	} finally {
-		process.env.PATH = saved;
+		process.env.PATH = saved.PATH;
+		if (saved.HTTPS_PROXY === undefined) delete process.env.HTTPS_PROXY;
+		else process.env.HTTPS_PROXY = saved.HTTPS_PROXY;
+		if (saved.NV === undefined) delete process.env.GIT_SSL_NO_VERIFY;
+		else process.env.GIT_SSL_NO_VERIFY = saved.NV;
 	}
 	const lines = fs
 		.readFileSync(log, "utf8")
 		.trim()
 		.split("\n")
 		.map((l) => l.split(" "));
-	const withToken = [...new Set(lines.filter(([, t]) => t === "yes").map(([s]) => s))].sort();
-	expect(withToken).toEqual(["clone", "ls-remote", "push"]);
+	expect(lines.filter(([, tok]) => tok === "yes")).toEqual([]);
+	const forgeCalls = [...new Set(lines.filter(([, , , f]) => f === "yes").map(([s]) => s))].sort();
+	expect(forgeCalls).toEqual(["clone", "ls-remote", "push"]);
 	for (const sub of ["add", "diff", "write-tree", "commit-tree", "read-tree"])
-		expect(lines.some(([s, t]) => s === sub && t === "no")).toBe(true);
+		expect(lines.some(([s, , , f]) => s === sub && f === "no")).toBe(true);
 	expect(lines.every(([, , safe]) => safe === "yes")).toBe(true);
+	expect(lines.every(([, , , , p]) => p === "no")).toBe(true);
+});
+
+test("forge pins: helper answers with the token from the file; TLS on and proxy off, per forge URL too", () => {
+	const pins = forgeCallConfig(cfg);
+	const get = (k: string) => pins.filter(([key]) => key === k).map(([, v]) => v);
+	expect(get("http.sslVerify")).toEqual(["true"]);
+	expect(get(`http.${cfg.forgeUrl}/.sslVerify`)).toEqual(["true"]);
+	expect(get("http.proxy")).toEqual([""]);
+	expect(get(`http.${cfg.forgeUrl}/.proxy`)).toEqual([""]);
+	// The helper list is reset first, then ours: no other helper can answer.
+	expect(get("credential.helper")[0]).toBe("");
+	expect(JSON.stringify(pins)).not.toContain(TOKEN);
+	// The real path: git's own credential fill runs the helper and gets the token.
+	const env: Record<string, string> = {
+		PATH: process.env.PATH ?? "",
+		HOME: root,
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_TERMINAL_PROMPT: "0",
+		GIT_CONFIG_COUNT: String(pins.length),
+	};
+	pins.forEach(([k, v], i) => {
+		env[`GIT_CONFIG_KEY_${i}`] = k;
+		env[`GIT_CONFIG_VALUE_${i}`] = v;
+	});
+	const out = execFileSync("git", ["credential", "fill"], {
+		cwd: root,
+		env: env as NodeJS.ProcessEnv,
+		input: "protocol=https\nhost=git.example.test\n\n",
+		encoding: "utf8",
+	});
+	expect(out).toContain(`password=${TOKEN}`);
+	fs.chmodSync(cfg.tokenFile, 0o644);
+	expect(() => forgeCallConfig(cfg)).toThrow("chmod 600");
 });
 
 test("the token is read from its file at each call: a rotated token is used at once", async () => {

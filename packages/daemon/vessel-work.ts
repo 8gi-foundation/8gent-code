@@ -291,10 +291,40 @@ function defaultSecretValues(): string[] {
 		.map(([, v]) => v as string);
 }
 
+/** Single-quote for sh. */
+function shq(s: string): string {
+	return `'${s.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * What a call that talks to the forge is pinned to (8SO, PR 70 follow-up). The token
+ * reaches git through a credential helper that reads the 0600 file when git asks,
+ * so it is in no process's environment or argv, and a process the model left
+ * behind cannot read it from /proc/<git>/environ. TLS is verified and no proxy is
+ * used: `http.proxy` set empty turns curl's proxy off, environment included, and
+ * the per-forge keys beat any less specific URL match. (git has no https.proxy key;
+ * no *_PROXY variable is ever passed to git, see the env below.)
+ */
+export function forgeCallConfig(
+	cfg: Pick<VesselWorkConfig, "forgeUrl" | "tokenFile" | "keysDir">,
+): Array<[string, string]> {
+	readForgeToken(cfg); // path and mode are checked at every call, as before
+	const helper = `!f() { test "$1" = get || exit 0; printf 'username=vessel\\npassword=%s\\n' "$(cat ${shq(cfg.tokenFile)})"; }; f`;
+	const u = cfg.forgeUrl;
+	return [
+		["credential.helper", ""],
+		["credential.helper", helper],
+		["http.sslVerify", "true"],
+		[`http.${u}/.sslVerify`, "true"],
+		["http.proxy", ""],
+		[`http.${u}/.proxy`, ""],
+	];
+}
+
 /**
  * Run git with a git dir the loop chose, never one found in the tree. `withToken`
  * is set only for clone, ls-remote and push, against git dirs git has just
- * written; every step that reads the model's tree runs without the token. Hooks,
+ * written; every step that reads the model's tree runs without it. Hooks,
  * fsmonitor, system and global config are off for every call.
  */
 async function git(
@@ -304,7 +334,7 @@ async function git(
 	args: string[],
 	opts: { withToken?: boolean; index?: string } = {},
 ): Promise<{ code: number; out: string; err: string }> {
-	const { forgeUrl, gitName, gitEmail } = deps.cfg;
+	const { gitName, gitEmail } = deps.cfg;
 	const pre = [
 		...(gitDir ? [`--git-dir=${gitDir}`] : []),
 		...(tree ? [`--work-tree=${tree}`] : []),
@@ -313,11 +343,7 @@ async function git(
 		["core.hooksPath", "/dev/null"],
 		["core.fsmonitor", "false"],
 	];
-	if (opts.withToken)
-		config.push([
-			`http.${forgeUrl}/.extraHeader`,
-			`Authorization: token ${readForgeToken(deps.cfg)}`,
-		]);
+	if (opts.withToken) config.push(...forgeCallConfig(deps.cfg));
 	const env: Record<string, string> = {
 		PATH: process.env.PATH ?? "/usr/bin:/bin",
 		HOME: deps.dataDir,
@@ -396,14 +422,98 @@ async function recheckIssue(
 	return { ok: now };
 }
 
+interface ProcRow {
+	pid: number;
+	ppid: number;
+	pgid: number;
+	/** Session id on Linux; 0 where the platform does not say. */
+	sid: number;
+	/** Start time, so a reused pid is never mistaken for the one in the snapshot. */
+	start: string;
+}
+
+/** Every process this user can see: /proc on Linux, ps on macOS. */
+function processTable(): ProcRow[] {
+	const rows: ProcRow[] = [];
+	if (process.platform === "linux") {
+		for (const e of readdirSync("/proc")) {
+			if (!/^\d+$/.test(e)) continue;
+			try {
+				const stat = readFileSync(`/proc/${e}/stat`, "utf8");
+				const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+				rows.push({
+					pid: Number(e),
+					ppid: Number(f[1]),
+					pgid: Number(f[2]),
+					sid: Number(f[3]),
+					start: f[19] ?? "",
+				});
+			} catch {}
+		}
+	} else if (process.platform === "darwin") {
+		const r = spawnSync("ps", ["-axo", "pid=,ppid=,pgid=,lstart="], {
+			encoding: "utf8",
+			timeout: 10_000,
+		});
+		for (const line of (r.stdout ?? "").split("\n")) {
+			const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/);
+			if (m) rows.push({ pid: +m[1], ppid: +m[2], pgid: +m[3], sid: 0, start: m[4] });
+		}
+	}
+	return rows;
+}
+
+const procKey = (r: ProcRow) => `${r.pid}:${r.start}`;
+
+/** The processes alive now, to compare against after the turn. */
+export function processSnapshot(): Set<string> {
+	return new Set(processTable().map(procKey));
+}
+
 /**
- * Kill every process whose working directory is inside `dir`: what the model left
- * running (a background job, a `&`) must not outlive its turn into the steps that
- * follow it. Linux reads /proc/<pid>/cwd; macOS asks lsof. A process that changed
- * directory out of the tree is not found: this narrows the window, the fresh git
- * dir and the tokenless steps are what close it. Returns the pids killed.
+ * Kill what the turn left running, by membership, not by where it stands: every
+ * process that was not alive before the turn and is in this daemon's session or
+ * process group, or descends from it, or has its cwd in `dir`. A process that
+ * changed directory is still caught; one that called setsid and double-forked out
+ * of the tree is not (no cgroup here), which is why no git call that follows holds
+ * the token in its environment. Collateral: a process another session of this
+ * daemon started during the turn is killed too. Returns the pids killed.
  */
-export function killProcessesIn(dir: string, self: number = process.pid): number[] {
+export function killTurnProcesses(
+	before: Set<string>,
+	dir: string,
+	self: number = process.pid,
+): number[] {
+	const rows = processTable();
+	const me = rows.find((r) => r.pid === self);
+	const parent = new Map(rows.map((r) => [r.pid, r.ppid]));
+	const descends = (pid: number) => {
+		for (let p = parent.get(pid), n = 0; p !== undefined && p > 1 && n < 64; p = parent.get(p), n++)
+			if (p === self) return true;
+		return false;
+	};
+	const inTree = new Set(cwdIn(dir));
+	const found = rows.filter(
+		(r) =>
+			!before.has(procKey(r)) &&
+			(inTree.has(r.pid) ||
+				descends(r.pid) ||
+				(me !== undefined && r.pgid === me.pgid) ||
+				(me !== undefined && me.sid !== 0 && r.sid === me.sid)),
+	);
+	const killed: number[] = [];
+	for (const { pid } of found) {
+		if (pid === self || pid <= 1) continue;
+		try {
+			process.kill(pid, "SIGKILL");
+			killed.push(pid);
+		} catch {}
+	}
+	return killed;
+}
+
+/** Pids whose working directory is inside `dir`. */
+function cwdIn(dir: string): number[] {
 	let root: string;
 	try {
 		root = realpathSync(dir);
@@ -430,8 +540,13 @@ export function killProcessesIn(dir: string, self: number = process.pid): number
 			else if (line.startsWith("n") && pid && inside(line.slice(1))) found.push(pid);
 		}
 	}
+	return found;
+}
+
+/** Kill every process whose working directory is inside `dir`. */
+export function killProcessesIn(dir: string, self: number = process.pid): number[] {
 	const killed: number[] = [];
-	for (const pid of new Set(found)) {
+	for (const pid of new Set(cwdIn(dir))) {
 		if (pid === self || pid <= 1) continue;
 		try {
 			process.kill(pid, "SIGKILL");
@@ -513,9 +628,10 @@ export async function workIssue(issue: ForgeIssue, deps: WorkDeps): Promise<Work
 			log(`[vessel-work] ${issueKey(issue)}: not worked (${fresh.why})`);
 			return { kind: "skipped", why: fresh.why };
 		}
+		const before = processSnapshot();
 		const turn = await deps.runTurn(workPrompt(fresh.ok, cfg.code, baseBranch), tree, cfg.maxTurns);
 		// Nothing the model started keeps running into the steps below.
-		const killed = killProcessesIn(tree);
+		const killed = killTurnProcesses(before, tree);
 		if (killed.length > 0)
 			log(`[vessel-work] ${issueKey(issue)}: killed ${killed.length} leftover process(es)`);
 		if (turn.status === "capped") return { kind: "capped", reason: turn.reason };
