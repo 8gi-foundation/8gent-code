@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,6 +7,8 @@ import { StdioTransport, mcpServerPids } from "../mcp/transport";
 import {
 	buildBwrapArgs,
 	buildRunCommandProfile,
+	bwrapArgsForStatus,
+	linuxBwrapStatus,
 	protectedRunCommandPaths,
 	realpathLoose,
 } from "../permissions/run-command-sandbox";
@@ -1479,13 +1481,15 @@ test("8SO: the PID isolation probe wants --unshare-pid --proc /proc and catches 
 			[keys],
 			(argv) => {
 				seen.push(argv);
-				return 1;
+				// The control opens; the canary does not.
+				return argv.join(" ").includes(".proc-control") ? 0 : 1;
 			},
 			noWrap,
 			4242,
 		),
 	).toBeNull();
-	expect(seen[0]?.join(" ")).toContain(`/proc/4242/root${keys}/.proc-canary-4242`);
+	expect(seen[0]?.join(" ")).toContain(`/proc/self/root${path.dirname(keys)}/.proc-control-4242`);
+	expect(seen[1]?.join(" ")).toContain(`/proc/4242/root${keys}/.proc-canary-4242`);
 	expect(fs.readdirSync(keys).filter((f) => f.startsWith(".proc-canary"))).toEqual([]);
 	if (process.platform !== "linux") return;
 	// Linux, live: unwrapped, the canary opens through /proc/<pid>/root (8SO's bypass) and
@@ -1519,4 +1523,76 @@ test("8SO: the daemon image (infra/hetzner/Dockerfile) runs as a non-root user",
 	expect(["root", "0", "0:0", "root:root"]).not.toContain(user);
 	// The daemon's data dir is that user's, so it can run there at all.
 	expect(lines.some((l) => l.includes(`chown -R ${user}:${user} /var/lib/8gent`))).toBe(true);
+});
+
+// ── 8SO after PR 71 merged: a positive control, and no lost bwrap on a mount-only host ──
+
+test("8SO: a wrapper that cannot run anything never passes the /proc probe (positive control)", () => {
+	const keys = path.join(root, "data", "keys");
+	const args = buildBwrapArgs({ roots: [], files: [], dirs: [keys] });
+	// The daemon's own runner: spawnSync's status, 1 when it could not start.
+	const run = (argv: string[]) =>
+		spawnSync(argv[0] as string, argv.slice(1), { stdio: "ignore" }).status ?? 1;
+	// Every command fails, so the canary read "fails" too: that alone must not pass.
+	expect(
+		bwrapPidIsolation(
+			args,
+			[keys],
+			() => 1,
+			(b, a) => [b, ...a],
+		),
+	).toContain("positive control failed");
+	// A real wrapper that runs nothing: a binary that does not exist, and one that always fails.
+	for (const broken of [
+		(b: string, a: string[]) => [path.join(root, "no-such-sandbox"), b, ...a],
+		(b: string, a: string[]) => ["false", b, ...a],
+	])
+		expect(bwrapPidIsolation(args, [keys], run, broken)).toContain("positive control failed");
+	// Neither probe file is left behind.
+	expect(fs.readdirSync(keys).filter((f) => f.startsWith(".proc-"))).toEqual([]);
+	expect(fs.readdirSync(path.dirname(keys)).filter((f) => f.startsWith(".proc-"))).toEqual([]);
+});
+
+test("8SO: on a mount-namespace-only host, commands keep bwrap without a PID namespace and vessel work refuses", async () => {
+	const keys = path.join(root, "data", "keys");
+	// The host: bwrap with --unshare-pid fails, bwrap with a mount namespace works.
+	const mountOnly = (a: string[]) => !a.includes("--unshare-pid");
+	const status = linuxBwrapStatus(mountOnly);
+	expect(status).toEqual({ applied: true, mechanism: "bwrap", withoutPidNamespace: true });
+	const args = bwrapArgsForStatus(status as { withoutPidNamespace?: true }, {
+		roots: [],
+		files: [],
+		dirs: [keys],
+	});
+	expect(args).not.toContain("--unshare-pid");
+	expect(args).toContain("--tmpfs");
+	// The vessel probe reads those args and refuses: no PID namespace, no vessel work.
+	expect(
+		bwrapPidIsolation(
+			args,
+			[keys],
+			() => 0,
+			(b, a) => [b, ...a],
+		),
+	).toContain("without --unshare-pid --proc /proc");
+	const lines: string[] = [];
+	expect(
+		await bootVesselWork({
+			env: { EIGHT_VESSEL_WORK: "1", VESSEL_CODE: "8to" },
+			dataDir: path.join(root, "data"),
+			hasCap: true,
+			sandbox: {
+				applied: true,
+				mechanism: "bwrap",
+				deniedDirs: [keys],
+				pidIsolated: false,
+				isolationReason: "bwrap runs without --unshare-pid --proc /proc",
+			},
+			uid: 1000,
+			platform: "linux",
+			log: (l) => lines.push(l),
+			start: () => () => {},
+		}),
+	).toBeNull();
+	expect(lines.at(-1)).toContain("not in its own PID namespace");
 });

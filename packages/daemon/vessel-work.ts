@@ -46,7 +46,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { mcpServerPids } from "../mcp/transport";
 import type { TurnResult } from "./capped-turn";
 
@@ -885,9 +885,11 @@ export type SandboxStatus =
  */
 /**
  * Why run_command's bwrap does not isolate this daemon's /proc, or null (8SO on PR 71).
- * Two checks: the args carry --unshare-pid and --proc /proc, and, live, a command run
- * through the real wrapper cannot open a canary in a denied dir by the path
- * /proc/<daemon pid>/root/<dir>/<canary>, which is how it would read past the tmpfs.
+ * Three checks: the args carry --unshare-pid and --proc /proc; a positive control, the
+ * same wrapper opening a file it may open (beside the denied dir, through
+ * /proc/self/root), so a wrapper that runs nothing at all can never pass; and, live, the
+ * same wrapper cannot open a canary in a denied dir through /proc/<daemon pid>/root,
+ * which is how it would read past the tmpfs.
  */
 export function bwrapPidIsolation(
 	args: readonly string[],
@@ -901,13 +903,18 @@ export function bwrapPidIsolation(
 		return "bwrap runs without --unshare-pid --proc /proc";
 	for (const dir of deniedDirs) {
 		if (!existsSync(dir)) continue;
+		const control = join(dirname(dir), `.proc-control-${pid}`);
 		const canary = join(dir, `.proc-canary-${pid}`);
+		writeFileSync(control, "", { mode: 0o644 });
 		writeFileSync(canary, "", { mode: 0o600 });
 		try {
+			if (run(wrap("head", ["-c", "0", `/proc/self/root${control}`])) !== 0)
+				return `positive control failed: the sandboxed wrapper could not open ${control} through /proc/self/root, so a blocked read proves nothing`;
 			if (run(wrap("head", ["-c", "0", `/proc/${pid}/root${canary}`])) === 0)
 				return `a sandboxed command opened ${dir} through /proc/${pid}/root`;
 		} finally {
 			rmSync(canary, { force: true });
+			rmSync(control, { force: true });
 		}
 	}
 	return null;
@@ -925,8 +932,10 @@ export async function runCommandSandboxProbe(): Promise<SandboxStatus> {
 		.dirs.filter((d) => readDenied.has(d.split(sep).pop() ?? ""));
 	if (status.mechanism !== "bwrap")
 		return { applied: true, mechanism: status.mechanism, deniedDirs, pidIsolated: true };
+	// The args commands really get here: mount-only where the host has no PID namespace
+	// for bwrap, which the args check below refuses.
 	const iso = bwrapPidIsolation(
-		sb.buildBwrapArgs(),
+		sb.bwrapArgsForStatus(status),
 		deniedDirs,
 		(argv) =>
 			spawnSync(argv[0] as string, argv.slice(1), { stdio: "ignore", timeout: 10_000 }).status ?? 1,
