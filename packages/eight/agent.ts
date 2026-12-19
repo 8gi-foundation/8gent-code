@@ -2242,6 +2242,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				// a specific port). Suffix-reconciled inside resolveTextToolEndpoint,
 				// so lmstudio (no /v1) and apfel (/v1) bases both land correctly.
 				baseUrl: this.config.baseUrl,
+				// The session's key goes only with its own runtime, never on a reroute (#3261).
+				apiKey: provider === this.config.runtime ? this.config.apiKey : undefined,
 				temperature: this.runtimeParams.temperature ?? 0.2,
 				signal,
 				// Same ceiling as withTurnTimeout below, so one wall-clock limit bounds
@@ -2430,6 +2432,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 						provider: effectiveProvider,
 						model: quickModel,
 						baseUrl: this.config.baseUrl,
+						apiKey: effectiveProvider === this.config.runtime ? this.config.apiKey : undefined,
 						temperature: this.runtimeParams.temperature ?? 0.2,
 						signal: laneSignal,
 						timeoutMs,
