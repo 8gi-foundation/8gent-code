@@ -9,6 +9,7 @@
  *
  *   ~/.8gent/{hooks.yaml,hooks.json,settings.json,browser-control.token}
  *   ~/.8gent/{extensions,prompts,packages,browser-profiles}/
+ *   ~/.8gent/{hooks,gate-cwd}/ (the gate scripts hooks.json runs, and where they run)
  *   ~/.8gent/{audit/,audit.jsonl,permissions-audit.jsonl}
  *   ~/.8gent/{sessions,logs,checkpoints}/, daemon.log, approvals-audit.jsonl
  *   ~/.8gent/{policies.yaml,policy-checksum,mcp.json,.env,keys.env,bin/}
@@ -115,6 +116,10 @@ export const PROTECTED_DATA_DIRS = [
 	"secrets",
 	// A file or a directory: a subpath rule covers both.
 	"policy-checksum",
+	// The gate scripts hooks.json runs and the empty dir they run from (8SO N2 on #77):
+	// a gate the gated session can rewrite, or a bunfig.toml planted where it runs, is no gate.
+	"hooks",
+	"gate-cwd",
 ] as const;
 
 // ============================================

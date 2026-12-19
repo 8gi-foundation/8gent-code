@@ -5,6 +5,46 @@
 matching 8gent tool call, with the same stdin JSON (`tool_name`, `tool_input`, `cwd`)
 and the same exit 2 refusal. Code: `packages/hooks/compat-hooks.ts`.
 
+With no `hooks.json`, `"hooks": []`, or no `PreToolUse` entry, none of this runs and
+8gent Code behaves as it did before.
+
+## Default deny
+
+Once `hooks.json` lists a `PreToolUse` entry, a tool runs only if the adapter knows
+what a gate should see for it. Every other tool refuses with
+`<tool> has no gate mapping yet, so it is refused while gate hooks are configured`,
+whatever registry it came from (the ToolExecutor switch, the term tools, the native
+AI SDK tools, an extension, an MCP path added later).
+
+A tool is allowed through to the gates when it is either:
+
+- **mapped** to the gate tool that judges it (see Tool names below), or
+- **on `KEEP_OWN_NAME`**, which has a stated criterion at the top of the list: the
+  tool cannot run a command, write a file by path, push or merge, call an arbitrary
+  external tool, or drive another program's input.
+
+**Refused under compat until each gets its own mapping PR, test and 8SO read:**
+
+- `term_*` and `write_terminal`: they type into a long-lived PTY, where a command can
+  arrive in pieces, as escape sequences or as a heredoc. A gate cannot judge that
+  stream reliably.
+- `merge_agent_work`, `make_pdf`, `generate_sprite`, `write_notes`, `self_*`.
+- `mcp_call_tool` (an MCP server can run anything).
+- The desktop and browser drivers: `desktop_type`, `desktop_press`, `desktop_act`,
+  `desktop_click`, `desktop_scroll`, `desktop_drag`, `desktop_hover`,
+  `desktop_clipboard`, `desktop_quit_app`, `run_computer_task`, `browser_task`,
+  `browser_open`.
+- `deck_theme` (writes files by path) and `enable_infinite_mode` (starts its own loop).
+- `eyes_*`, `handeyes_*`, `travel_*`, `message_agent`, `check_agents`,
+  `suggest_spawn`, `read_terminal`, `list_terminals`, `propose_skill_creation`.
+- **Extension (plug) tools**: their names cannot be listed ahead of time, so they
+  refuse until a plug can declare a mapping.
+
+`compat-hooks.test.ts` enumerates the union of the ToolExecutor switch case labels,
+`getTermToolDefs()` names and `Object.keys(agentTools)` from `packages/ai/tools.ts`, and
+asserts that every name is mapped, on `KEEP_OWN_NAME`, or refused. It cannot see tools
+that are not in those three registries; default deny is what refuses those.
+
 ## Where it differs from Claude Code
 
 This adapter exists only to enforce, so it refuses wherever a gate does not clearly allow:
@@ -14,21 +54,40 @@ This adapter exists only to enforce, so it refuses wherever a gate does not clea
 - **A signal or a timeout refuses.** On timeout the gate's whole process group is killed.
 - **`permissionDecision: "ask"` refuses.** No one is here to ask; unattended means no.
   `continue: false` refuses too.
-- **A missing script refuses**, including `$CLAUDE_PROJECT_DIR/...`, relative paths,
-  scripts with no extension and the target of `bun run <file>`.
+- **A missing script refuses**, including scripts with no extension and the target of
+  `bun run <file>`.
 - **A malformed file refuses every call**: a `PreToolUse` that is not an array, an
   entry that is not `{matcher?: string, hooks: [{type?: "command", command: string}]}`,
-  or a gate block at the top level without the `hooks` wrapper.
+  a `matcher` that does not compile as a regex, an event key that is `PreToolUse` in
+  another case (`preToolUse`), or a gate block at the top level without the `hooks`
+  wrapper.
 
-## Where a gate runs
+## Gate integrity
 
-- **cwd is the home directory, never the project.** Bun reads `bunfig.toml` and `.env`
-  from the cwd, so a project could otherwise preload code into every gate. Relative
-  script paths in `hooks.json` resolve against the home directory. The project
-  directory reaches the gate as `cwd` in the stdin JSON and as `CLAUDE_PROJECT_DIR`.
+A gate the gated session can rewrite is no gate. So:
+
+- **Gate scripts live in `~/.8gent/hooks/`.** Copy them there; do not point at
+  `~/.claude/hooks/` or the project. At load, a command whose script resolves (by real
+  path, so symlinks count) outside `~/.8gent/hooks/` makes every call refuse. So does a
+  `$CLAUDE_PROJECT_DIR/...` script, a relative script path, an interpreter given by
+  path (`/opt/homebrew/bin/bun`: name it bare, `bun`), and a script path behind any
+  other `$VAR`.
+- **Gates run from `~/.8gent/gate-cwd/`**, an empty directory created on first use.
+  Never from the project or from `$HOME`, where Bun would load a planted `bunfig.toml`
+  or `.env`. If that directory is not empty, every call refuses.
+- **run_command's sandbox cannot write either directory**: `hooks` and `gate-cwd` are in
+  `PROTECTED_DATA_DIRS` (`packages/permissions/run-command-sandbox.ts`), next to
+  `hooks.json`.
+- **The model's file writers cannot target them.** `write_file`, `edit_file` and every
+  writer mapped to `Write`/`Edit`/`NotebookEdit` refuse a target in `~/.8gent/hooks/`,
+  in the gate cwd, or `hooks.json` itself, in the adapter, whatever the user's Write
+  gate says.
 - **The env has every key a project `.env` declared removed** (the #4615 rule).
 - **Gates must not take policy from `CLAUDE_PROJECT_DIR`.** It is the session's working
   directory, which may be an untrusted clone. Load policy from your own home only.
+
+When `EIGHT_DATA_DIR` is set (trusted), read `~/.8gent` above as that data dir: the
+gate root and gate cwd sit next to the `hooks.json` that is read.
 
 ## Which file is read
 
@@ -42,10 +101,9 @@ before any loop moves to cells.
 
 ## Tool names
 
-8gent tools reach gates under the name a gate matches on: `run_command`, `powershell`
+Mapped tools reach gates under the name a gate matches on: `run_command`, `powershell`
 and `background_start` as `Bash`; `git_*`, `gh_*`, `vercel_deploy` and `vercel_set_env`
 as `Bash` with the command they run; `spawn_agent` as `Agent`, and as `Bash` too when
 `runtime` is `"shell"`; file writers as `Write`/`Edit`/`NotebookEdit`; file readers as
-`Read`; `search_files`/`list_files` as `Grep`/`Glob`. Every other tool keeps its own name
-and is listed, with why, in `KEEP_OWN_NAME`. A new tool with neither fails the tests.
-MCP tools are not yet named `mcp__<server>__<tool>`.
+`Read`; `search_files`/`list_files` as `Grep`/`Glob`. Tools on `KEEP_OWN_NAME` keep
+their own name. MCP tools are not yet named `mcp__<server>__<tool>`.

@@ -12,7 +12,14 @@ import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { killProcessTree, spawnShell } from "../core/shell";
 import { trustedSecurityValue } from "../permissions/run-command-sandbox";
-import { type CompatHooks, compatShapeError, runCompatPreToolUse } from "./compat-hooks";
+import {
+	type CompatHooks,
+	compatShapeError,
+	gateCwdFor,
+	gateRootFor,
+	gateScriptsOutside,
+	runCompatPreToolUse,
+} from "./compat-hooks";
 
 // ============================================
 // Types
@@ -316,7 +323,14 @@ export class HookManager {
 					if (shape) {
 						this.compatError = `${this.configPath} is not a well-formed gate file (${shape}), so every tool call is refused`;
 					} else {
-						this.compatHooks = parsed.hooks as CompatHooks;
+						// A gate script the gated session could write is no gate (8SO N2).
+						const dir = path.dirname(this.configPath);
+						const outside = gateScriptsOutside(parsed.hooks, gateRootFor(dir), gateCwdFor(dir));
+						if (outside.length > 0) {
+							this.compatError = `${this.configPath} runs gate scripts outside ${gateRootFor(dir)} (${outside.join(", ")}), so every tool call is refused. Copy the gate scripts into ${gateRootFor(dir)}`;
+						} else {
+							this.compatHooks = parsed.hooks as CompatHooks;
+						}
 					}
 					return { hooks: [], globalTimeout: 30000, enabled: true };
 				}
@@ -398,12 +412,20 @@ export class HookManager {
 	async fire(event: YamlHookEvent, payload: Record<string, unknown>): Promise<YamlHookFireResult> {
 		if (event === "PreToolUse" && (this.compatHooks || this.compatError)) {
 			if (this.compatError) return { blocked: true, reason: this.compatError, hookResults: [] };
-			const gate = await runCompatPreToolUse(this.compatHooks as CompatHooks, {
-				tool: payload.tool as string | undefined,
-				args: payload.args as Record<string, unknown> | undefined,
-				sessionId: payload.sessionId as string | undefined,
-				workingDirectory: this.directoryFor(payload.workingDirectory),
-			});
+			const gate = await runCompatPreToolUse(
+				this.compatHooks as CompatHooks,
+				{
+					tool: payload.tool as string | undefined,
+					args: payload.args as Record<string, unknown> | undefined,
+					sessionId: payload.sessionId as string | undefined,
+					workingDirectory: this.directoryFor(payload.workingDirectory),
+				},
+				{
+					gateRoot: gateRootFor(path.dirname(this.configPath)),
+					gateCwd: gateCwdFor(path.dirname(this.configPath)),
+					configPath: this.configPath,
+				},
+			);
 			if (gate.blocked) return { blocked: true, reason: gate.reason, hookResults: [] };
 		}
 		const toolName = payload.tool as string | undefined;

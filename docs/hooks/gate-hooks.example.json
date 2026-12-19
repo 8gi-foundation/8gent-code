@@ -1,5 +1,5 @@
 {
-	"_note": "Example only, not installed. Copy to ~/.8gent/hooks.json only after 8SO passes. The hooks block is the settings.json shape: paste the PreToolUse block from ~/.claude/settings.json on the machine whose gates you want, so matchers and commands are identical. Matchers for agent-gate (Agent|Bash) and rule-gate (Bash) match the MacBook settings.json as of 19 Dec 2026; the other guards there are listed by their own paths in that file. A listed script that does not exist refuses every matching call.",
+	"_note": "Example only, not installed. Copy to ~/.8gent/hooks.json only after 8SO passes and the real-gate MacBook run shows each gate exits 0 or 2 on an 8gent payload. The hooks block is the settings.json shape, with the same matchers as ~/.claude/settings.json on the machine whose gates you want (agent-gate Agent|Bash and rule-gate Bash match the MacBook as of 19 Dec 2026). Every gate script must be COPIED into ~/.8gent/hooks/, which run_command cannot write: a script anywhere else (~/.claude/hooks/, the project, a relative path) makes every tool call refuse. Name the interpreter bare (bun, sh). A listed script that does not exist refuses every matching call. With any entry here, a tool with no gate mapping refuses.",
 	"hooks": {
 		"PreToolUse": [
 			{
@@ -29,7 +29,7 @@
 					},
 					{
 						"type": "command",
-						"command": "bun run ~/.claude/hooks/security-validator.ts"
+						"command": "bun run ~/.8gent/hooks/security-validator.ts"
 					}
 				]
 			}

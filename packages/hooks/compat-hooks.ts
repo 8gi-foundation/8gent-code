@@ -12,10 +12,16 @@
  * a timeout, a missing script, a malformed file, and a JSON "ask" (no one is
  * here to ask: unattended means no).
  *
- * Gates run from the home directory with the project's .env keys removed, so
- * nothing in the project (bunfig.toml preload, .env) runs before or inside a
- * gate (8SO F1 on #77). The project directory reaches the gate only as `cwd`
- * in the stdin JSON and as CLAUDE_PROJECT_DIR.
+ * Default deny (8GO ruling b on #77): once hooks.json lists a PreToolUse entry,
+ * a tool name that is neither mapped below nor on KEEP_OWN_NAME refuses, from
+ * whatever registry it came. With no gate file, nothing here runs.
+ *
+ * Gate integrity (8SO N2 on #77): gate scripts must live in <data dir>/hooks/,
+ * gates run from the empty <data dir>/gate-cwd/, both of which run_command's
+ * sandbox cannot write, and the model's file writers may not target either or
+ * hooks.json. The project's .env keys are removed from the gate env (8SO F1).
+ * The project directory reaches the gate only as `cwd` in the stdin JSON and
+ * as CLAUDE_PROJECT_DIR.
  */
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -143,13 +149,25 @@ const NOTEBOOK_MODE: Readonly<Record<string, string>> = {
 };
 
 /**
- * Tools reviewed and left under their own name: they run no shell command,
- * write no file by path and push nothing, or are gated another way. A tool in
- * the ToolExecutor switch that is in neither this list nor a mapping fails
- * compat-hooks.test.ts, so a new tool cannot skip the gates silently.
+ * Tools that reach gates under their own name.
+ *
+ * CRITERION (8GO ruling b on #77). A tool may be on this list only if it
+ * cannot: run a command; write a file by path; push or merge; call an
+ * arbitrary external tool; or drive another program's input (type, press,
+ * click, paste, open a URL, quit it). Anything that can do one of those is
+ * mapped to the gate tool that judges it, or is refused under compat until it
+ * is. Never add a tool here to make a refusal go away.
+ *
+ * Re-checked against the criterion in fix round 2, and taken off: mcp_call_tool
+ * (an MCP server can run anything), desktop_type, desktop_press, desktop_act,
+ * run_computer_task, browser_task (each can type into a terminal), desktop_click,
+ * desktop_scroll, desktop_drag, desktop_hover, desktop_clipboard,
+ * desktop_quit_app, browser_open (each drives another program), deck_theme
+ * (writes the deck and a css file by path) and enable_infinite_mode (starts
+ * its own run loop in the background).
  */
 export const KEEP_OWN_NAME: ReadonlySet<string> = new Set([
-	// Code reading and planning.
+	// Code reading and planning. update_plan only reads the plan file.
 	"get_outline",
 	"get_symbol",
 	"search_symbols",
@@ -163,7 +181,7 @@ export const KEEP_OWN_NAME: ReadonlySet<string> = new Set([
 	"lsp_diagnostics",
 	"compare_layout",
 	"screen_locate",
-	// Messages: their own policy gate and the person, inside the tool.
+	// Messages to a fixed destination: their own policy gate and the person, inside the tool.
 	"post_message",
 	"message_boardroom",
 	"check_agent",
@@ -179,37 +197,46 @@ export const KEEP_OWN_NAME: ReadonlySet<string> = new Set([
 	// Each item takes the gate on its own (agent.ts setItemGate).
 	"batch",
 	"run_batch",
-	// MCP names wait for an MCP gate (8SO F9).
+	// Lists tools only; the servers it starts come from the protected mcp.json.
 	"mcp_list_tools",
-	"mcp_call_tool",
 	"background_status",
 	"background_output",
 	"background_wait",
+	// A name lookup in the skill folders; nothing runs.
 	"use_skill",
 	"suggest_design",
-	"deck_theme",
 	"query_design_system",
-	"enable_infinite_mode",
+	// The memory store, not a file by path.
 	"remember",
 	"recall",
-	// Desktop and browser control: no Bash or Write equivalent a gate could judge.
-	"desktop_click",
-	"desktop_type",
-	"desktop_press",
-	"desktop_scroll",
-	"desktop_drag",
-	"desktop_hover",
+	// Desktop and browser reads.
 	"desktop_windows",
-	"desktop_clipboard",
 	"desktop_processes",
-	"desktop_quit_app",
 	"desktop_suggest_quit",
 	"desktop_safe_list",
-	"run_computer_task",
-	"desktop_act",
-	"browser_open",
 	"browser_state",
-	"browser_task",
+]);
+
+/**
+ * Refused under compat until each gets its own mapping PR, test and 8SO read
+ * (8GO ruling b on #77). Default deny refuses them already: this list is what
+ * the tests hold, so none of them is ever mapped or kept by accident. term_*
+ * and write_terminal type into a long-lived PTY a gate cannot judge reliably.
+ */
+export const REFUSED_UNDER_COMPAT: ReadonlySet<string> = new Set([
+	"term_spawn",
+	"term_send",
+	"term_read",
+	"term_list",
+	"term_kill",
+	"write_terminal",
+	"merge_agent_work",
+	"make_pdf",
+	"generate_sprite",
+	"write_notes",
+	"self_tune",
+	"self_append_context",
+	"self_inspect",
 ]);
 
 /** Every tool with a mapping to a gate name. */
@@ -227,17 +254,34 @@ export function compatMappedTools(): string[] {
 
 const abs = (p: string, cwd: string) => (path.isAbsolute(p) ? p : path.resolve(cwd, p));
 
+/** The refusal for a tool with no gate mapping (default deny, 8GO ruling b on #77). */
+export function noGateMapping(tool: string): string {
+	return `${tool} has no gate mapping yet, so it is refused while gate hooks are configured in hooks.json`;
+}
+
+/** What gates see for one tool call, or why the call refuses before any gate runs. */
+export type CompatMapping = { calls: CompatToolCall[] } | { refused: string };
+
 /**
  * The calls a gate sees for one 8gent tool call. Usually one; spawn_agent with
  * runtime "shell" is both a spawn (Agent) and a command (Bash), and film_craft
- * one Write per file it writes. Unknown tools keep their own name.
+ * one Write per file it writes. A tool that is neither mapped nor on
+ * KEEP_OWN_NAME refuses.
  */
 export function toCompatToolCalls(
 	tool: string,
 	args: Record<string, unknown> | undefined,
 	cwd: string,
-): CompatToolCall[] {
-	const a = args ?? {};
+): CompatMapping {
+	const calls = mapToolCall(tool, args ?? {}, cwd);
+	return calls ? { calls } : { refused: noGateMapping(tool) };
+}
+
+function mapToolCall(
+	tool: string,
+	a: Record<string, unknown>,
+	cwd: string,
+): CompatToolCall[] | null {
 	const shell = SHELL_EQUIVALENT[tool];
 	if (shell) return [{ tool_name: "Bash", tool_input: { command: shell(a) } }];
 	const out = OUT_DEFAULTS[tool];
@@ -267,14 +311,15 @@ export function toCompatToolCalls(
 			tool_input: { file_path: abs(t, cwd) },
 		}));
 	}
-	if (
-		(tool === "desktop_screenshot" || tool === "browser_screenshot") &&
-		typeof a.path === "string" &&
-		a.path
-	) {
-		return [{ tool_name: "Write", tool_input: { file_path: abs(a.path, cwd) } }];
+	if (tool === "desktop_screenshot" || tool === "browser_screenshot") {
+		// With a path it writes that file; without one it only reads the screen.
+		if (typeof a.path === "string" && a.path)
+			return [{ tool_name: "Write", tool_input: { file_path: abs(a.path, cwd) } }];
+		return [{ tool_name: tool, tool_input: { ...a } }];
 	}
-	const tool_name = COMPAT_TOOL_NAMES[tool] ?? tool;
+	// Default deny: a name nobody has classified refuses, whatever registry it came from.
+	const tool_name = COMPAT_TOOL_NAMES[tool] ?? (KEEP_OWN_NAME.has(tool) ? tool : undefined);
+	if (tool_name === undefined) return null;
 	const fields = FIELD_NAMES[tool_name] ?? {};
 	const tool_input: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(a)) tool_input[fields[key] ?? key] = value;
@@ -291,15 +336,6 @@ export function toCompatToolCalls(
 		calls.push({ tool_name: "Bash", tool_input: { command: str(a.task) } });
 	}
 	return calls;
-}
-
-/** The first call a gate sees for a tool call (see toCompatToolCalls). */
-export function toCompatToolCall(
-	tool: string,
-	args: Record<string, unknown> | undefined,
-	cwd: string,
-): CompatToolCall {
-	return toCompatToolCalls(tool, args, cwd)[0] ?? { tool_name: tool, tool_input: {} };
 }
 
 /** Empty or "*" matches every tool; otherwise an anchored regex ("Edit|Write"), else exact. */
@@ -323,6 +359,11 @@ export function compatShapeError(parsed: unknown): string | null {
 	const file = parsed as Record<string, unknown>;
 	if ("PreToolUse" in file) return 'PreToolUse is at the top level; it belongs inside "hooks"';
 	const hooks = file.hooks as Record<string, unknown>;
+	// "preToolUse" would be ignored, and that gate would never run (8SO N3).
+	for (const key of Object.keys(hooks)) {
+		if (key !== "PreToolUse" && key.toLowerCase() === "pretooluse")
+			return `hooks.${key} is not PreToolUse (the event name is case-sensitive)`;
+	}
 	const pre = hooks.PreToolUse;
 	if (pre === undefined) return null;
 	if (!Array.isArray(pre)) return "hooks.PreToolUse is not an array";
@@ -333,6 +374,14 @@ export function compatShapeError(parsed: unknown): string | null {
 		const g = group as Record<string, unknown>;
 		if (g.matcher !== undefined && typeof g.matcher !== "string")
 			return `${at}.matcher is not a string`;
+		// A matcher that does not compile would fall back to an exact match and ungate silently (8SO N3).
+		if (typeof g.matcher === "string" && g.matcher !== "" && g.matcher !== "*") {
+			try {
+				new RegExp(`^(?:${g.matcher})$`);
+			} catch {
+				return `${at}.matcher ${JSON.stringify(g.matcher)} is not a valid regex`;
+			}
+		}
 		if (!Array.isArray(g.hooks)) return `${at}.hooks is not an array`;
 		for (const [j, hook] of g.hooks.entries()) {
 			const h = hook as Record<string, unknown> | null;
@@ -353,18 +402,20 @@ const SCRIPT_EXT = /\.(?:[cm]?[jt]s|sh|bash|py)$/;
 const PATH_WORD = /^[\w@%+:,.~/-]+$/;
 
 /**
- * Script paths a command names that do not exist (8SO F6). Expands ~, $HOME and
- * $CLAUDE_PROJECT_DIR; checks absolute and relative paths (relative to `cwd`,
- * where the gate runs), scripts with no extension, and the target of
+ * The script paths a command names, resolved, plus script-like words it could
+ * not resolve (a `$VAR` other than HOME and CLAUDE_PROJECT_DIR). Expands ~,
+ * $HOME and $CLAUDE_PROJECT_DIR; finds absolute and relative paths (relative
+ * to `cwd`, where the gate runs), a program given by path, and the target of
  * `bun <file>` / `bun run <file>`.
  */
-export function missingScripts(
+function commandScripts(
 	command: string,
-	opts: { projectDir?: string; cwd?: string } = {},
-): string[] {
+	opts: { projectDir?: string; cwd?: string },
+): { paths: string[]; unresolved: string[] } {
 	const home = os.homedir();
 	const cwd = opts.cwd ?? home;
-	const missing: string[] = [];
+	const paths: string[] = [];
+	const unresolved: string[] = [];
 	const words = command.split(/\s+/).filter(Boolean);
 	for (const [i, raw] of words.entries()) {
 		let token = raw.replace(/^["']|["']$/g, "").replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, home);
@@ -373,20 +424,97 @@ export function missingScripts(
 				/^(?:\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})(?=\/|$)/,
 				opts.projectDir,
 			);
-		if (!PATH_WORD.test(token) || token.startsWith("-")) continue;
 		const prev = words[i - 1];
-		if (token === "run" && /(?:^|\/)bun$/.test(prev ?? "")) continue;
 		const bunTarget =
 			/(?:^|\/)bun$/.test(prev ?? "") ||
 			(prev === "run" && /(?:^|\/)bun$/.test(words[i - 2] ?? ""));
+		if (!PATH_WORD.test(token) || token.startsWith("-")) {
+			// A script behind a variable we cannot expand: where it points is unknown.
+			if (token.includes("$") && (SCRIPT_EXT.test(token) || bunTarget || i === 0))
+				unresolved.push(token);
+			continue;
+		}
+		if (token === "run" && /(?:^|\/)bun$/.test(prev ?? "")) continue;
 		// A script by extension anywhere; with none, only as the program itself or bun's target.
 		const program = i === 0 && token.includes("/");
 		if (!bunTarget && !program && !SCRIPT_EXT.test(token)) continue;
-		const file = path.resolve(cwd, token);
-		if (!fs.existsSync(file)) missing.push(file);
+		paths.push(path.resolve(cwd, token));
 	}
-	return missing;
+	return { paths, unresolved };
 }
+
+/** Script paths a command names that do not exist (8SO F6). See commandScripts. */
+export function missingScripts(
+	command: string,
+	opts: { projectDir?: string; cwd?: string } = {},
+): string[] {
+	return commandScripts(command, opts).paths.filter((f) => !fs.existsSync(f));
+}
+
+/** A path with its symlinks resolved, as far as it exists. */
+function realish(p: string): string {
+	const rest: string[] = [];
+	let at = path.resolve(p);
+	for (;;) {
+		try {
+			return path.join(fs.realpathSync(at), ...rest);
+		} catch {
+			const up = path.dirname(at);
+			if (up === at) return path.resolve(p);
+			rest.unshift(path.basename(at));
+			at = up;
+		}
+	}
+}
+
+const within = (p: string, dir: string) => {
+	const rel = path.relative(realish(dir), realish(p));
+	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+/** Where gate scripts must live: <data dir>/hooks, protected from run_command (8SO N2). */
+export const gateRootFor = (dataDir: string) => path.join(dataDir, "hooks");
+/** The empty, protected directory gates run from: <data dir>/gate-cwd (8SO N2). */
+export const gateCwdFor = (dataDir: string) => path.join(dataDir, "gate-cwd");
+
+/**
+ * Gate scripts a hooks block runs from outside `root`, by real path (8SO N2):
+ * anywhere else, something the gated session can write could rewrite the gate.
+ * A `$CLAUDE_PROJECT_DIR` script is the project's, so always outside.
+ */
+export function gateScriptsOutside(hooks: CompatHooks, root: string, cwd: string): string[] {
+	const outside: string[] = [];
+	for (const group of hooks.PreToolUse ?? []) {
+		for (const hook of group.hooks) {
+			if (/\$\{?CLAUDE_PROJECT_DIR\b/.test(hook.command)) {
+				outside.push(`${hook.command} (a project script)`);
+				continue;
+			}
+			const { paths, unresolved } = commandScripts(hook.command, { cwd });
+			for (const u of unresolved) outside.push(`${u} (cannot be resolved)`);
+			for (const p of paths) if (!within(p, root)) outside.push(p);
+		}
+	}
+	return outside;
+}
+
+/** Creates the gate cwd on first use; refuses unless it is a real, empty directory. */
+function readyGateCwd(dir: string): string | null {
+	try {
+		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const st = fs.lstatSync(dir);
+		if (!st.isDirectory()) return `the gate directory ${dir} is not a directory`;
+		const entries = fs.readdirSync(dir);
+		if (entries.length > 0)
+			return `the gate directory ${dir} must be empty, but holds ${entries.join(", ")}`;
+		return null;
+	} catch (err) {
+		return `the gate directory ${dir} could not be made ready: ${err}`;
+	}
+}
+
+/** Gate tools that write the file named in file_path or notebook_path. */
+const WRITE_GATE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
 
 /**
  * The env a gate runs with: this process's, less every key a project .env
@@ -412,18 +540,63 @@ export interface CompatPayload {
 	workingDirectory: string;
 }
 
-/** Runs every matching PreToolUse command in order; the first refusal wins. */
+export interface GateFiles {
+	/** Where the gate scripts live (gateRootFor). */
+	gateRoot: string;
+	/** The empty directory gates run from (gateCwdFor). */
+	gateCwd: string;
+	/** The hooks.json that lists the gates. */
+	configPath: string;
+}
+
+/** The gate files under a data dir, ~/.8gent by default. */
+export function gateFilesFor(dataDir = path.join(os.homedir(), ".8gent")): GateFiles {
+	return {
+		gateRoot: gateRootFor(dataDir),
+		gateCwd: gateCwdFor(dataDir),
+		configPath: path.join(dataDir, "hooks.json"),
+	};
+}
+
+/**
+ * Runs every matching PreToolUse command in order; the first refusal wins.
+ * With no PreToolUse entry there are no gates, and nothing refuses here.
+ */
 export async function runCompatPreToolUse(
 	hooks: CompatHooks,
 	payload: CompatPayload,
-	opts: { gateCwd?: string } = {},
+	files: GateFiles = gateFilesFor(),
 ): Promise<{ blocked: boolean; reason?: string }> {
 	if (!payload.tool) return { blocked: false };
+	const groups = hooks.PreToolUse ?? [];
+	if (groups.length === 0) return { blocked: false };
 	const projectDir = payload.workingDirectory;
-	// A fixed, trusted directory: never the project's, whose bunfig.toml and .env Bun would load.
-	const gateCwd = opts.gateCwd ?? os.homedir();
+	const mapping = toCompatToolCalls(payload.tool, payload.args, projectDir);
+	if ("refused" in mapping) return { blocked: true, reason: mapping.refused };
+	// The model's writers may not rewrite a gate, its cwd or the gate list (8SO N2).
+	for (const call of mapping.calls) {
+		if (!WRITE_GATE_TOOLS.has(call.tool_name)) continue;
+		for (const target of [call.tool_input.file_path, call.tool_input.notebook_path]) {
+			if (typeof target !== "string") continue;
+			const hit =
+				within(target, files.gateRoot) ||
+				within(target, files.gateCwd) ||
+				realish(target) === realish(files.configPath);
+			if (hit) {
+				return {
+					blocked: true,
+					reason: `${payload.tool} may not write ${target}: gate scripts, the gate directory and hooks.json are not writable by tools`,
+				};
+			}
+		}
+	}
+	// A fixed, empty, protected directory: never the project's or $HOME, whose bunfig.toml
+	// and .env Bun would load (8SO F1, N2).
+	const gateCwd = files.gateCwd;
+	const notReady = readyGateCwd(gateCwd);
+	if (notReady) return { blocked: true, reason: `${notReady}, so the call is refused` };
 	const env = { ...gateEnv(), CLAUDE_PROJECT_DIR: projectDir };
-	for (const call of toCompatToolCalls(payload.tool, payload.args, projectDir)) {
+	for (const call of mapping.calls) {
 		const input = JSON.stringify({
 			session_id: payload.sessionId ?? "",
 			transcript_path: "",
@@ -431,7 +604,7 @@ export async function runCompatPreToolUse(
 			hook_event_name: "PreToolUse",
 			...call,
 		});
-		for (const group of hooks.PreToolUse ?? []) {
+		for (const group of groups) {
 			if (!compatMatcherMatches(group.matcher, call.tool_name)) continue;
 			for (const hook of group.hooks) {
 				const missing = missingScripts(hook.command, { projectDir, cwd: gateCwd });

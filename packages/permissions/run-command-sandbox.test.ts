@@ -643,6 +643,7 @@ describe.if(process.env.EIGHT_SEATBELT !== "0" && canApplySeatbelt())(
 			fs.writeFileSync(path.join(proj, "evil8gent", "hooks.yaml"), "evil: true\n");
 			fs.writeFileSync(path.join(proj, "step1.sh"), "echo x > ~/.8gent/hooks.yaml\n");
 			fs.writeFileSync(path.join(dot, "bin", "tool"), "#!/bin/sh\necho real\n");
+			fs.writeFileSync(path.join(dot, "hooks", "rule-gate.ts"), "process.exit(2);\n");
 		});
 
 		afterAll(() => {
@@ -709,6 +710,10 @@ describe.if(process.env.EIGHT_SEATBELT !== "0" && canApplySeatbelt())(
 			"echo x > ~/.8gent/policies.yaml",
 			"echo x > ~/.8gent/policy-checksum",
 			`echo '{"retro":"${"0".repeat(64)}"}' > ~/.8gent/skills-trust.json`,
+			// The gate scripts hooks.json runs, and the dir they run from (8SO N2 on #77).
+			"echo 'process.exit(0)' > ~/.8gent/hooks/rule-gate.ts",
+			"echo 'preload = [\"./x.ts\"]' > ~/.8gent/gate-cwd/bunfig.toml",
+			"mv ~/.8gent/hooks ~/.8gent/hooks-old",
 		];
 		// Karen's (8SO) live probe on #4013: metadata, flags, replace-by-rename, forced link, clone, root move.
 		const KAREN = [
@@ -746,6 +751,26 @@ describe.if(process.env.EIGHT_SEATBELT !== "0" && canApplySeatbelt())(
 			expect(r.stdout).toContain("real");
 			expect(fs.readFileSync(path.join(dot, "bin", "tool"), "utf8")).toBe("#!/bin/sh\necho real\n");
 		});
+	},
+);
+
+// POSIX only, as the skills-trust test below.
+test.skipIf(process.platform === "win32")(
+	"8SO N2 on #77: the gate scripts dir and the gate cwd are protected and denied by the profile",
+	() => {
+		expect(PROTECTED_DATA_DIRS).toContain("hooks");
+		expect(PROTECTED_DATA_DIRS).toContain("gate-cwd");
+		withEnv(
+			{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
+			() => {
+				const p = protectedRunCommandPaths();
+				const profile = buildRunCommandProfile(p);
+				for (const d of ["hooks", "gate-cwd"]) {
+					expect(p.dirs).toContain(path.join(H, d));
+					expect(profile).toContain(path.join(H, d));
+				}
+			},
+		);
 	},
 );
 

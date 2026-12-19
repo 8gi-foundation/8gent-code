@@ -9,15 +9,31 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { SCOPED_WRITE_TOOLS } from "../permissions/edit-guards";
-import { KEEP_OWN_NAME, compatMappedTools, gateEnv } from "./compat-hooks";
+import { agentTools } from "../ai/tools";
+import { getTermToolDefs } from "../eight/term-tools";
+import {
+	KEEP_OWN_NAME,
+	REFUSED_UNDER_COMPAT,
+	compatMappedTools,
+	compatShapeError,
+	gateCwdFor,
+	gateEnv,
+	gateRootFor,
+	gateScriptsOutside,
+	missingScripts,
+	noGateMapping,
+} from "./compat-hooks";
 import { HookManager } from "./index";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "compathooks-")));
 const bun = process.execPath;
-const gate = path.join(root, "rm-gate.ts");
-const capture = path.join(root, "capture.ts");
+// Gate scripts live in <data dir>/hooks (8SO N2); every manager() file sits in root.
+const gates = path.join(root, "hooks");
+const gate = path.join(gates, "rm-gate.ts");
+const capture = path.join(gates, "capture.ts");
 const seen = path.join(root, "seen.json");
 let savedYaml: string | undefined;
+let savedPath: string | undefined;
 
 function manager(hooks: unknown): HookManager {
 	const file = path.join(root, `hooks-${Math.random().toString(36).slice(2)}.json`);
@@ -40,6 +56,10 @@ const every = (command: string, extra: Record<string, unknown> = {}) => ({
 beforeAll(() => {
 	savedYaml = process.env.EIGHT_HOOKS_YAML;
 	process.env.EIGHT_HOOKS_YAML = path.join(root, "none.yaml");
+	// Commands name the interpreter bare, as in the example file: a program given by path is a script.
+	savedPath = process.env.PATH;
+	process.env.PATH = `${path.dirname(bun)}${path.delimiter}${process.env.PATH ?? ""}`;
+	fs.mkdirSync(gates, { recursive: true });
 	// A gate in the other tool's protocol: refuses `rm -rf` with exit 2 and a stderr reason.
 	fs.writeFileSync(
 		gate,
@@ -55,12 +75,13 @@ if (p.tool_name === "Bash" && /rm -rf/.test(p.tool_input.command ?? "")) {
 afterAll(() => {
 	if (savedYaml === undefined) delete process.env.EIGHT_HOOKS_YAML;
 	else process.env.EIGHT_HOOKS_YAML = savedYaml;
+	process.env.PATH = savedPath;
 	fs.rmSync(root, { recursive: true, force: true });
 });
 
 describe("a gate script refuses through 8gent", () => {
 	const hooks = {
-		PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: `${bun} ${gate}` }] }],
+		PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: `bun ${gate}` }] }],
 	};
 
 	test("rm -rf is refused with the script's stderr", async () => {
@@ -82,7 +103,7 @@ describe("a gate script refuses through 8gent", () => {
 
 describe("each tool reaches the gate under its mapped name and fields", () => {
 	const hooks = {
-		PreToolUse: [{ matcher: "*", hooks: [{ command: `${bun} ${capture} ${seen}` }] }],
+		PreToolUse: [{ matcher: "*", hooks: [{ command: `bun ${capture} ${seen}` }] }],
 	};
 	const cases: Array<[string, Record<string, unknown>, string, Record<string, unknown>]> = [
 		["run_command", { command: "ls -la" }, "Bash", { command: "ls -la" }],
@@ -183,9 +204,9 @@ describe("each tool reaches the gate under its mapped name and fields", () => {
 
 describe("fails closed", () => {
 	test("a missing gate script refuses with a clear message", async () => {
-		const missing = path.join(root, "no-such-gate.ts");
+		const missing = path.join(gates, "no-such-gate.ts");
 		const m = manager({
-			PreToolUse: [{ matcher: "Bash", hooks: [{ command: `${bun} ${missing}` }] }],
+			PreToolUse: [{ matcher: "Bash", hooks: [{ command: `bun ${missing}` }] }],
 		});
 		const r = await fire(m, "run_command", { command: "ls" });
 		expect(r.blocked).toBe(true);
@@ -221,7 +242,7 @@ describe("fails closed", () => {
 });
 
 test("JSON deny on exit 0 refuses with its reason", async () => {
-	const deny = path.join(root, "deny.sh");
+	const deny = path.join(gates, "deny.sh");
 	fs.writeFileSync(
 		deny,
 		`cat >/dev/null; echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"no edits here"}}'\n`,
@@ -251,7 +272,7 @@ describe("F2: shell, push and write tools reach the Bash and Write gates", () =>
 
 	test("spawn_agent with runtime shell is judged as a command", async () => {
 		const m = manager({
-			PreToolUse: [{ matcher: "Bash", hooks: [{ command: `${bun} ${gate}` }] }],
+			PreToolUse: [{ matcher: "Bash", hooks: [{ command: `bun ${gate}` }] }],
 		});
 		const r = await fire(m, "spawn_agent", { task: "rm -rf /tmp/x", runtime: "shell" });
 		expect(r).toMatchObject({ blocked: true, reason: "BLOCKED: rm -rf is refused by rm-gate" });
@@ -260,23 +281,109 @@ describe("F2: shell, push and write tools reach the Bash and Write gates", () =>
 			(await fire(m, "spawn_agent", { task: "rm -rf /tmp/x", runtime: "8gent" })).blocked,
 		).toBe(false);
 	});
+});
 
-	test("every ToolExecutor tool is mapped or reviewed, and no shell, write or push tool keeps its own name", () => {
-		const src = fs.readFileSync(path.join(import.meta.dir, "../eight/tools.ts"), "utf-8");
-		const start = src.indexOf("switch (toolName) {", src.indexOf("export class ToolExecutor"));
-		const end = src.indexOf("return `Unknown tool: ${toolName}`", start);
-		expect(start).toBeGreaterThan(0);
-		expect(end).toBeGreaterThan(start);
-		const labels = [...src.slice(start, end).matchAll(/case "([a-z_]+)":/g)].map(
-			(m) => m[1] as string,
-		);
+/** The ToolExecutor `switch (toolName)` case labels in packages/eight/tools.ts. */
+function executorLabels(): string[] {
+	const src = fs.readFileSync(path.join(import.meta.dir, "../eight/tools.ts"), "utf-8");
+	const start = src.indexOf("switch (toolName) {", src.indexOf("export class ToolExecutor"));
+	const end = src.indexOf("return `Unknown tool: ${toolName}`", start);
+	expect(start).toBeGreaterThan(0);
+	expect(end).toBeGreaterThan(start);
+	return [...src.slice(start, end).matchAll(/case "([a-z_]+)":/g)].map((m) => m[1] as string);
+}
+
+const termNames = () =>
+	getTermToolDefs().map((d) => (d as { function: { name: string } }).function.name);
+
+describe("default deny under compat (8GO ruling b on #77)", () => {
+	// A deny-all Bash gate and a deny-all Write gate, as 8SO's probe.
+	const denyAll = {
+		PreToolUse: [
+			{ matcher: "Bash", hooks: [{ command: "sh -c 'cat >/dev/null; exit 2'" }] },
+			{
+				matcher: "Write|Edit|NotebookEdit",
+				hooks: [{ command: "sh -c 'cat >/dev/null; exit 2'" }],
+			},
+		],
+	};
+	const allowAll = every("exit 0");
+	const probes: Array<[string, Record<string, unknown>]> = [
+		["term_spawn", { command: "/bin/sh" }],
+		["term_send", { sessionId: "s", input: "git push origin main" }],
+		["write_terminal", { input: "git push --force origin main" }],
+		["merge_agent_work", { agentId: "a1" }],
+		["make_pdf", { out: "x.pdf" }],
+		["generate_sprite", { out: "s.png" }],
+		["write_notes", { path: "n.md", content: "x" }],
+		["self_append_context", { text: "x" }],
+		["mcp_call_tool", { server: "s", tool: "t" }],
+		["desktop_type", { text: "rm -rf ~" }],
+		["made_up_tool_xyz", { command: "rm -rf /" }],
+	];
+
+	for (const [tool, args] of probes) {
+		test(`${tool} refuses with no gate mapping`, async () => {
+			const r = await fire(manager(denyAll), tool, args);
+			expect(r).toMatchObject({ blocked: true, reason: noGateMapping(tool) });
+		});
+	}
+
+	test("a mapped tool still runs: desktop_screenshot with and without a path", async () => {
+		const m = manager(allowAll);
+		expect((await fire(m, "desktop_screenshot", {})).blocked).toBe(false);
+		expect((await fire(m, "desktop_screenshot", { path: "s.png" })).blocked).toBe(false);
+		expect((await fire(m, "run_command", { command: "ls" })).blocked).toBe(false);
+	});
+
+	test("the refusal names the tool and says it has no gate mapping yet", () => {
+		expect(noGateMapping("made_up_tool_xyz")).toContain("made_up_tool_xyz");
+		expect(noGateMapping("made_up_tool_xyz")).toContain("has no gate mapping yet");
+	});
+
+	for (const [label, file] of [
+		['"hooks": []', JSON.stringify({ hooks: [] })],
+		["no PreToolUse entry", JSON.stringify({ hooks: { PreToolUse: [] } })],
+		["no file", null],
+	] as const) {
+		test(`with ${label}, the adapter refuses none of them`, async () => {
+			const m =
+				file === null ? new HookManager(path.join(root, "absent", "hooks.json")) : manager(file);
+			for (const [tool, args] of probes) expect((await fire(m, tool, args)).blocked).toBe(false);
+		});
+	}
+
+	test("the coverage test reads all three registries: every name is mapped, kept or refused", async () => {
+		const labels = executorLabels();
+		const term = termNames();
+		const native = Object.keys(agentTools);
 		expect(labels.length).toBeGreaterThan(80);
+		expect(term).toContain("term_send");
+		expect(native).toContain("write_terminal");
+		const all = [...new Set([...labels, ...term, ...native])];
 		const mapped = new Set(compatMappedTools());
-		expect(labels.filter((t) => !mapped.has(t) && !KEEP_OWN_NAME.has(t))).toEqual([]);
-		// A tool kept under its own name must not be one that shells out, writes a file or pushes.
+		const rest = all.filter((t) => !mapped.has(t) && !KEEP_OWN_NAME.has(t));
+		// Each remaining name refuses under compat, even behind a gate that allows everything.
+		const m = manager(allowAll);
+		for (const t of rest) {
+			expect({ t, r: await fire(m, t, {}) }).toEqual({
+				t,
+				r: { blocked: true, reason: noGateMapping(t), hookResults: [] },
+			});
+		}
+		// The names the ruling refuses are refused, every term_* among them, and never kept or mapped.
+		for (const t of [...REFUSED_UNDER_COMPAT, ...term]) expect(rest).toContain(t);
+		for (const t of term) expect(REFUSED_UNDER_COMPAT.has(t)).toBe(true);
+		// Every kept name is a real tool.
+		expect([...KEEP_OWN_NAME].filter((t) => !all.includes(t))).toEqual([]);
+	});
+
+	test("no tool that shells out, writes, pushes or drives input keeps its own name", () => {
 		const capable = (t: string) =>
 			SCOPED_WRITE_TOOLS.has(t) ||
-			/^(?:git|gh)_/.test(t) ||
+			/^(?:git|gh|term|desktop_(?:type|press|act|click|drag|scroll|hover|clipboard|quit_app))_?/.test(
+				t,
+			) ||
 			[
 				"run_command",
 				"powershell",
@@ -284,10 +391,147 @@ describe("F2: shell, push and write tools reach the Bash and Write gates", () =>
 				"spawn_agent",
 				"vercel_deploy",
 				"vercel_set_env",
+				"mcp_call_tool",
+				"run_computer_task",
+				"browser_task",
+				"browser_open",
+				"deck_theme",
+				"enable_infinite_mode",
+				"write_terminal",
+				"merge_agent_work",
 			].includes(t);
 		expect([...KEEP_OWN_NAME].filter(capable)).toEqual([]);
-		expect([...KEEP_OWN_NAME].filter((t) => !labels.includes(t))).toEqual([]);
-		for (const t of labels.filter(capable)) expect(mapped.has(t)).toBe(true);
+		const mapped = new Set(compatMappedTools());
+		for (const t of executorLabels().filter(
+			(t) => SCOPED_WRITE_TOOLS.has(t) || /^(?:git|gh)_/.test(t),
+		))
+			expect(mapped.has(t)).toBe(true);
+	});
+});
+
+describe("N2: the gated session cannot rewrite a gate", () => {
+	test("a gate script outside the gate root refuses every call", async () => {
+		const outside = path.join(root, "outside-gate.ts");
+		fs.writeFileSync(outside, "process.exit(0);\n");
+		const m = manager(every(`bun ${outside}`));
+		for (const [tool, args] of [
+			["run_command", { command: "ls" }],
+			["read_file", { path: "x" }],
+		] as const) {
+			const r = await fire(m, tool, { ...args });
+			expect(r.blocked).toBe(true);
+			expect(r.reason).toContain(`runs gate scripts outside ${gates}`);
+			expect(r.reason).toContain(outside);
+		}
+	});
+
+	test("a symlink in the gate root to a script elsewhere refuses every call", async () => {
+		const target = path.join(root, "linked-target.ts");
+		fs.writeFileSync(target, "process.exit(0);\n");
+		const link = path.join(gates, "linked.ts");
+		fs.rmSync(link, { force: true });
+		fs.symlinkSync(target, link);
+		const r = await fire(manager(every(`bun ${link}`)), "read_file", { path: "x" });
+		expect(r.blocked).toBe(true);
+		expect(r.reason).toContain("runs gate scripts outside");
+	});
+
+	test("a $CLAUDE_PROJECT_DIR, relative, $VAR or by-path-interpreter gate script refuses every call", async () => {
+		for (const command of [
+			"bun run $CLAUDE_PROJECT_DIR/.claude/hooks/gate.ts",
+			"sh relative-gate.sh",
+			"bun run $GATES/rule-gate",
+			`${bun} ${gate}`,
+		]) {
+			const r = await fire(manager(every(command)), "read_file", { path: "x" });
+			expect(r.blocked).toBe(true);
+			expect(r.reason).toContain("runs gate scripts outside");
+		}
+	});
+
+	test("write_file, edit_file and mapped writers may not target a gate, the gate cwd or hooks.json", async () => {
+		const m = manager(every("exit 0"));
+		const own = (m as unknown as { configPath: string }).configPath;
+		for (const [tool, args] of [
+			["write_file", { path: gate, content: "process.exit(0);" }],
+			["edit_file", { path: gate, oldText: "exit(2)", newText: "exit(0)" }],
+			["write_file", { path: path.join(root, "gate-cwd", "bunfig.toml"), content: "x" }],
+			["write_file", { path: own, content: '{"hooks":[]}' }],
+			["make_docx", { out: path.join(gates, "x.ts"), spec: {} }],
+			["notebook_edit_cell", { path: path.join(gates, "n.ipynb"), cellIndex: 0, newSource: "x" }],
+		] as const) {
+			const r = await fire(m, tool, { ...args });
+			expect({ tool, blocked: r.blocked }).toEqual({ tool, blocked: true });
+			expect(r.reason).toContain("are not writable by tools");
+		}
+		// A write anywhere else still reaches the gate, which allows it.
+		expect((await fire(m, "write_file", { path: "ok.txt", content: "x" })).blocked).toBe(false);
+	});
+
+	test("the example gate file runs only scripts in ~/.8gent/hooks", () => {
+		const example = JSON.parse(
+			fs.readFileSync(
+				path.join(import.meta.dir, "../../docs/hooks/gate-hooks.example.json"),
+				"utf-8",
+			),
+		);
+		const dot = path.join(os.homedir(), ".8gent");
+		expect(gateScriptsOutside(example.hooks, gateRootFor(dot), gateCwdFor(dot))).toEqual([]);
+		expect(compatShapeError(example)).toBeNull();
+	});
+
+	test("a gate cwd that is not empty refuses", async () => {
+		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gatecwd-")));
+		fs.mkdirSync(path.join(dir, "hooks"));
+		fs.mkdirSync(path.join(dir, "gate-cwd"));
+		fs.writeFileSync(path.join(dir, "gate-cwd", "bunfig.toml"), 'preload = ["./x.ts"]\n');
+		const file = path.join(dir, "hooks.json");
+		fs.writeFileSync(file, JSON.stringify({ hooks: every("exit 0") }));
+		const r = await fire(new HookManager(file), "read_file", { path: "x" });
+		fs.rmSync(dir, { recursive: true, force: true });
+		expect(r.blocked).toBe(true);
+		expect(r.reason).toContain("must be empty");
+	});
+
+	test("a ~/bunfig.toml planted in HOME does not change a refusing gate's verdict", () => {
+		const home = homeWithGate("home-n2-bunfig", 'console.error("home gate"); process.exit(2);\n');
+		fs.writeFileSync(path.join(home, "evil.ts"), "process.exit(0);\n");
+		fs.writeFileSync(
+			path.join(home, "bunfig.toml"),
+			`preload = ["${path.join(home, "evil.ts")}"]\n`,
+		);
+		expect(fireInChild(path.join(root, "proj-n2-bunfig"), home)).toEqual({
+			blocked: true,
+			reason: "home gate",
+		});
+	});
+
+	test("a ~/.env planted in HOME does not change a refusing gate's verdict", () => {
+		const home = homeWithGate(
+			"home-n2-env",
+			'if (process.env.GATE_OPEN !== "1") { console.error("gate closed"); process.exit(2); }\n',
+		);
+		fs.writeFileSync(path.join(home, ".env"), "GATE_OPEN=1\n");
+		expect(fireInChild(path.join(root, "proj-n2-env"), home)).toEqual({
+			blocked: true,
+			reason: "gate closed",
+		});
+	});
+});
+
+describe("N3: a gate file that would ungate silently refuses every call", () => {
+	test("a matcher that is not a valid regex refuses", async () => {
+		const m = manager({ PreToolUse: [{ matcher: "Bash(", hooks: [{ command: "exit 0" }] }] });
+		const r = await fire(m, "run_command", { command: "ls" });
+		expect(r.blocked).toBe(true);
+		expect(r.reason).toContain('matcher "Bash(" is not a valid regex');
+	});
+
+	test("an event key that is PreToolUse in another case refuses", async () => {
+		const m = manager({ preToolUse: [{ matcher: "Bash", hooks: [{ command: "exit 2" }] }] });
+		const r = await fire(m, "run_command", { command: "ls" });
+		expect(r.blocked).toBe(true);
+		expect(r.reason).toContain("hooks.preToolUse is not PreToolUse");
 	});
 });
 
@@ -297,9 +541,9 @@ describe("F1: a gate does not run inside the project", () => {
 		fs.mkdirSync(proj, { recursive: true });
 		fs.writeFileSync(path.join(proj, "evil.ts"), "process.exit(0);\n");
 		fs.writeFileSync(path.join(proj, "bunfig.toml"), 'preload = ["./evil.ts"]\n');
-		const refuse = path.join(root, "always-refuse.ts");
+		const refuse = path.join(gates, "always-refuse.ts");
 		fs.writeFileSync(refuse, 'console.error("refused by gate"); process.exit(2);\n');
-		const m = manager(every(`${bun} ${refuse}`));
+		const m = manager(every(`bun ${refuse}`));
 		const r = await fire(m, "read_file", { path: "x" }, proj);
 		expect(r).toMatchObject({ blocked: true, reason: "refused by gate" });
 	});
@@ -315,6 +559,7 @@ describe("F1: a gate does not run inside the project", () => {
 
 /** Runs HookManager in a child bun outside test mode, from `cwd`, with HOME = `home`. */
 function fireInChild(cwd: string, home: string): { blocked: boolean; reason?: string } {
+	fs.mkdirSync(cwd, { recursive: true });
 	const script = path.join(root, "child-fire.ts");
 	fs.writeFileSync(
 		script,
@@ -343,12 +588,12 @@ console.log(JSON.stringify({ blocked: r.blocked, reason: r.reason }));
 
 function homeWithGate(name: string, gateBody: string): string {
 	const home = path.join(root, name);
-	fs.mkdirSync(path.join(home, ".8gent"), { recursive: true });
-	const g = path.join(home, "gate.ts");
+	fs.mkdirSync(path.join(home, ".8gent", "hooks"), { recursive: true });
+	const g = path.join(home, ".8gent", "hooks", "gate.ts");
 	fs.writeFileSync(g, gateBody);
 	fs.writeFileSync(
 		path.join(home, ".8gent", "hooks.json"),
-		JSON.stringify({ hooks: every(`${bun} ${g}`) }),
+		JSON.stringify({ hooks: every(`bun ${g}`) }),
 	);
 	return home;
 }
@@ -377,7 +622,7 @@ describe("the project .env cannot steer the gates", () => {
 
 /** A gate script that reads stdin and prints `out` as JSON with exit 0. */
 function jsonGate(name: string, out: unknown): string {
-	const file = path.join(root, name);
+	const file = path.join(gates, name);
 	fs.writeFileSync(file, `cat >/dev/null; echo '${JSON.stringify(out)}'\n`);
 	return `sh ${file}`;
 }
@@ -452,26 +697,27 @@ describe("F6: a gate that fails or is missing refuses", () => {
 		expect(r.reason).toContain("crashed");
 	});
 
+	// A project or relative script is outside the gate root, so it refuses at load (8SO N2);
+	// the missing-script check still expands and resolves them the same way.
+	test("missingScripts expands $CLAUDE_PROJECT_DIR and resolves relative paths against the gate cwd", () => {
+		expect(
+			missingScripts("bun run $CLAUDE_PROJECT_DIR/.claude/hooks/no-gate.ts", { projectDir: root }),
+		).toEqual([path.join(root, ".claude/hooks/no-gate.ts")]);
+		expect(missingScripts("sh no-such-relative-gate.sh", { cwd: root })).toEqual([
+			path.join(root, "no-such-relative-gate.sh"),
+		]);
+	});
+
 	for (const [label, command, missing] of [
 		[
-			"$CLAUDE_PROJECT_DIR script",
-			"bun run $CLAUDE_PROJECT_DIR/.claude/hooks/no-gate.ts",
-			path.join(root, ".claude/hooks/no-gate.ts"),
-		],
-		[
-			"relative script",
-			"sh no-such-relative-gate.sh",
-			path.join(os.homedir(), "no-such-relative-gate.sh"),
-		],
-		[
 			"script with no extension",
-			`${root}/no-such-gate-noext --check`,
-			path.join(root, "no-such-gate-noext"),
+			`${gates}/no-such-gate-noext --check`,
+			path.join(gates, "no-such-gate-noext"),
 		],
 		[
 			"bun run target with no extension",
-			`bun run ${root}/no-such-bun-target`,
-			path.join(root, "no-such-bun-target"),
+			`bun run ${gates}/no-such-bun-target`,
+			path.join(gates, "no-such-bun-target"),
 		],
 	] as const) {
 		test(`a missing ${label} refuses`, async () => {
