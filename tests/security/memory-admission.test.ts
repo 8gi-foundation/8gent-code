@@ -22,7 +22,9 @@ import { join } from "node:path";
 
 // No network: MemoryManager.init() probes a local Ollama for embeddings.
 // Replace the provider with the built-in null provider before anything loads.
-const realEmbeddings = await import("../../packages/memory/embeddings.ts");
+// A plain copy, not the live namespace: after the mock, the namespace's own bindings
+// are the stub, so re-mocking with it would put the stub back.
+const realEmbeddings = { ...(await import("../../packages/memory/embeddings.ts")) };
 mock.module("../../packages/memory/embeddings.ts", () => ({
 	...realEmbeddings,
 	getEmbeddingProvider: async () => new realEmbeddings.NullEmbeddingProvider(),
@@ -95,6 +97,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+	mock.module("../../packages/memory/embeddings.ts", () => realEmbeddings);
 	store.close();
 	if (savedDataDir === undefined) delete process.env.EIGHT_DATA_DIR;
 	else process.env.EIGHT_DATA_DIR = savedDataDir;

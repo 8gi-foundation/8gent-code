@@ -1,6 +1,18 @@
 #!/bin/bash
 set -e
 
+# Founder cell (8gi-ops#95): one tenant's 8gent team, selected by env. Unset
+# CELL_MODE keeps the board vessel below exactly as it was. Any other value
+# refuses to start rather than run the board in a founder's container.
+if [ -n "${CELL_MODE}" ]; then
+  if [ "${CELL_MODE}" = "founder" ]; then
+    echo "[cell] starting founder cell"
+    exec bun run packages/daemon/cell.ts
+  fi
+  echo "[cell] unknown CELL_MODE; refusing to start"
+  exit 1
+fi
+
 MEMBER=${BOARD_MEMBER_CODE:-UNKNOWN}
 MODE=${VESSEL_MODE:-daemon}
 INFERENCE=${INFERENCE_MODE:-proxy}

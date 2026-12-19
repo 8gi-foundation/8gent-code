@@ -15,6 +15,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { cleanupTempDirs, tempDir } from "../../tests/temp-dirs";
 
+// The real exports, copied before the mock, so the teardown hook can put them back:
+// a module mock is process-wide and outlives the file that set it (#294).
+const realEight = { ...(await import("../eight")) };
+
 // Remove the temp dirs tempDir() has recorded, this file's included (#3285).
 afterAll(cleanupTempDirs);
 
@@ -59,6 +63,7 @@ beforeEach(() => {
 	delete process.env.EIGHT_NO_OPEN;
 });
 afterEach(() => {
+	mock.module("../eight", () => realEight);
 	Object.defineProperty(process, "platform", { value: realPlatform });
 	if (realTTY) Object.defineProperty(process.stdout, "isTTY", realTTY);
 	else Reflect.deleteProperty(process.stdout, "isTTY");

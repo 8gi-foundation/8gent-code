@@ -33,6 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "release": "python3 scripts/release.py",
     "start": "bun --config=bin/bunfig.empty.toml run packages/eight/index.ts",
     "agent": "bun --config=bin/bunfig.empty.toml run packages/eight/index.ts",
     "daemon": "bun --config=bin/bunfig.empty.toml run packages/daemon/index.ts",
@@ -108,6 +109,8 @@
     "control:evidence": "node scripts/control-evidence.mjs",
     "check:ci-capabilities": "node scripts/check-ci-capabilities.mjs",
     "check:coupling": "bun scripts/check-coupling-rules.mjs",
+    "check:mock-teardown": "node scripts/check-mock-teardown.mjs",
+    "check:test-doctrine": "node scripts/check-test-doctrine.mjs",
     "check:refine-harness": "bun scripts/refine-harness.mjs check",
     "check:8gm-findings": "bun scripts/check-8gm-findings.mjs",
     "check:8gm-harness": "bun scripts/check-8gm-harness.mjs",

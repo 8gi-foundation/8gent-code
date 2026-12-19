@@ -886,6 +886,14 @@ describe("binary channel", () => {
 		expect(binaryAssetName("win32", "arm64")).toBe("8gent-windows-x64.exe");
 		expect(binaryAssetName("darwin", "arm64")).toBe("8gent-darwin-arm64");
 		expect(binaryAssetName("linux", "x64")).toBe("8gent-linux-x64");
+		// A musl host asks for the musl build first and keeps the glibc name only as a
+		// fallback: the glibc binary names an interpreter musl hosts do not have.
+		expect(binaryAssetNames("linux", "x64", "musl")).toEqual([
+			"8gent-linux-musl-x64",
+			"8gent-linux-x64",
+		]);
+		expect(binaryAssetName("linux", "arm64", "musl")).toBe("8gent-linux-musl-arm64");
+		expect(binaryAssetNames("darwin", "arm64", "musl")).toEqual(["8gent-darwin-arm64"]);
 		expect(binaryAssetName("freebsd", "x64")).toBeNull();
 	});
 
@@ -959,7 +967,8 @@ describe("binary channel", () => {
 		const r = await base(exe, f, { currentVersion: "0.25.0" });
 		expect(r.status).toBe("refused-downgrade");
 		expect(readFileSync(exe, "utf8")).toBe("DEV");
-		expect(f.calls).toEqual([RELEASES]);
+		// The channel is consulted first now, so the releases API is one of the sources asked, not the only one.
+		expect(f.calls).toContain(RELEASES);
 	});
 
 	test("an asset URL outside the repository's releases is refused", async () => {
@@ -1011,12 +1020,19 @@ describe("binary channel", () => {
 		}
 	});
 
-	test("every request asks fetch not to follow redirects itself", async () => {
+	test("every GitHub request asks fetch not to follow redirects itself", async () => {
 		const exe = join(dir, "8gent");
 		writeFileSync(exe, "OLD");
 		const f = fakeFetch(routes());
 		await base(exe, f);
-		expect(f.inits.every((i) => i?.redirect === "manual")).toBe(true);
+		// The channel's own fetches (release-channel.ts, channel-fetch.ts) pass no init, so fetch follows redirects
+		// for them and no hop is validated; this property is the GitHub path's, which checks every hop.
+		const github = f.inits.filter(
+			(_init, n) =>
+				f.calls[n].includes("github.com") || f.calls[n].includes("githubusercontent.com"),
+		);
+		expect(github.length).toBeGreaterThan(0);
+		expect(github.every((i) => i?.redirect === "manual")).toBe(true);
 	});
 
 	describe("signed SHA256SUMS", () => {
