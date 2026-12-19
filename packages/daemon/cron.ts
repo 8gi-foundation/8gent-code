@@ -55,6 +55,24 @@ export function cronPath(): string {
 let jobs: CronJob[] = [];
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
+/**
+ * What runs an agent-prompt job (8gi-ops#95). Null keeps the old behaviour, a
+ * `queued: true` event nothing consumes. The daemon sets it only under
+ * EIGHT_CRON_RUN=1, to capped-turn.ts's runner, which refuses without a cap.
+ */
+export type AgentPromptRunner = (
+	job: CronJob,
+) => Promise<
+	| { status: "ran"; reply: string; tokens: number }
+	| { status: "capped"; reason: string }
+	| { status: "error"; reason: string }
+>;
+let agentPromptRunner: AgentPromptRunner | null = null;
+
+export function setAgentPromptRunner(fn: AgentPromptRunner | null): void {
+	agentPromptRunner = fn;
+}
+
 export async function loadJobs(): Promise<CronJob[]> {
 	try {
 		const file = Bun.file(cronPath());
@@ -252,8 +270,17 @@ async function executeJob(job: CronJob): Promise<void> {
 		} else if (job.type === "webhook") {
 			const res = await fetch(job.payload, { method: "POST" });
 			output = { status: res.status };
+		} else if (agentPromptRunner) {
+			// agent-prompt, EIGHT_CRON_RUN=1: one capped turn in a fresh session.
+			const r = await agentPromptRunner(job);
+			output = r.status === "ran" ? { status: r.status, tokens: r.tokens } : r;
+			if (r.status === "error") failure = r.reason;
+			else
+				console.log(
+					`[cron] ${job.name}: ${r.status === "ran" ? `ran, ${r.tokens} tokens` : r.reason}`,
+				);
 		} else {
-			// agent-prompt: emit an event for the agent loop to pick up
+			// agent-prompt without a runner: an event nothing consumes (the old behaviour).
 			output = { prompt: job.payload, queued: true };
 		}
 
