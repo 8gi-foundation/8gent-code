@@ -34,8 +34,9 @@ import { ComputerUseTraceStore, defaultTraceDbPath } from "../memory/computer-us
 import { type TaskPayload, type TaskResult, VesselMesh } from "../orchestration/vessel-mesh";
 import { installFlowTap } from "../telemetry/flow-stream";
 import { AgentPool, loadPoolConfig } from "./agent-pool";
+import { cronRunnerFromEnv, officerGateFromEnv, runCappedTurn } from "./capped-turn";
 import { type CellConfig, CellMeter, cellHealth, cellLedgerPath } from "./cell-mode";
-import { addJob, getJobs, startCron, stopCron } from "./cron";
+import { addJob, getJobs, setAgentPromptRunner, startCron, stopCron } from "./cron";
 import { getDataDir } from "./data-dir";
 import {
 	type DispatchExecutor,
@@ -64,6 +65,7 @@ import {
 	settleInterruptedToolCalls,
 } from "./session-journal";
 import type { DaemonChannel } from "./types";
+import { readVesselWorkConfig, startVesselWork } from "./vessel-work";
 import { startWakeRouter } from "./wake-wiring";
 
 // EIGHT_DAEMON_PORT is a test-only override (default unchanged) so an
@@ -154,6 +156,7 @@ process.on("unhandledRejection", (reason) => {
 });
 let pool: AgentPool | null = null;
 let stopWake: (() => void) | null = null;
+let stopVesselWork: (() => void) | null = null;
 let mesh: VesselMesh | null = null;
 
 /** Save active session IDs to disk so they can be resumed after restart */
@@ -189,6 +192,8 @@ async function shutdown(signal: string): Promise<void> {
 	}
 	stopWake?.();
 	stopWake = null;
+	stopVesselWork?.();
+	stopVesselWork = null;
 	pool?.shutdown(); // releases the work queue lock (#4254)
 	pool = null;
 	bus.clear();
@@ -485,6 +490,41 @@ export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
 		intervalMs: config.heartbeatIntervalMs,
 		enabled: config.heartbeatEnabled,
 	});
+
+	// 8gi-ops#95: a due agent-prompt job runs one capped turn (EIGHT_CRON_RUN=1), and a
+	// vessel works its forge issues (EIGHT_VESSEL_WORK=1). Both share the officer's daily
+	// cap; without a valid DAILY_TOKEN_CAP neither reaches the model. Never in a founder cell.
+	if (!cell) {
+		const officerGate = officerGateFromEnv(
+			process.env,
+			DATA_DIR,
+			process.env.VESSEL_CODE || "officer",
+		);
+		setAgentPromptRunner(cronRunnerFromEnv(process.env, pool, officerGate));
+		const work = readVesselWorkConfig(process.env);
+		if (work && "error" in work) {
+			console.error(`[vessel-work] not started: ${work.error}`);
+		} else if (work && !officerGate) {
+			console.error(
+				"[vessel-work] not started: DAILY_TOKEN_CAP must be a whole number above zero: no cap, no run",
+			);
+		} else if (work && officerGate) {
+			const p = pool;
+			stopVesselWork = startVesselWork({
+				cfg: work,
+				dataDir: DATA_DIR,
+				runTurn: (prompt, workingDirectory, maxTurns) =>
+					runCappedTurn({
+						pool: p,
+						gate: officerGate,
+						prompt,
+						sessionId: `work_${work.code}_${Date.now().toString(36)}`,
+						channel: "api",
+						overrides: { workingDirectory, maxTurns },
+					}),
+			});
+		}
+	}
 
 	// Start cron scheduler
 	await startCron();
