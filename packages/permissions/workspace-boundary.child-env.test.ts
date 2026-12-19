@@ -357,6 +357,7 @@ describe("a new spawner cannot skip the shared environment", () => {
 		"packages/daemon/cron.ts": [2, "scheduled jobs from the gateway; not judged by the boundary"],
 		"packages/daemon/routes/store/fs.ts": [1, "fs.exec has its own confinement, minimal env"],
 		"packages/hooks/index.ts": [2, "the person's own hook commands"],
+		"packages/hooks/compat-hooks.ts": [1, "the person's own gate commands from hooks.json, with gateEnv()"],
 		"packages/install-runner/install-runner.ts": [1, "a fixed install recipe"],
 		"packages/permissions/sandbox.ts": [1, "runSandboxed has no caller"],
 		"packages/skills/experiment.ts": [1, "a skill's own experiment command"],
