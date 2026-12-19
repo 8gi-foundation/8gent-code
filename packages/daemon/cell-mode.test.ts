@@ -22,6 +22,8 @@ import {
 } from "./cell-mode";
 
 const KEY = "24e5e36648a2efd1d83823c5fccd2215d78b5f4e69029095e1dac9d390e724cb";
+/** A stand-in for the founders-only rented model key. Never a real key. */
+const MODEL_KEY = "rented-model-key-for-tests-0123456789";
 
 function founderEnv(
 	extra: Record<string, string | undefined> = {},
@@ -153,6 +155,34 @@ describe("readCellConfig", () => {
 			expect(String(err)).not.toContain(KEY);
 		}
 	});
+
+	test("our own model takes no key; a rented one's key is read, https only off loopback", () => {
+		expect(readCellConfig(founderEnv())?.modelKey).toBeNull();
+		const rented = founderEnv({ CELL_MODEL_URL: "https://api.minimax.io", CELL_MODEL_KEY: MODEL_KEY });
+		expect(readCellConfig(rented)?.modelKey).toBe(MODEL_KEY);
+		const local = founderEnv({ CELL_MODEL_URL: "http://127.0.0.1:9", CELL_MODEL_KEY: MODEL_KEY });
+		expect(readCellConfig(local)?.modelKey).toBe(MODEL_KEY);
+	});
+
+	test("a key over plain http off this host, or not key-shaped, refuses to start without its value", () => {
+		const cases: Array<[string, string, RegExp]> = [
+			["http://model.internal:8000", MODEL_KEY, /https/],
+			["http://api.minimax.io", MODEL_KEY, /https/],
+			["https://api.minimax.io", "too-short", /shape/],
+			["https://api.minimax.io", `${MODEL_KEY} with spaces`, /shape/],
+		];
+		for (const [url, key, why] of cases) {
+			let err = "";
+			try {
+				readCellConfig(founderEnv({ CELL_MODEL_URL: url, CELL_MODEL_KEY: key }));
+			} catch (e) {
+				err = String(e);
+			}
+			expect(err).toMatch(/CELL_MODEL_KEY/);
+			expect(err).toMatch(why);
+			expect(err).not.toContain(MODEL_KEY);
+		}
+	});
 });
 
 describe("applyCellEnv", () => {
@@ -194,6 +224,16 @@ describe("applyCellEnv", () => {
 		// The key is held by the meter only: tools the 8gents run never inherit it.
 		expect(env.USAGE_KEY).toBeUndefined();
 		expect(cfg.usage?.key).toBe(KEY);
+	});
+
+	test("the rented model's key leaves the env; only the config holds it", () => {
+		const env = founderEnv({ CELL_MODEL_URL: "https://api.minimax.io", CELL_MODEL_KEY: MODEL_KEY });
+		const cfg = readCellConfig(env);
+		if (!cfg) throw new Error("expected a cell config");
+		applyCellEnv(cfg, env);
+		expect(env.CELL_MODEL_KEY).toBeUndefined();
+		expect(Object.values(env)).not.toContain(MODEL_KEY);
+		expect(cfg.modelKey).toBe(MODEL_KEY);
 	});
 
 	test("PORT, when the host sets one, is the daemon port", () => {

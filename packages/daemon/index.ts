@@ -235,7 +235,8 @@ export async function main(opts: { cell?: CellConfig } = {}): Promise<void> {
 		poolConfig.runtime = "lmstudio";
 		poolConfig.model = cell.model;
 		poolConfig.baseUrl = cell.modelUrl;
-		poolConfig.apiKey = undefined;
+		// Our own model server takes no key; a rented one (CELL_MODEL_KEY) gets only its own.
+		poolConfig.apiKey = cell.modelKey ?? undefined;
 		// The founder's workspace on the volume, never the image's own source in /app.
 		poolConfig.workingDirectory = `${cell.dataDir === "/" ? "" : cell.dataDir}/workspace`;
 		mkdirSync(poolConfig.workingDirectory, { recursive: true });

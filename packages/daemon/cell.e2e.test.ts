@@ -14,6 +14,8 @@ import { removeDir } from "../../tests/temp-dirs";
 const ROOT = resolve(import.meta.dir, "../..");
 const KEY = "e5b76f0a1744c4916cbfb4cb329c382059fb852bec3bedf216fd41bbcb05d418";
 const TG = "123456:telegram-token-should-never-be-used";
+/** A stand-in for the rented model service's key (CELL_MODEL_KEY). */
+const MODEL_KEY = "rented-model-key-for-e2e-0123456789";
 
 let dataDir: string;
 let stub: ReturnType<typeof Bun.serve>;
@@ -22,6 +24,7 @@ let port: number;
 let output = "";
 const meterCalls: Array<{ path: string; key: string | null }> = [];
 let modelCalls = 0;
+let modelAuth: string | null = null;
 
 async function freePort(): Promise<number> {
 	const s = Bun.serve({ port: 0, fetch: () => new Response() });
@@ -56,6 +59,7 @@ beforeAll(async () => {
 			}
 			if (url.pathname === "/v1/chat/completions") {
 				modelCalls++;
+				modelAuth = req.headers.get("authorization");
 				return Response.json({
 					id: "c",
 					object: "chat.completion",
@@ -84,6 +88,7 @@ beforeAll(async () => {
 			CELL_PLAN: "founder",
 			CELL_MODEL_URL: `http://127.0.0.1:${stub.port}`,
 			CELL_MODEL: "cell-model",
+			CELL_MODEL_KEY: MODEL_KEY,
 			CELL_DAILY_TOKEN_CAP: "5000",
 			CELL_DATA_DIR: dataDir,
 			PORT: String(port),
@@ -173,6 +178,8 @@ describe("founder cell, booted", () => {
 		const reply = frames.find(isReply)?.payload as { chunk?: string } | undefined;
 		expect(reply?.chunk).toBe("Hello from the cell.");
 		expect(modelCalls).toBe(1);
+		// The rented model's key reached the model endpoint, and only as its bearer.
+		expect(modelAuth).toBe(`Bearer ${MODEL_KEY}`);
 		const paths = meterCalls.map((c) => c.path);
 		expect(paths).toEqual(["/usage/allowed?tenant=acme", "/usage/record"]);
 		for (const c of meterCalls) expect(c.key).toBe(KEY);
@@ -185,5 +192,6 @@ describe("founder cell, booted", () => {
 		expect(output).not.toContain("CEO");
 		expect(output).not.toContain(KEY);
 		expect(output).not.toContain(TG);
+		expect(output).not.toContain(MODEL_KEY);
 	});
 });

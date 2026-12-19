@@ -866,6 +866,13 @@ export function buildTextToolCall(opts: {
 	 * `/v1/chat/completions` URL and wins over the per-provider default.
 	 */
 	baseUrl?: string;
+	/**
+	 * This session's own key for its own endpoint (a rented OpenAI-compatible
+	 * service, such as a founder cell's CELL_MODEL_KEY). Sent as a bearer on the
+	 * chat-completions request only; a redirect is refused rather than followed,
+	 * and the key is scrubbed from any error body. Unset: no Authorization header.
+	 */
+	apiKey?: string;
 	temperature?: number;
 	signal?: AbortSignal;
 	/**
@@ -971,12 +978,23 @@ export function buildTextToolCall(opts: {
 				: { name: t.name, description: t.description, parameters: t.parameters },
 	}));
 
+	const apiKey = opts.apiKey?.trim() || undefined;
+	const bodyOf = (res: Response) =>
+		res
+			.text()
+			.catch(() => "")
+			.then((b) => (apiKey ? b.split(apiKey).join("[key]") : b));
 	const post = (messages: ChatMessage[], withTools: boolean) =>
 		modelFetch(
 			endpoint,
 			{
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+				},
+				// A keyed request never follows a redirect, so the key goes nowhere else.
+				...(apiKey ? { redirect: "error" as const } : {}),
 				body: JSON.stringify({
 					model: opts.model,
 					messages: messages.map(toWireMessage),
@@ -1011,7 +1029,7 @@ export function buildTextToolCall(opts: {
 		if (!res.ok && thinkingWire.applied) {
 			// A model with no thinking control refuses the field: drop it, once, and
 			// say the level did not apply. Tools are judged on the retry.
-			const body = await res.text().catch(() => "");
+			const body = await bodyOf(res);
 			if (isThinkingUnsupported(res.status, body)) {
 				thinkingWire = { applied: false, fields: {}, reason: "not-applicable" };
 				opts.onThinkingApplied?.(false);
@@ -1024,13 +1042,13 @@ export function buildTextToolCall(opts: {
 			}
 		}
 		if (!res.ok && declareTools) {
-			const body = await res.text().catch(() => "");
+			const body = await bodyOf(res);
 			if (!isToolsUnsupported(res.status, body)) return { ok: false, status: res.status, body };
 			declareTools = false;
 			res = await post(messages, false);
 		}
 		if (!res.ok) {
-			return { ok: false, status: res.status, body: await res.text().catch(() => "") };
+			return { ok: false, status: res.status, body: await bodyOf(res) };
 		}
 		const headersAt = performance.now();
 		let streamedData: Awaited<ReturnType<typeof readStreamedChatCompletion>> | undefined;

@@ -48,6 +48,8 @@ export const CELL_GATE_FAILED_MESSAGE =
 /** The meter's slug shape (gov-meter src/lib/onboard-plan.ts SLUG_SHAPE). */
 const SLUG_SHAPE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const PLAN_SHAPE = /^[a-z0-9-]{1,32}$/;
+/** A rented model service's key: the founders-only key's shape (gov-meter provision-live-os modelKeyOk). */
+const MODEL_KEY_SHAPE = /^[A-Za-z0-9._-]{20,3000}$/;
 /** The meter refuses a single record above this (gov-meter MAX_CALL_CENTS). */
 const MAX_CALL_CENTS = 100_00;
 const METER_TIMEOUT_MS = 5_000;
@@ -78,6 +80,11 @@ export interface CellConfig {
 	plan: string;
 	modelUrl: string;
 	model: string;
+	/**
+	 * CELL_MODEL_KEY: the key of a rented model service at CELL_MODEL_URL, named as
+	 * rented; null for our own model server, which takes none. Held by the pool only.
+	 */
+	modelKey: string | null;
 	dataDir: string;
 	dailyTokenCap: number;
 	/** Euro cents per million tokens, for POST /usage/record. Above 0 when the meter is on. */
@@ -102,6 +109,19 @@ export function readCellConfig(env: Env): CellConfig | null {
 
 	const modelUrl = (env.CELL_MODEL_URL?.trim() ?? "").replace(/\/+$/, "");
 	if (!isHttpUrl(modelUrl)) throw new Error("CELL_MODEL_URL must be an http(s) URL");
+
+	// A rented model service needs its key. It goes only to CELL_MODEL_URL, never
+	// over plain http off this host, and no error ever carries its value.
+	const rawModelKey = env.CELL_MODEL_KEY?.trim() ?? "";
+	let modelKey: string | null = null;
+	if (rawModelKey) {
+		if (!MODEL_KEY_SHAPE.test(rawModelKey)) throw new Error("CELL_MODEL_KEY is not of a model key's shape");
+		const u = new URL(modelUrl);
+		if (u.protocol !== "https:" && !LOOPBACK.has(u.hostname)) {
+			throw new Error("CELL_MODEL_KEY needs an https CELL_MODEL_URL (plain http only on loopback)");
+		}
+		modelKey = rawModelKey;
+	}
 
 	const dailyTokenCap = Number(env.CELL_DAILY_TOKEN_CAP);
 	if (!Number.isInteger(dailyTokenCap) || dailyTokenCap <= 0) {
@@ -134,12 +154,15 @@ export function readCellConfig(env: Env): CellConfig | null {
 		plan,
 		modelUrl,
 		model: env.CELL_MODEL?.trim() || DEFAULT_CELL_MODEL,
+		modelKey,
 		dataDir: (env.CELL_DATA_DIR?.trim() || DEFAULT_CELL_DATA_DIR).replace(/\/+$/, "") || "/",
 		dailyTokenCap,
 		centsPerMillionTokens,
 		usage,
 	};
 }
+
+const LOOPBACK: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function isHttpUrl(s: string): boolean {
 	try {
@@ -158,6 +181,8 @@ function isHttpUrl(s: string): boolean {
 export function applyCellEnv(cfg: CellConfig, env: Env = process.env): void {
 	for (const k of DROPPED_ENV) delete env[k];
 	delete env.USAGE_KEY;
+	// The rented model's key, likewise: the pool holds it, no tool inherits it.
+	delete env.CELL_MODEL_KEY;
 	env.HOME = cfg.dataDir;
 	env.EIGHT_DATA_DIR = `${cfg.dataDir === "/" ? "" : cfg.dataDir}/.8gent`;
 	env.EIGHGENT_DEFAULT_TENANT = cfg.tenant;
