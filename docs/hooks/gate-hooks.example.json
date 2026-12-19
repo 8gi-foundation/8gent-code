@@ -1,20 +1,36 @@
 {
-	"_note": "Example only, not installed. Copy to ~/.8gent/hooks.json only after 8SO passes. The hooks block is the settings.json shape: paste the PreToolUse block from ~/.claude/settings.json on the machine whose gates you want, so matchers and commands are identical. Matchers below are the expected ones and must be checked against that file. A listed script that does not exist refuses every matching call.",
+	"_note": "Example only, not installed. Copy to ~/.8gent/hooks.json only after 8SO passes. The hooks block is the settings.json shape: paste the PreToolUse block from ~/.claude/settings.json on the machine whose gates you want, so matchers and commands are identical. Matchers for agent-gate (Agent|Bash) and rule-gate (Bash) match the MacBook settings.json as of 19 Dec 2026; the other guards there are listed by their own paths in that file. A listed script that does not exist refuses every matching call.",
 	"hooks": {
 		"PreToolUse": [
 			{
-				"matcher": "Agent|Task",
-				"hooks": [{ "type": "command", "command": "bun ~/.8gent/hooks/agent-gate.ts" }]
-			},
-			{
-				"matcher": "*",
-				"hooks": [{ "type": "command", "command": "bun ~/.8gent/hooks/rule-gate.ts" }]
+				"matcher": "Agent|Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/agent-gate.ts"
+					}
+				]
 			},
 			{
 				"matcher": "Bash",
 				"hooks": [
-					{ "type": "command", "command": "bun ~/.8gent/hooks/merge-guard.ts" },
-					{ "type": "command", "command": "bun ~/.claude/hooks/security-validator.ts" }
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/rule-gate.ts"
+					}
+				]
+			},
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/merge-guard.ts"
+					},
+					{
+						"type": "command",
+						"command": "bun run ~/.claude/hooks/security-validator.ts"
+					}
 				]
 			}
 		]
