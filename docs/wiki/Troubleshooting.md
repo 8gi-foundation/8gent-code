@@ -23,7 +23,7 @@ Each item below points to the repo doc it comes from. Start with `8gent doctor`,
 
 - `8gent requires Bun to run`: install Bun with the line it prints and open a new terminal.
 - `8gent: command not found` on Linux: `~/.local/bin` is not on `PATH`. Add it and open a new terminal ([Linux guide](../install/linux.md)).
-- `ENOENT ... 001-traces.sql` on `run` or `chat`: you have npm 0.17.0, a known bad release; see the options in [the install guide](../guides/install-and-first-prompt.md).
+- `ENOENT ... 001-traces.sql` on `run` or `chat`: you have an old npm 0.17.0 install. The npm package is withdrawn; reinstall with the standalone binary in [the install guide](../guides/install-and-first-prompt.md).
 
 ## Colors look wrong, or you want none
 
