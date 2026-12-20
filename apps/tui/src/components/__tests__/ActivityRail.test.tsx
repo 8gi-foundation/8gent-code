@@ -6,10 +6,11 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { Text } from "ink";
+import { Text, renderToString } from "ink";
 import React from "react";
 import { getProviderManager } from "../../../../../packages/providers/index.js";
 import { bodyPartForToolName, detectDefaultBodyPartsState } from "../../hooks/useBodyParts.js";
+import { deriveAgents } from "../../lib/activity-rail-derivation.js";
 import { t } from "../../theme.js";
 import {
 	ActivityRail,
@@ -388,5 +389,20 @@ describe("taskLabelLines", () => {
 		expect(rows).toHaveLength(2);
 		expect(rows[1].endsWith("…")).toBe(true);
 		for (const r of rows) expect(r.length).toBeLessThanOrEqual(30);
+	});
+});
+
+describe("8GENTS section", () => {
+	test("deriveAgents returns no rows when no agent is wired", () => {
+		expect(deriveAgents([])).toEqual([]);
+	});
+
+	test("is hidden when no agent is wired, so no placeholder row shows", () => {
+		const rendered = renderToString(
+			<ActivityRail {...baseProps} agents={deriveAgents([])} />,
+			{ columns: 34 },
+		);
+		expect(rendered).not.toContain("8GENTS");
+		expect(rendered).not.toContain("main");
 	});
 });
