@@ -12,11 +12,11 @@
 ## Install
 
 ```bash
-npm install -g @8gi-foundation/8gent-code
+curl -fsSL https://8gent.dev/install.sh | sh
 8gent
 ```
 
-The package runs on Bun, or on Node 22.5 or newer when Bun is not installed. One-line installers that need neither Bun nor Node, plus per-OS notes, are in [docs/user/install.md](docs/user/install.md). New to the tool? Start with the [user guide](docs/user/README.md).
+The installer downloads the signed standalone release binary and needs neither Bun nor Node. Per-OS notes and Windows PowerShell are in [docs/user/install.md](docs/user/install.md). New to the tool? Start with the [user guide](docs/user/README.md).
 
 To run from source:
 
