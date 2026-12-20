@@ -7643,63 +7643,13 @@ export function App({
 					// Handle /me (#4708): list, add and forget facts in the owned profile folder.
 					// confirm / undo (8gi-ops#419): move a proposed term into the map, or restore its prior text.
 					else if ((command as string) === "me") {
+						// The handler lives in me.ts (runMeCommand) so a test drives the same path the TUI does.
+						// The catch here covers only a failed import and cannot reach `me`.
 						import("../../../packages/memory/me.js")
-							.then((me) => {
-								const { meEnabled, meDir, loadMe, addFact, forgetFact } = me;
-								if (!meEnabled()) {
-									addSystemMessage(
-										"/me is off. Start 8gent with EIGHT_ME=1 to use your profile folder.",
-									);
-									return;
-								}
-								const dir = meDir();
-								const sub = args[0];
-								if (sub === "add") {
-									const text = args.slice(1).join(" ");
-									if (!text.trim()) return addSystemMessage("Usage: /me add <text>");
-									const f = addFact(dir, text);
-									addSystemMessage(`Added ${f.name} to ${dir}`);
-								} else if (sub === "forget") {
-									const name = args[1];
-									if (!name) return addSystemMessage("Usage: /me forget <name>");
-									addSystemMessage(
-										forgetFact(dir, name) ? `Forgot ${name}.` : `No fact named ${name} in ${dir}.`,
-									);
-								} else if (sub === "confirm" || sub === "undo") {
-									const name = args[1];
-									if (!name) return addSystemMessage(`Usage: /me ${sub} <term>`);
-									if (sub === "confirm") {
-										addSystemMessage(
-											me.confirmTerm(dir, name)
-												? `Confirmed ${name}. Undo with /me undo ${name}.`
-												: `No proposal named ${name}. Run /me to see what is waiting.`,
-										);
-									} else {
-										addSystemMessage(me.undoReply(name, me.undoTerm(dir, name)));
-									}
-								} else {
-									const facts = loadMe(dir).facts;
-									const proposals = me.listProposals(dir);
-									if (proposals.length > 0) {
-										// Every line an answer will read once confirmed, not just the definition (8SO F2 on #83).
-										addSystemMessage(
-											`Proposed, waiting for /me confirm <term>:\n${proposals
-												.map((f) => {
-													return me.proposalLine(dir, f.file.replace(/\.md$/, ""));
-												})
-												.join("\n\n")}`,
-										);
-									}
-									addSystemMessage(
-										facts.length === 0
-											? `Nothing in ${dir} yet. Try /me add <text>, or 8gent me import <dir>.`
-											: `${facts.length} facts in ${dir}\n${facts
-													.map((f) => `${f.name} (${f.type}): ${f.description}`)
-													.join("\n")}`,
-									);
-								}
-							})
-							.catch((e) => addSystemMessage(me.meErrorReply(e)));
+							.then((me) => me.runMeCommand(args, addSystemMessage))
+							.catch((e) =>
+								addSystemMessage(`Could not run /me: ${e instanceof Error ? e.message : String(e)}`),
+							);
 					}
 					// Handle /toolshed command: skill registry list | search | stats
 					else if ((command as string) === "toolshed") {

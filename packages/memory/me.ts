@@ -460,6 +460,67 @@ export function meErrorReply(e: unknown): string {
 		: `Could not run /me: ${msg}`;
 }
 
+/**
+ * The /me command as the TUI runs it: one call, every reply through `say`. Any error a branch
+ * throws becomes a reply (Refused: or Could not run /me:), so the founder always hears back.
+ */
+export function runMeCommand(
+	args: string[],
+	say: (message: string) => void,
+	env: Env = process.env,
+): void {
+	try {
+		if (!meEnabled(env)) {
+			say("/me is off. Start 8gent with EIGHT_ME=1 to use your profile folder.");
+			return;
+		}
+		const dir = meDir(env);
+		const sub = args[0];
+		if (sub === "add") {
+			const text = args.slice(1).join(" ");
+			if (!text.trim()) return say("Usage: /me add <text>");
+			const f = addFact(dir, text);
+			say(`Added ${f.name} to ${dir}`);
+		} else if (sub === "forget") {
+			const name = args[1];
+			if (!name) return say("Usage: /me forget <name>");
+			say(forgetFact(dir, name) ? `Forgot ${name}.` : `No fact named ${name} in ${dir}.`);
+		} else if (sub === "confirm" || sub === "undo") {
+			const name = args[1];
+			if (!name) return say(`Usage: /me ${sub} <term>`);
+			if (sub === "confirm") {
+				say(
+					confirmTerm(dir, name)
+						? `Confirmed ${name}. Undo with /me undo ${name}.`
+						: `No proposal named ${name}. Run /me to see what is waiting.`,
+				);
+			} else {
+				say(undoReply(name, undoTerm(dir, name)));
+			}
+		} else {
+			const facts = loadMe(dir).facts;
+			const proposals = listProposals(dir);
+			if (proposals.length > 0) {
+				// Every line an answer will read once confirmed, not just the definition (8SO F2 on #83).
+				say(
+					`Proposed, waiting for /me confirm <term>:\n${proposals
+						.map((f) => proposalLine(dir, f.file.replace(/\.md$/, "")))
+						.join("\n\n")}`,
+				);
+			}
+			say(
+				facts.length === 0
+					? `Nothing in ${dir} yet. Try /me add <text>, or 8gent me import <dir>.`
+					: `${facts.length} facts in ${dir}\n${facts
+							.map((f) => `${f.name} (${f.type}): ${f.description}`)
+							.join("\n")}`,
+			);
+		}
+	} catch (e) {
+		say(meErrorReply(e));
+	}
+}
+
 /** The reply for /me undo, saying which of the two things happened. */
 export function undoReply(name: string, result: "restored" | "removed" | false): string {
 	if (result === "restored") return `Restored ${name} to its earlier wording.`;
