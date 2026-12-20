@@ -17,6 +17,7 @@ import {
 import { resolveRetrySettings } from "../settings/retry";
 import { loadSettings } from "../settings/store";
 import { modelFetchAsFetch } from "./model-fetch";
+import { piiGatedFetch } from "./pii-egress";
 import { resolveOllamaBaseUrl } from "./text-tool-endpoint";
 
 export type LocalOrBuiltinProviderName =
@@ -99,9 +100,11 @@ export function createModel(config: ProviderConfig): LanguageModel {
 		// A hosted provider with no key gets no request at all (#3746): the
 		// refusal fires at send time, so a failover loop records it as this
 		// provider's error and nothing leaves the machine.
+		// A hosted base URL gets pseudonyms only, through the same personal-data
+		// gate as the legacy paths (#67); a local one is passed through untouched.
 		fetch: hostedWithoutKey(config.name, baseURL, apiKey)
 			? refuseWithoutKey(config.name, baseURL)
-			: guardedKeyedFetch(modelFetchAsFetch, apiKey),
+			: piiGatedFetch(guardedKeyedFetch(modelFetchAsFetch, apiKey)),
 		headers: {
 			...config.headers,
 			...(config.name === "openrouter"

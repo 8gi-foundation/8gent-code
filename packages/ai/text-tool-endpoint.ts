@@ -40,6 +40,7 @@ import {
 } from "../providers/thinking-request";
 import { noteStreamText } from "../specifications/session/durable-ledger";
 import { type ModelFetchTimers, modelFetch } from "./model-fetch";
+import { deanonymizeDeep, gateOutboundMessages, isHostedUrl } from "./pii-egress";
 import { OutputCapError, type TextToolReply } from "./text-tool-client";
 import type { TextTool } from "./text-tool-loop";
 import { type ParsedToolCall, type ToolSpec, escapeControlCharsInStrings } from "./text-tools";
@@ -1188,7 +1189,19 @@ export function buildTextToolCall(opts: {
 		return { ok: true, content };
 	};
 
-	return async (messages: ChatMessage[]): Promise<string | TextToolReply> => {
+	// #67: a hosted endpoint gets pseudonyms only, through the same personal-data
+	// gate as the legacy paths. Fails closed (PiiGateRefusal, nothing sent) when
+	// the gate cannot prove the request clean. A local endpoint is untouched.
+	const hosted = isHostedUrl(endpoint);
+	const run = hosted
+		? async (messages: ChatMessage[]): Promise<string | TextToolReply> => {
+				const gated = gateOutboundMessages(messages, endpoint);
+				return deanonymizeDeep(await send(gated.messages), gated.map);
+			}
+		: (messages: ChatMessage[]) => send(messages);
+	return run;
+
+	async function send(messages: ChatMessage[]): Promise<string | TextToolReply> {
 		const first = await attempt(messages);
 		let firstFailure: string;
 		if (first.ok) {
@@ -1240,7 +1253,7 @@ export function buildTextToolCall(opts: {
 				`Raw re-request without the parser: ${variant ? "failed" : "skipped"} (${rawNote}). ` +
 				`Retried once with a format reminder and it failed again (${retryFailure}).`,
 		);
-	};
+	}
 }
 
 // The OpenAI-style function-definition shape ToolExecutor.getToolDefinitions
