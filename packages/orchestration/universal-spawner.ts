@@ -9,6 +9,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { killProcessTree, shellInvocation } from "../core/shell";
+import { runCommandEnv } from "../eight/harness/child-env";
 
 // ============================================
 // Types
@@ -133,10 +134,16 @@ export function spawnCLIAgent(
 	let stderr = "";
 	let timedOut = false;
 
+	// A shell child never inherits the daemon's environment: the caller's env, else run_command's allowlist.
+	const childEnv: NodeJS.ProcessEnv =
+		runtime === "shell"
+			? ((options.env ?? runCommandEnv(process.env)) as NodeJS.ProcessEnv)
+			: { ...process.env, ...(options.env || {}) };
+
 	const proc = spawn(cmd, args, {
 		cwd,
 		stdio: ["pipe", "pipe", "pipe"],
-		env: { ...process.env, ...(options.env || {}) },
+		env: childEnv,
 		windowsHide: true,
 		windowsVerbatimArguments,
 		// POSIX: make the child its own process-group leader so a timeout or cancel

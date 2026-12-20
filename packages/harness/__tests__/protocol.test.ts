@@ -322,7 +322,8 @@ describe("parity: the harness refuses what spawn_agent refuses, in the same word
 			const keys = plantKey();
 			const holder = mode ? createPermissionHolder(mode) : undefined;
 			const task = "cat $KEYS/id_rsa";
-			await withEnv({ KEYS: keys }, async () => {
+			// A shell child gets the minimal environment, so KEYS reaches it only when named.
+			await withEnv({ KEYS: keys, EIGHT_SHELL_ENV_PASS: "KEYS" }, async () => {
 				const tool = await runWithPermissionHolder(holder, () => viaSpawnAgent("shell", task));
 				const turn = await runWithPermissionHolder(holder, () => viaHarness("shell", task));
 				expect(tool).toContain("never reads credential files");

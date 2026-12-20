@@ -262,7 +262,7 @@ describe("every judged spawner: its real shell sees exactly what the check judge
 		sameEnv(await native("run_command", { command: "env" }), boundaryEnv());
 	});
 
-	test("spawn_agent, shell runtime (keeps the full process environment plus its depth)", async () => {
+	test("spawn_agent, shell runtime (the minimal environment plus its depth, never the daemon's own, #89)", async () => {
 		const orch = await import("../orchestration");
 		const started = await native("spawn_agent", { task: "env", runtime: "shell" });
 		const id = JSON.parse(started).agentId as string;
@@ -272,7 +272,7 @@ describe("every judged spawner: its real shell sees exactly what the check judge
 			if (stdout === undefined) await Bun.sleep(100);
 		}
 		const depth = { [orch.AGENT_DEPTH_ENV]: String(orch.currentAgentDepth() + 1) };
-		sameEnv(stdout ?? "", { ...process.env, ...depth });
+		sameEnv(stdout ?? "", runCommandEnv(process.env, { ...buildChildEnv(process.env), ...depth }));
 	});
 
 	test("native background_start", async () => {
@@ -307,10 +307,13 @@ describe("through each real tool, a variable cannot carry a read outside", () =>
 });
 
 describe("spawn_agent's shell child: a variable cannot carry a read outside", () => {
-	test("a name only its full-environment shell has", async () => {
+	test("a name its shell does not get, as for run_command", async () => {
 		process.env.EIGHT_HEADLESS_APPROVE = "1";
-		withhold("ZZ_BCE_DEEP", path.join(outDir, "deep"));
-		const out = await native("spawn_agent", { task: "cat ${ZZ_BCE_DEEP}/../x", runtime: "shell" });
+		withhold("ZZ_BCE_WITHHELD", ws);
+		const out = await native("spawn_agent", {
+			task: `cat $ZZ_BCE_WITHHELD${outFile}`,
+			runtime: "shell",
+		});
 		expect(out).not.toContain("agentId");
 		expect(out).toContain("[BLOCKED]");
 	});
@@ -387,7 +390,9 @@ describe("a new spawner cannot skip the shared environment", () => {
 
 	test("the shell runtime's caller binds and passes the judged environment", () => {
 		const text = read("packages/orchestration/delegation-tools.ts");
-		expect(text).toContain("withShellEnv({ ...process.env, ...childAgentEnv() }");
+		expect(text).toContain("withShellEnv(shellEnv, async () => {");
+		expect(text).toContain("const shellEnv = runCommandEnv(process.env, {");
+		expect(text).toContain("...buildChildEnv(process.env),");
 		expect(text).toContain("env: judgedShellEnv() as Record<string, string>");
 		// spawn_agent starts the child with the planned environment, not one of its own.
 		expect(text).toContain("env: plan.env");

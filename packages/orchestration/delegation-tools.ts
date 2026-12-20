@@ -7,7 +7,12 @@
  * (#3112), which a native-path Orchestrator never saw.
  */
 
-import { judgedShellEnv, withShellEnv } from "../eight/harness/child-env";
+import {
+	buildChildEnv,
+	judgedShellEnv,
+	runCommandEnv,
+	withShellEnv,
+} from "../eight/harness/child-env";
 import {
 	type PermissionMode,
 	type PermissionModeHolder,
@@ -92,8 +97,9 @@ async function gateShellChild(
 			if (check === "denied")
 				return `[PERMISSION DENIED] Command blocked by security policy: ${command}`;
 			const { systemOneGate } = await import("../permissions/system-one-gate");
-			// The env the child is started with, so a `$VAR` is judged as the shell will see it.
-			const systemOne = await systemOneGate(command, systemOneEnvFor(mode, judgedShellEnv()), cwd);
+			// The gate reads its flags (EIGHT_SYSTEM_ONE, judge settings) from this process, as run_command
+			// does. A `$VAR` is still judged as the shell will see it: the boundary reads judgedShellEnv().
+			const systemOne = await systemOneGate(command, systemOneEnvFor(mode), cwd);
 			if (!systemOne.run) return systemOne.message as string;
 			const dangerous = isCommandDangerous(command);
 			if (
@@ -174,8 +180,8 @@ export type ProcessChildPlan =
  * spawn_agent and the harness protocol's SpawnerHarness both call this, so
  * neither can start a process the other would refuse.
  *
- * There is no caller-supplied environment: the child gets this process's
- * environment plus its depth, and a shell child is judged with exactly that
+ * There is no caller-supplied environment: a shell child gets run_command's
+ * allowlisted environment plus its depth, and a shell child is judged with exactly that
  * (judgedShellEnv). Any name a caller could set changes what an allowed
  * command does (git config, HOME, PATH, shell options), so none is taken.
  */
@@ -218,9 +224,13 @@ export async function planProcessChild(opts: {
 		return { run: true, runtime, task, env: childAgentEnv() };
 	}
 
-	// The shell child keeps this process's environment plus its depth. Its checks and its
-	// spawn both read that one environment (judgedShellEnv), so `$VAR` agrees.
-	return withShellEnv({ ...process.env, ...childAgentEnv() }, async () => {
+	// The shell child gets run_command's allowlisted environment (no daemon secrets) plus its
+	// depth. Its checks and its spawn both read that one environment (judgedShellEnv), so `$VAR` agrees.
+	const shellEnv = runCommandEnv(process.env, {
+		...buildChildEnv(process.env),
+		...childAgentEnv(),
+	});
+	return withShellEnv(shellEnv, async () => {
 		// runtime "shell" runs the task through sh -c, so it is a shell command.
 		if (child) {
 			const blocked = await gateShellChild(task, cwd, child);
@@ -232,7 +242,7 @@ export async function planProcessChild(opts: {
 				return { run: false, refusal: `[BLOCKED] ${validation.reason}. Command: ${task}` } as const;
 			const { systemOneGate } = await import("../permissions/system-one-gate");
 			// Judged where it runs, so the read boundary resolves its paths there (#4880).
-			const systemOne = await systemOneGate(task, judgedShellEnv(), cwd);
+			const systemOne = await systemOneGate(task, process.env, cwd);
 			if (!systemOne.run) return { run: false, refusal: systemOne.message as string } as const;
 		}
 		// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
