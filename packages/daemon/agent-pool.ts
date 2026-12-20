@@ -25,6 +25,7 @@ import {
 } from "./classroom";
 import { dataDirPath, getDataDir } from "./data-dir";
 import { bus } from "./events";
+import { FileNotes } from "./file-notes";
 import { classifyInput, gateInput } from "./input-gate";
 import { type QueueRequest, type QueueStatus, type Receipt, WorkQueue } from "./queue";
 import type { SessionJournal } from "./session-journal";
@@ -241,6 +242,8 @@ export class AgentPool {
 	private readonly modelVerification = new Map<string, "ok" | Error>();
 	/** Set only in a founder cell (8gi-ops#95). Null: every path below is unchanged. */
 	private readonly cell: PoolCell | null;
+	/** Who read which file, and notes owed when another session writes it (#79). */
+	private readonly fileNotes = new FileNotes();
 
 	constructor(
 		config: Partial<PoolConfig> = {},
@@ -377,6 +380,7 @@ export class AgentPool {
 				);
 				this.sessions.delete(id);
 				this.unjournal(id);
+				this.fileNotes.forget(id);
 				bus.emit("session:end", { sessionId: id, reason: "idle-timeout" });
 			}
 		}
@@ -780,7 +784,10 @@ export class AgentPool {
 
 		const startMs = Date.now();
 		try {
-			const modelCall = (): Promise<string> => entry.agent.chat(text);
+			// #79: files this session read that another session changed since, as a note only.
+			const note = this.fileNotes.take(sessionId);
+			const modelText = note ? `${note}\n\n${text}` : text;
+			const modelCall = (): Promise<string> => entry.agent.chat(modelText);
 			const response = await (turn
 				? withChannelApprovals(sessionId, turn, entry.agent.getWorkingDirectory(), modelCall)
 				: modelCall());
@@ -859,6 +866,7 @@ export class AgentPool {
 
 		this.sessions.delete(sessionId);
 		this.unjournal(sessionId);
+		this.fileNotes.forget(sessionId);
 		// A destroyed session must not keep running its in-flight turn.
 		if (entry.busy) {
 			try {
@@ -991,8 +999,11 @@ export class AgentPool {
 
 	/** Build event callbacks that bridge Agent events to the daemon EventBus */
 	private buildEventCallbacks(sessionId: string): AgentEventCallbacks {
+		const cwd = (): string =>
+			this.sessions.get(sessionId)?.agent.getWorkingDirectory() ?? this.config.workingDirectory;
 		return {
 			onToolStart: (event) => {
+				this.fileNotes.toolStart(sessionId, cwd(), event.toolName, event.args, event.toolCallId);
 				this.journalTool(sessionId, () =>
 					this.journal?.markToolStart(sessionId, {
 						id: event.toolCallId,
@@ -1010,6 +1021,8 @@ export class AgentPool {
 			},
 
 			onToolEnd: (event) => {
+				const { toolName, args, toolCallId, success } = event;
+				this.fileNotes.toolEnd(sessionId, cwd(), toolName, args, toolCallId, success);
 				this.journalTool(sessionId, () => this.journal?.markToolEnd(sessionId, event.toolCallId));
 				bus.emit("tool:result", {
 					sessionId,
