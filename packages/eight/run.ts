@@ -25,7 +25,7 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { isEmptyReplyNote } from "../ai/text-tool-loop";
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
-import { resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
+import { DEFAULT_OLLAMA_BASE_URL, resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
 import { readableModelName } from "../providers/model-reroute";
 import { autoSwitchLine, soleRunnableProvider } from "../providers/only-runnable";
 import { chooseRouting } from "../decide/routing";
@@ -1387,12 +1387,19 @@ export async function runRunCommand(
 				return undefined;
 			}
 		})();
+		// The registry's resolved endpoint applies to built-ins too: a declared provider already
+		// carries its own, and dropping it here is how the client fell back to a different host.
+		// Ollama's compiled default is not a resolved endpoint: where Ollama lives is
+		// OLLAMA_BASE_URL, then OLLAMA_HOST, then localhost:11434 (#3076). Passing the literal
+		// sent every `8gent run --provider ollama` to localhost:11434 whatever the env named.
+		const baseUrl =
+			provider === "ollama" && declared?.baseUrl === DEFAULT_OLLAMA_BASE_URL
+				? resolveOllamaBaseUrl()
+				: declared?.baseUrl;
 		const agent = new Agent({
 			model,
 			runtime,
-			// The registry's resolved endpoint applies to built-ins too: a declared provider already
-			// carries its own, and dropping it here is how the client fell back to a different host.
-			baseUrl: declared?.baseUrl,
+			baseUrl,
 			...(providerKey ? { apiKey: providerKey } : {}),
 			workingDirectory: opts.cwd || process.cwd(),
 			maxTurns: opts.maxTurns ?? 30,
