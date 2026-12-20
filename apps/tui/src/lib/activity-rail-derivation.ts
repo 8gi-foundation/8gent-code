@@ -172,8 +172,9 @@ export function deriveAgents(
 	agents: ReadonlyArray<OrchestrationAgentSnapshot>,
 ): ActivityRailAgentRow[] {
 	if (agents.length === 0) {
-		// No real agents wired - return a quiet idle row instead of stub names.
-		return [{ name: "main", state: "idle" }];
+		// No sub-8gent is running. No stand-in row: the header and the tab bar
+		// already name the session, and a row here repeats it.
+		return [];
 	}
 	return agents.map((a) => {
 		const s = (a.status || "").toLowerCase();
