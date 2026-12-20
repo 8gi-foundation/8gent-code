@@ -369,14 +369,26 @@ export function proposeTerm(dir: string, t: TermInput): string {
 	return file;
 }
 
+/** Any control (Cc) or format (Cf) character except newline and tab. */
+const HIDDEN_CHARS = /(?![\n\t])[\p{Cc}\p{Cf}]/u;
+
 /**
  * What `/me confirm` would write for a proposal, rebuilt from its parsed term fields, or null
  * when it is not a term named for its file. A file in proposed/ can be hand-written with any
  * text (8SO F2 on #83), so nothing is copied raw: the founder confirms exactly what they saw.
+ * Throws, naming the term, when the file holds hidden characters (8SO N1 on #83).
  */
 export function committedTerm(dir: string, name: string): { text: string; fact: MeFact } | null {
 	const n = termName(name);
 	const raw = readIfFile(path.join(dir, PROPOSED_DIR, `${n}.md`));
+	// Control and format characters (ESC[8m conceal, U+202E right-to-left, zero-width) can hide
+	// or reorder words on screen, so the founder would confirm text they never saw (8SO N1 on #83).
+	// The whole file is checked before parsing, so the preview and the commit share one checked value.
+	if (raw !== null && HIDDEN_CHARS.test(raw)) {
+		throw new Error(
+			`Refused ${n}: its text has hidden characters that can hide or reorder words on screen, so you could not see all of it. Ask for ${n} to be proposed again in plain text.`,
+		);
+	}
 	const f = raw === null ? null : parseFact(`${n}.md`, raw);
 	if (!f || f.type !== "term" || f.name !== n || !oneLine(f.body)) return null;
 	const text = serialiseTerm({
