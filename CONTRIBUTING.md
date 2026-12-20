@@ -17,9 +17,12 @@ Instead of reading entire files and searching through codebases, we use:
 ### Users
 
 ```bash
-npm install -g @8gi-foundation/8gent-code
+curl -fsSL https://8gent.dev/install.sh | sh   # the release binary, latest version
 8gent
 ```
+
+The npm package is withdrawn and is not a supported install path; the binary is the
+supported install path. `8gent update --check` reports the version you are on.
 
 ### Contributors (from source)
 
