@@ -105,4 +105,10 @@ describe("a command the model runs cannot read the daemon's secrets (#68)", () =
 	test("git argv tools: git's environment holds no secret", async () => {
 		expectNoSecret(await call("git_status"));
 	});
+
+	// gh takes its own allowlist (GH_ENV_NAMES), so it needs its own case. GH_TOKEN
+	// reaches gh on purpose and is not in the planted set.
+	test("gh argv tools: gh's environment holds no secret", async () => {
+		expectNoSecret(await call("gh_pr_list"));
+	});
 });
