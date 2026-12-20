@@ -15,6 +15,7 @@ import {
 	requestTuiApproval,
 } from "../../../../packages/permissions/tui-approval-channel";
 import { ModelFailover } from "../../../../packages/providers/failover";
+import { type ActivityRailProps, ActivityRail } from "../components/ActivityRail";
 import { type GitRunner, computeGitSync, gitView } from "../hooks/useGitSync";
 import {
 	deriveActiveTasks,
@@ -284,8 +285,23 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents has no stand-in row when no sub-8gent runs (#277)", () => {
+		expect(deriveAgents([])).toEqual([]);
+		// The rail says so in words, not with a hollow "○ main" row.
+		const rail = JSON.stringify(
+			ActivityRail({
+				tasks: [],
+				tools: [],
+				providers: [],
+				memory: {},
+				agents: deriveAgents([]),
+			} as ActivityRailProps),
+		);
+		expect(rail).toContain("none running");
+		expect(rail).not.toContain("main");
+	});
+
+	test("deriveAgents collapses statuses", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
