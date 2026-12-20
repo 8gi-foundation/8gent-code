@@ -5,23 +5,47 @@
  * never carries file text, and nothing here blocks or slows the writer.
  */
 
-import { readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { resolve } from "node:path";
 
 const READ_TOOLS: ReadonlySet<string> = new Set(["read_file"]);
 const WRITE_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file"]);
+/** Larger files are noted without line counts, so a snapshot stays cheap on the daemon thread. */
+export const SNAPSHOT_MAX_BYTES = 1024 * 1024;
+/** Paths listed in one note; the rest are counted, so a mass edit cannot flood a turn. */
+export const NOTE_MAX_PATHS = 20;
 
 interface Change {
 	by: Set<string>;
 	added: number;
 	removed: number;
+	/** False once any write to this path could not be counted. */
+	counted: boolean;
 }
 
-function linesOf(path: string): string[] {
+/**
+ * A file's lines, or null when they are not counted. Opened without following a
+ * final symlink and without blocking (a FIFO returns at once), then only a
+ * regular file under the cap is read, by fd, so a swap after the check is not read.
+ */
+function linesOf(path: string): string[] | null {
+	let fd: number;
 	try {
-		return readFileSync(path, "utf8").split("\n");
+		fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	} catch (err) {
+		// A new file counts from empty; a symlink or unreadable path is not counted.
+		return (err as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+	}
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > SNAPSHOT_MAX_BYTES) return null;
+		const buf = Buffer.alloc(st.size + 1);
+		const n = readSync(fd, buf, 0, buf.length, 0);
+		return n > st.size ? null : buf.toString("utf8", 0, n).split("\n"); // grew while read: not counted
 	} catch {
-		return []; // a new file, or one that cannot be read: count from empty
+		return null;
+	} finally {
+		closeSync(fd);
 	}
 }
 
@@ -43,8 +67,8 @@ export function lineDelta(before: string[], after: string[]): { added: number; r
 export class FileNotes {
 	/** Absolute path to the sessions that have read (or written) it. */
 	private readers = new Map<string, Set<string>>();
-	/** A file's lines just before a watched write in flight, by session and tool call. Never sent. */
-	private before = new Map<string, string[]>();
+	/** A file's lines just before a watched write in flight (null: not counted), by session and tool call. Never sent. */
+	private before = new Map<string, string[] | null>();
 	/** Notes waiting for each session's next turn: path to change. */
 	private pending = new Map<string, Map<string, Change>>();
 
@@ -82,19 +106,23 @@ export class FileNotes {
 	): void {
 		const path = this.pathOf(cwd, args);
 		const key = `${sessionId}\0${callId}`;
-		const before = this.before.get(key);
+		const watched = this.before.has(key);
+		const before = this.before.get(key) ?? null;
 		this.before.delete(key);
 		if (!path || !ok || !(READ_TOOLS.has(tool) || WRITE_TOOLS.has(tool))) return;
 		const readers = this.readers.get(path) ?? new Set<string>();
-		if (WRITE_TOOLS.has(tool) && before) {
-			const { added, removed } = lineDelta(before, linesOf(path));
+		if (WRITE_TOOLS.has(tool) && watched) {
+			const after = before ? linesOf(path) : null;
+			const delta = before && after ? lineDelta(before, after) : null;
 			for (const reader of readers) {
 				if (reader === sessionId) continue;
 				const notes = this.pending.get(reader) ?? new Map<string, Change>();
-				const c = notes.get(path) ?? { by: new Set<string>(), added: 0, removed: 0 };
+				const c = notes.get(path) ?? { by: new Set<string>(), added: 0, removed: 0, counted: true };
 				c.by.add(sessionId);
-				c.added += added;
-				c.removed += removed;
+				if (delta) {
+					c.added += delta.added;
+					c.removed += delta.removed;
+				} else c.counted = false;
 				notes.set(path, c);
 				this.pending.set(reader, notes);
 			}
@@ -109,11 +137,20 @@ export class FileNotes {
 		const notes = this.pending.get(sessionId);
 		this.pending.delete(sessionId);
 		if (!notes?.size) return null;
-		const lines = [...notes].map(
-			([path, c]) =>
-				`- ${path}: changed by session ${[...c.by].join(", ")} (+${c.added} -${c.removed} lines)`,
-		);
+		const lines = [...notes]
+			.slice(0, NOTE_MAX_PATHS)
+			.map(
+				([path, c]) =>
+					`- ${path}: changed by session ${[...c.by].join(", ")} (${c.counted ? `+${c.added} -${c.removed} lines` : "line counts not taken"})`,
+			);
+		if (notes.size > NOTE_MAX_PATHS) lines.push(`- and ${notes.size - NOTE_MAX_PATHS} more files`);
 		return `[file note] Files you read were changed by another session since. Re-read before relying on them:\n${lines.join("\n")}`;
+	}
+
+	/** Drop pre-write snapshots a session still holds (a tool aborted before its end event). */
+	endTurn(sessionId: string): void {
+		for (const key of this.before.keys())
+			if (key.startsWith(`${sessionId}\0`)) this.before.delete(key);
 	}
 
 	/** Drop everything held for a session that ended. */
@@ -123,7 +160,6 @@ export class FileNotes {
 			ids.delete(sessionId);
 			if (!ids.size) this.readers.delete(path);
 		}
-		for (const key of this.before.keys())
-			if (key.startsWith(`${sessionId}\0`)) this.before.delete(key);
+		this.endTurn(sessionId);
 	}
 }

@@ -793,7 +793,7 @@ export class AgentPool {
 				: modelCall());
 
 			// Track token usage (estimate: ~4 chars/token).
-			const promptTokens = Math.ceil(text.length / 4);
+			const promptTokens = Math.ceil(modelText.length / 4); // the file note costs tokens too (#79)
 			const completionTokens = Math.ceil(response.length / 4);
 			// Wave 4 GATE: per-tenant attribution. Mirrors local budget AND
 			// emits an `llm` event for off-box shipping via Vector + Loki.
@@ -835,6 +835,7 @@ export class AgentPool {
 			// with an answer or an error, so it is never continued (#4082).
 			this.journalTool(sessionId, () => this.journal?.clearInFlight(sessionId));
 			this.journalTool(sessionId, () => this.journal?.markTurnEnd(sessionId));
+			this.fileNotes.endTurn(sessionId); // no pre-write snapshot outlives its turn (#79)
 			this.release(entry);
 		}
 	}
@@ -999,11 +1000,22 @@ export class AgentPool {
 
 	/** Build event callbacks that bridge Agent events to the daemon EventBus */
 	private buildEventCallbacks(sessionId: string): AgentEventCallbacks {
-		const cwd = (): string =>
-			this.sessions.get(sessionId)?.agent.getWorkingDirectory() ?? this.config.workingDirectory;
+		// #79: file notes take events only from this session while it lives. The
+		// entry is bound at the first tool event (always inside a turn), so a tool
+		// still finishing after destroy, even under a reused id, is ignored.
+		let owner: SessionEntry | undefined;
+		const live = (): SessionEntry | undefined => {
+			const entry = this.sessions.get(sessionId);
+			owner ??= entry;
+			return entry !== undefined && entry === owner ? entry : undefined;
+		};
 		return {
 			onToolStart: (event) => {
-				this.fileNotes.toolStart(sessionId, cwd(), event.toolName, event.args, event.toolCallId);
+				const entry = live();
+				if (entry) {
+					const cwd = entry.agent.getWorkingDirectory();
+					this.fileNotes.toolStart(sessionId, cwd, event.toolName, event.args, event.toolCallId);
+				}
 				this.journalTool(sessionId, () =>
 					this.journal?.markToolStart(sessionId, {
 						id: event.toolCallId,
@@ -1021,8 +1033,12 @@ export class AgentPool {
 			},
 
 			onToolEnd: (event) => {
-				const { toolName, args, toolCallId, success } = event;
-				this.fileNotes.toolEnd(sessionId, cwd(), toolName, args, toolCallId, success);
+				const entry = live();
+				if (entry) {
+					const { toolName, args, toolCallId, success } = event;
+					const cwd = entry.agent.getWorkingDirectory();
+					this.fileNotes.toolEnd(sessionId, cwd, toolName, args, toolCallId, success);
+				}
 				this.journalTool(sessionId, () => this.journal?.markToolEnd(sessionId, event.toolCallId));
 				bus.emit("tool:result", {
 					sessionId,
