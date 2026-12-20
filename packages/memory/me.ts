@@ -390,7 +390,7 @@ export function committedTerm(dir: string, name: string): { text: string; fact: 
 	// The whole file is checked before parsing, so the preview and the commit share one checked value.
 	if (raw !== null && HIDDEN_CHARS.test(raw)) {
 		throw new Error(
-			`Refused ${n}: its text has hidden characters that can hide or reorder words on screen, so you could not see all of it. Ask for ${n} to be proposed again in plain text.`,
+			`Refused: ${n} has hidden characters that can hide or reorder words on screen, so you could not see all of it. Ask for ${n} to be proposed again in plain text.`,
 		);
 	}
 	const f = raw === null ? null : parseFact(`${n}.md`, raw);
@@ -423,6 +423,50 @@ export function proposalPreview(dir: string, name: string): string | null {
 	return c.fact.source ? `${shown}\nSource: ${c.fact.source}` : shown;
 }
 
+/** Control and format characters made visible, so a file name or message cannot hide or reorder words. */
+export function visibleText(s: string): string {
+	return s.replace(new RegExp(HIDDEN_CHARS.source, "gu"), (c) => {
+		const hex = (c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0");
+		return `\\u{${hex}}`;
+	});
+}
+
+/**
+ * One proposal as the founder reads it in the TUI: the preview without the markdown heading
+ * marks (a screen reader reads "###" aloud), or the one reason /me confirm would refuse it and
+ * the next step (8DO H5, read 2 on #83). The file name is shown escaped: it is not yet checked.
+ */
+export function proposalLine(dir: string, name: string): string {
+	const shown = proposalPreview(dir, name);
+	if (shown !== null) return shown.replace(/^### /, "");
+	const term = visibleText(name);
+	let hidden = false;
+	try {
+		const raw = readIfFile(path.join(dir, PROPOSED_DIR, `${termName(name)}.md`));
+		hidden = raw !== null && HIDDEN_CHARS.test(raw);
+	} catch {
+		// Not a term name: the file is named in a way no term has.
+	}
+	return hidden
+		? `Refused: ${term} has hidden characters that can hide or reorder words on screen. Ask for ${term} to be proposed again in plain text.`
+		: `Refused: ${term} is not written as a term. Ask for ${term} to be proposed again as a term.`;
+}
+
+/** The reply for an error thrown by a /me command: a refusal says Refused, anything else says it could not run. */
+export function meErrorReply(e: unknown): string {
+	const msg = visibleText(e instanceof Error ? e.message : String(e));
+	return /^(Refused:|Not a term name)/.test(msg)
+		? `Refused: ${msg.replace(/^Refused:\s*/, "")}`
+		: `Could not run /me: ${msg}`;
+}
+
+/** The reply for /me undo, saying which of the two things happened. */
+export function undoReply(name: string, result: "restored" | "removed" | false): string {
+	if (result === "restored") return `Restored ${name} to its earlier wording.`;
+	if (result === "removed") return `Removed ${name}: it was new.`;
+	return `Nothing to undo for ${name}. Run /me to see what is waiting.`;
+}
+
 export function listProposals(dir: string): MeFact[] {
 	return loadMe(path.join(dir, PROPOSED_DIR)).facts;
 }
@@ -448,8 +492,11 @@ export function confirmTerm(dir: string, name: string): boolean {
 	return true;
 }
 
-/** Restore the text a term had before its last confirm (none: the term goes). */
-export function undoTerm(dir: string, name: string): boolean {
+/**
+ * Restore the text a term had before its last confirm (none: the term goes).
+ * Says which happened: "restored", "removed" (it was new), or false when there is nothing to undo.
+ */
+export function undoTerm(dir: string, name: string): "restored" | "removed" | false {
 	const n = termName(name);
 	const hp = path.join(dir, HISTORY_FILE);
 	const lines = (readIfFile(hp) ?? "").split("\n").filter(Boolean);
@@ -473,5 +520,5 @@ export function undoTerm(dir: string, name: string): boolean {
 	else writeRegular(target, before);
 	lines.splice(i, 1);
 	writeRegular(hp, lines.map((l) => `${l}\n`).join(""));
-	return true;
+	return before === null ? "removed" : "restored";
 }

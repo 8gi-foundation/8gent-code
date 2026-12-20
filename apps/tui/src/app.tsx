@@ -7675,11 +7675,7 @@ export function App({
 												: `No proposal named ${name}. Run /me to see what is waiting.`,
 										);
 									} else {
-										addSystemMessage(
-											me.undoTerm(dir, name)
-												? `Undone: the last confirm of ${name}.`
-												: `Nothing to undo for ${name}. Run /me to see what is waiting.`,
-										);
+										addSystemMessage(me.undoReply(name, me.undoTerm(dir, name)));
 									}
 								} else {
 									const facts = loadMe(dir).facts;
@@ -7689,11 +7685,7 @@ export function App({
 										addSystemMessage(
 											`Proposed, waiting for /me confirm <term>:\n${proposals
 												.map((f) => {
-													const term = f.file.replace(/\.md$/, "");
-													return (
-														me.proposalPreview(dir, term) ??
-														`${term} cannot be confirmed: it has hidden characters or is not written as a term. Ask for ${term} to be proposed again.`
-													);
+													return me.proposalLine(dir, f.file.replace(/\.md$/, ""));
 												})
 												.join("\n\n")}`,
 										);
@@ -7707,9 +7699,7 @@ export function App({
 									);
 								}
 							})
-							.catch((e) =>
-								addSystemMessage(`/me failed: ${e instanceof Error ? e.message : String(e)}`),
-							);
+							.catch((e) => addSystemMessage(me.meErrorReply(e)));
 					}
 					// Handle /toolshed command: skill registry list | search | stats
 					else if ((command as string) === "toolshed") {

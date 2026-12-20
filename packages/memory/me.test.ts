@@ -15,6 +15,10 @@ import {
 	proposalPreview,
 	proposeTerm,
 	undoTerm,
+	undoReply,
+	proposalLine,
+	meErrorReply,
+	visibleText,
 } from "./me.js";
 import { estimateTokens } from "./types.js";
 
@@ -230,10 +234,10 @@ describe("founder's map: terms are proposed, confirmed and undone (8gi-ops#419)"
 		proposeTerm(dir, { ...customer, definition: "Anyone who ever ordered." });
 		confirmTerm(dir, "customer");
 		expect(meBlockForTurn(ask, on())).toContain("Anyone who ever ordered.");
-		expect(undoTerm(dir, "customer")).toBe(true);
+		expect(undoTerm(dir, "customer")).toBe("restored");
 		expect(fs.readFileSync(path.join(dir, "customer.md"), "utf8")).toBe(first);
 		expect(meBlockForTurn(ask, on())).not.toContain("Anyone who ever ordered.");
-		expect(undoTerm(dir, "customer")).toBe(true);
+		expect(undoTerm(dir, "customer")).toBe("removed");
 		expect(fs.existsSync(path.join(dir, "customer.md"))).toBe(false);
 		expect(undoTerm(dir, "customer")).toBe(false);
 	});
@@ -311,8 +315,62 @@ describe("founder's map: terms are proposed, confirmed and undone (8gi-ops#419)"
 			// Newest last: undo scans from the end, so it meets these before the real line.
 			'{"term":"customer","before":7}\nnull\nnot json\n',
 		);
-		expect(undoTerm(dir, "customer")).toBe(true);
+		expect(undoTerm(dir, "customer")).toBe("removed");
 		expect(fs.existsSync(path.join(dir, "customer.md"))).toBe(false);
+	});
+
+	// 8DO H2 on #83 (#94): the reply says which of the two things undo did.
+	test("undo replies say restored or removed, in plain words", () => {
+		expect(undoReply("customer", "restored")).toBe("Restored customer to its earlier wording.");
+		expect(undoReply("customer", "removed")).toBe("Removed customer: it was new.");
+		expect(undoReply("customer", false)).toBe(
+			"Nothing to undo for customer. Run /me to see what is waiting.",
+		);
+	});
+
+	// 8DO H5 on #83 (#94) and read 2 (#95).
+	test("a refused proposal names its one reason and the next step, and starts with Refused:", () => {
+		handWritten("feedback", "");
+		expect(proposalLine(dir, "customer")).toBe(
+			"Refused: customer is not written as a term. Ask for customer to be proposed again as a term.",
+		);
+		handWritten("term", "", "Someone who paid once.\x1b[8m hidden");
+		expect(proposalLine(dir, "customer")).toBe(
+			"Refused: customer has hidden characters that can hide or reorder words on screen. Ask for customer to be proposed again in plain text.",
+		);
+		expect(() => confirmTerm(dir, "customer")).toThrow(/^Refused: customer has hidden characters/);
+	});
+
+	test("an error reply starts with Refused: for a refusal, never /me failed", () => {
+		let thrown: unknown;
+		handWritten("term", "", "Someone who paid once.\u202E reversed");
+		try {
+			confirmTerm(dir, "customer");
+		} catch (e) {
+			thrown = e;
+		}
+		expect(meErrorReply(thrown).startsWith("Refused: customer has hidden characters")).toBe(true);
+		expect(meErrorReply(new Error("Not a term name: Bad Name"))).toBe(
+			"Refused: Not a term name: Bad Name",
+		);
+		expect(meErrorReply(new Error("disk full"))).toBe("Could not run /me: disk full");
+		expect(meErrorReply(new Error("disk full"))).not.toContain("failed");
+	});
+
+	test("the TUI preview has no ### heading marks; the prompt block keeps them", () => {
+		proposeTerm(dir, customer);
+		const line = proposalLine(dir, "customer");
+		expect(line.startsWith("customer (also: client, buyer)\n")).toBe(true);
+		expect(line).not.toContain("###");
+		expect(proposalPreview(dir, "customer")).toContain("### customer");
+	});
+
+	test("a file name with hidden characters is shown escaped", () => {
+		expect(visibleText("cust\u202Eomer\x1b[8m")).toBe("cust\\u{202E}omer\\u{001B}[8m");
+		const line = proposalLine(dir, "cust\u202Eomer");
+		expect(line).toContain("cust\\u{202E}omer");
+		expect(line).not.toContain("\u202E");
+		expect(line.startsWith("Refused:")).toBe(true);
 	});
 });
 
