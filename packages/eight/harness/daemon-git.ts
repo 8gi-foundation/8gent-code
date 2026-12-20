@@ -164,6 +164,19 @@ const chunk = Buffer.allocUnsafe(CHUNK);
 /** Above this a tracked file is not read: it counts as modified (fingerprint: its stat). */
 export const HASH_CAP = 256 * 1024 * 1024;
 
+/**
+ * Bytes one readWorkTree or treeFingerprint call may hash (#105). HASH_CAP bounds one file;
+ * this bounds the call, so many files just under the cap cannot hold the daemon for
+ * minutes. 512 MiB is 2x the largest hashable file and about 0.5 s of sha1 at ~1 GB/s; a
+ * normal repo's changed or first-seen content is far below it. Cached hits spend nothing.
+ */
+export const HASH_BUDGET = 512 * 1024 * 1024;
+
+/** Bytes still hashable in one call; shared by every workTreeEntry of that call. */
+export interface HashBudget {
+	left: number;
+}
+
 /** Feeds exactly `size` bytes of fd to sink. false when the file shrank or grew meanwhile. */
 function readExactly(fd: number, size: number, sink: (b: Buffer) => void): boolean {
 	for (let left = size; left > 0; ) {
@@ -244,6 +257,7 @@ export function workTreeEntry(
 	rel: string,
 	algo: string,
 	dirs?: Map<string, boolean>,
+	budget?: HashBudget,
 ): WorkTreeEntry | null {
 	if (!insideTop(top, rel, dirs)) return null;
 	const abs = `${top}/${rel}`;
@@ -273,6 +287,14 @@ export function workTreeEntry(
 		const hit = hashCache.get(key);
 		if (hit?.sig === sig) return { mode, oid: hit.oid, sig };
 		if (st.size > HASH_CAP) return { mode, oid: null, sig };
+		if (budget) {
+			// Out of budget: not hashed, so it reads as modified, never as clean (#105).
+			if (st.size > budget.left) {
+				budget.left = 0;
+				return { mode, oid: null, sig };
+			}
+			budget.left -= st.size;
+		}
 		// Again just before reading, uncached: a directory swapped for a symlink since the
 		// first check must not get an outside file read.
 		if (!insideTop(top, rel)) return null;
@@ -299,11 +321,12 @@ export function workTreeEntry(
  * Differences from status: renames show as a delete and an add; submodules (gitlinks) are
  * not inspected; a file whose checkout is converted (CRLF, ident, a filter such as LFS)
  * reads as modified, because the daemon does not apply the conversion; a file over
- * HASH_CAP reads as modified without being read.
+ * HASH_CAP reads as modified without being read; once a call has hashed HASH_BUDGET bytes
+ * every further uncached file reads as modified without being read.
  */
 export function readWorkTree(
 	cwd: string,
-	opts: { collapseUntracked?: boolean } = {},
+	opts: { collapseUntracked?: boolean; budget?: HashBudget } = {},
 	source: Env = process.env,
 ): WorkTreeState | null {
 	const probe = daemonGit(cwd, ["rev-parse", "--show-toplevel", "--show-object-format"], source);
@@ -332,6 +355,7 @@ export function readWorkTree(
 	const unstaged = new Map<string, string>();
 	const seen = new Set<string>();
 	const dirs = new Map<string, boolean>();
+	const budget = opts.budget ?? { left: HASH_BUDGET };
 	const index = gitOk(
 		top,
 		["ls-files", "-z", "--format=%(objectmode) %(objectname) %(stage) %(path)"],
@@ -353,7 +377,7 @@ export function readWorkTree(
 		if (h === undefined) staged.set(p, "A");
 		else if (h !== `${mode} ${oid}`) staged.set(p, "M");
 		if (mode === "160000") continue; // a submodule: not inspected
-		const wt = workTreeEntry(top, p, algo, dirs);
+		const wt = workTreeEntry(top, p, algo, dirs, budget);
 		if (!wt) unstaged.set(p, "D");
 		else if (wt.oid !== oid || wt.mode !== mode) unstaged.set(p, "M");
 	}

@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CommitGate, hasUnstaged, treeFingerprint } from "./commit-gate";
 import { completionSelfCheckNudge, gitSnapshot } from "./completion-selfcheck";
-import { readWorkTree } from "./harness/daemon-git";
+import { HASH_CAP, readWorkTree } from "./harness/daemon-git";
 import { readRepoSnapshot } from "./honesty";
 import { ensureScratchExcluded } from "./scratch-exclude";
 
@@ -610,4 +610,66 @@ console.log(JSON.stringify({ unstaged: Object.fromEntries(wt.unstaged), wtGrowth
 		const src = readFileSync(COMMIT_GATE, "utf8");
 		expect(src.match(/\b(statSync|lstatSync|readFileSync|openSync|readSync)\b/g) ?? []).toEqual([]);
 	});
+});
+
+describe("#105: one call hashes at most HASH_BUDGET bytes", () => {
+	// 8SO read 3 residual 6: 32 files just under the cap, sparse, planted with
+	// update-index --cacheinfo, touched so the hash cache misses. At deed3be6 one call
+	// hashes all 32 (about 8 GiB). Now it hashes two (512 MiB) and the rest read as changed.
+	const N = 32;
+	const BOUND_MS = 1500; // one call; deed3be6 takes ~2.8 s (readWorkTree) and ~5.6 s (fingerprint) here
+
+	function plantMany(name: string): string {
+		const r = freshRepo(name, "");
+		const any = blobOid(r, join(r, "a.txt"));
+		for (let i = 0; i < N; i++) {
+			sparse(join(r, `h${i}`), HASH_CAP - 1);
+			sh(r, "update-index", "--add", "--cacheinfo", `100644,${any},h${i}`);
+		}
+		return r;
+	}
+	const touchAll = (r: string, k: number, prefix = "h", n = N) => {
+		for (let i = 0; i < n; i++) utimesSync(join(r, `${prefix}${i}`), 1_900_000_000 + k, 1_900_000_000 + k);
+	};
+
+	test("readWorkTree on N files just under the cap is bounded and reports the unhashed as modified", () => {
+		const r = plantMany("budget-rwt");
+		touchAll(r, 1);
+		const t = performance.now();
+		const wt = readWorkTree(r);
+		const ms = performance.now() - t;
+		expect(ms).toBeLessThan(BOUND_MS);
+		// the planted oid is a.txt's, so a hashed file also reads M: none may read clean
+		for (let i = 0; i < N; i++) expect(wt?.unstaged.get(`h${i}`)).toBe("M");
+	});
+
+	test("treeFingerprint on N files just under the cap is bounded and moves with the unhashed files", () => {
+		const r = plantMany("budget-fp");
+		touchAll(r, 1);
+		let t = performance.now();
+		const a = treeFingerprint(r);
+		const ms = performance.now() - t;
+		expect(ms).toBeLessThan(BOUND_MS);
+		expect(a).toBeTruthy();
+		// a file the budget skipped is fingerprinted by its stat, so a touch changes it
+		touchAll(r, 2);
+		t = performance.now();
+		const b = treeFingerprint(r);
+		expect(performance.now() - t).toBeLessThan(BOUND_MS);
+		expect(b).not.toBe(a);
+	}, 30_000);
+
+	test("a file the budget did not reach never reads clean, even when its content matches the index", () => {
+		const r = freshRepo("budget-clean", "");
+		for (let i = 0; i < 3; i++) {
+			sparse(join(r, `z${i}`), HASH_CAP - 16);
+			sh(r, "update-index", "--add", "--cacheinfo", `100644,${blobOid(r, join(r, `z${i}`))},z${i}`);
+		}
+		touchAll(r, 3, "z", 3);
+		const wt = readWorkTree(r);
+		// 3 x ~256 MiB > 512 MiB: the first two hash and match, the third is over budget
+		expect([0, 1, 2].map((i) => wt?.unstaged.get(`z${i}`) ?? "clean")).toEqual(["clean", "clean", "M"]);
+		// the first two are cached now and spend no budget: the next call hashes the third
+		expect(readWorkTree(r)?.unstaged.get("z2") ?? "clean").toBe("clean");
+	}, 30_000);
 });

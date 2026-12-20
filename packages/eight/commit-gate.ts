@@ -36,7 +36,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { firstFailure } from "../orchestration/verify-scope";
-import { DaemonGitError, readRegularFile, readWorkTree, workTreeEntry } from "./harness/daemon-git";
+import { DaemonGitError, HASH_BUDGET, readRegularFile, readWorkTree, workTreeEntry } from "./harness/daemon-git";
 import { scrub } from "./secret-scanner";
 
 /** Runs one command through the agent's own gated run_command and returns its output. */
@@ -246,7 +246,9 @@ export function hasUnstaged(cwd: string): boolean {
  * Throws DaemonGitError when the work tree cannot be read safely.
  */
 export function treeFingerprint(cwd: string): string | null {
-	const wt = readWorkTree(cwd);
+	// One budget for the whole call: both passes draw on it (#105).
+	const budget = { left: HASH_BUDGET };
+	const wt = readWorkTree(cwd, { budget });
 	if (!wt) return null;
 	const paths = [...wt.staged.keys(), ...wt.unstaged.keys(), ...wt.untracked];
 	const changed = [...new Set(paths)].sort();
@@ -256,7 +258,7 @@ export function treeFingerprint(cwd: string): string | null {
 	for (const p of changed) {
 		// The same reader as readWorkTree (#93 F6 to F8): no blocking open, chunked, a file
 		// over the cap by its stat, nothing beyond a symlinked directory.
-		const e = workTreeEntry(wt.top, p, "sha256", dirs);
+		const e = workTreeEntry(wt.top, p, "sha256", dirs, budget);
 		h.update(`${p}\0${e ? `${e.mode} ${e.oid ?? `stat ${e.sig}`}` : "<absent>"}\0`);
 	}
 	return h.digest("hex");
