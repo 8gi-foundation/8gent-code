@@ -157,15 +157,20 @@ function missCause(
 }
 
 const n = (x: number) => x.toLocaleString("en-US");
-const pct = (c: number, f: number) =>
-	c + f > 0 ? `${Math.round((100 * c) / (c + f))}% hit` : "empty";
+/** The share of the prompt served from cache, e.g. "99%"; null for an empty prompt. */
+export const hitPercent = (c: number, f: number): string | null =>
+	c + f > 0 ? `${Math.round((100 * c) / (c + f))}%` : null;
+const pct = (c: number, f: number) => {
+	const p = hitPercent(c, f);
+	return p ? `${p} hit` : "empty";
+};
 
 /** One short line for a call: counts, hit share, and a flagged miss with its cause. */
 export function formatCacheLine(t: CacheTurn): string {
-	if (!t.reading) return "cache: not reported";
+	if (!t.reading) return "cache not reported";
 	const { cached, fresh } = t.reading;
-	const base = `cache: ${n(cached)} cached, ${n(fresh)} fresh (${pct(cached, fresh)})`;
-	return t.miss ? `${base} - MISS: ${t.cause}` : base;
+	const base = `cache ${n(cached)} cached, ${n(fresh)} fresh (${pct(cached, fresh)})`;
+	return t.miss ? `${base} - miss: ${t.cause}` : base;
 }
 
 /** The session total, for the end of a run. */

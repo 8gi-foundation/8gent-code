@@ -25,6 +25,7 @@
 
 import { Box, Text } from "ink";
 import React, { useRef } from "react";
+import { type CacheTurn, hitPercent } from "../../../../packages/ai/prompt-cache.js";
 import {
 	type PermissionMode,
 	isPermissionMode,
@@ -76,8 +77,11 @@ export interface FooterData {
 	tokensPerSecond?: number;
 	/** "92% local today" from the locality ledger (#4607). Absent: nothing measured yet. */
 	localChip?: string;
-	/** The last model call's prompt-cache line (#78). Absent: no call yet. */
-	cache?: string;
+	/**
+	 * The last model call's prompt-cache reading (#78). Absent, or a call the
+	 * provider gave no counts for: no segment (a state nobody can act on).
+	 */
+	cache?: CacheTurn;
 	sessionTime?: string;
 	/**
 	 * The focused tab's permission mode (#3170): plan, ask, guarded or
@@ -206,14 +210,21 @@ export function buildFooterSegments(d: FooterData): FooterSegment[] {
 		out.push({ key: "rate", value: formatTps(d.tokensPerSecond), color: ui.teal, priority: 6 });
 	}
 	if (d.localChip) {
-		out.push({ key: "local", value: d.localChip, color: ui.teal, priority: 2 });
+		// On a cache miss the context meter outranks the local share: a compaction
+		// miss is when context fill matters most (#78).
+		const priority = d.cache?.miss ? 3 : 2;
+		out.push({ key: "local", value: d.localChip, color: ui.teal, priority });
 	}
-	if (d.cache) {
-		// A miss is what makes a local turn take minutes: it outranks the standing facts.
-		const miss = d.cache.includes(" - MISS: ");
+	// The short form: "cache 99%" or "cache miss". The counts and the cause stay
+	// in the run line and the session record; the footer has no room for them.
+	const hit = d.cache?.reading ? hitPercent(d.cache.reading.cached, d.cache.reading.fresh) : null;
+	if (d.cache?.miss || hit) {
+		const miss = d.cache?.miss === true;
 		out.push({
 			key: "cache",
-			value: d.cache,
+			label: "cache",
+			value: miss ? "miss" : (hit ?? ""),
+			// A miss is what makes a local turn take minutes: it outranks the standing facts.
 			color: miss ? ui.orange : ui.muted,
 			priority: miss ? 1 : 4,
 		});

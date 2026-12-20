@@ -23,6 +23,12 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
+import {
+	type CacheTotals,
+	type CacheTurn,
+	formatCacheLine,
+	formatCacheTotals,
+} from "../ai/prompt-cache";
 import { isEmptyReplyNote } from "../ai/text-tool-loop";
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
 import { resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
@@ -594,6 +600,29 @@ function emit(obj: RunEvent): void {
 	} catch {
 		// If stdout is closed (parent died), nothing we can do.
 	}
+}
+
+/**
+ * The run's prompt-cache lines (#78), written to stderr so stdout stays the
+ * answer: one line per call that reported counts, "not reported" once per run
+ * (it never changes within a run), and a total at the end when any call
+ * reported. A run where nothing reported gets no total: its sums would read 0.
+ */
+export function runCacheLines(write: (line: string) => void) {
+	let notReportedSaid = false;
+	return {
+		step(stepNumber: number, turn: CacheTurn | undefined): void {
+			if (!turn) return;
+			if (turn.reading) write(`[Step ${stepNumber}] ${formatCacheLine(turn)}`);
+			else if (!notReportedSaid) {
+				notReportedSaid = true;
+				write("cache not reported by this provider");
+			}
+		},
+		total(t: CacheTotals | undefined): void {
+			if (t && t.calls > t.notReported) write(formatCacheTotals(t));
+		},
+	};
 }
 
 /** The `stop` field of a result event: which guard stopped the run, and its limit. */
@@ -1246,6 +1275,8 @@ export async function runRunCommand(
 	let tokensIn = 0;
 	let tokensOut = 0;
 	const runStartedAt = Date.now();
+	const cacheLines = runCacheLines((line) => process.stderr.write(`${line}\n`));
+	let cacheTotalsOf: () => CacheTotals | undefined = () => undefined;
 	const events: AgentEventCallbacks = isStreamJson
 		? {
 				onToolStart: (e) => {
@@ -1271,6 +1302,7 @@ export async function runRunCommand(
 					});
 				},
 				onStepFinish: (e) => {
+					cacheLines.step(e.stepNumber, e.promptCache);
 				if (e.usage) {
 					tokensIn += e.usage.promptTokens ?? 0;
 					tokensOut += e.usage.completionTokens ?? 0;
@@ -1297,7 +1329,7 @@ export async function runRunCommand(
 					}
 				},
 			}
-		: {};
+		: { onStepFinish: (e) => cacheLines.step(e.stepNumber, e.promptCache) };
 
 	if (isStreamJson) {
 		emit({
@@ -1408,6 +1440,7 @@ export async function runRunCommand(
 		});
 
 		stopOf = () => agent.getTurnStop();
+		cacheTotalsOf = () => agent.promptCache.totals;
 
 		if (resumeFrom) {
 			// restoreFromCheckpoint logs to stdout; keep stdout for the answer.
@@ -1560,6 +1593,7 @@ export async function runRunCommand(
 			process.stderr.write(`Error: ${msg}\n`);
 		}
 	} finally {
+		cacheLines.total(cacheTotalsOf());
 		if (isStreamJson) {
 			console.log = originalConsoleLog;
 			console.info = originalConsoleInfo;

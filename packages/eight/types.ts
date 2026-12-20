@@ -88,8 +88,8 @@ export interface AgentStepEvent {
 	durationMs?: number;
 	/** Output tokens per second observed for this step. */
 	tokensPerSecond?: number;
-	/** This call's prompt-cache line, e.g. "cache: 9,412 cached, 37 fresh (100% hit)" (#78). */
-	promptCache?: string;
+	/** This call's prompt-cache reading (#78): provider counts or null, and a flagged miss with its cause. */
+	promptCache?: import("../ai/prompt-cache").CacheTurn;
 }
 
 /** Event emitted just before a model call. Names only: never prompt text, args or output. */

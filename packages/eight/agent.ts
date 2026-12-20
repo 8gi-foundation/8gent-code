@@ -22,7 +22,7 @@ import {
 } from "../ai/harness-profile";
 import { notePlanTask } from "../ai/plan-file";
 import { postMessageAvailable } from "../ai/post-message";
-import { formatCacheLine, PromptCacheTracker, readPromptCache } from "../ai/prompt-cache";
+import { type CacheTurn, PromptCacheTracker, readPromptCache } from "../ai/prompt-cache";
 import { firstReplyLog, modelSupportsVision, prefixMeterSink, shouldDeclareTools } from "../ai/text-tool-endpoint";
 import {
 	emptyReplyNote,
@@ -3875,20 +3875,25 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					// Bridge import failure: ignore. Agent loop unaffected.
 				}
 
-				// Prompt-cache line (#78): the provider's own counts, or "not reported".
-				const cacheTurn = this.promptCache.record(
-					event.requestBody,
-					readPromptCache(event.providerMetadata, event.usage.raw),
-				);
-				const cacheLine = formatCacheLine(cacheTurn);
-				console.log(`[Step ${event.stepNumber}] ${cacheLine}`);
-				this.sessionWriter.writePromptCache({
-					cached: cacheTurn.reading?.cached ?? null,
-					fresh: cacheTurn.reading?.fresh ?? null,
-					miss: cacheTurn.miss,
-					...(cacheTurn.cause ? { cause: cacheTurn.cause } : {}),
-					totals: this.promptCache.totals,
-				});
+				// Prompt-cache reading (#78): the provider's own counts, or none. Not
+				// printed here: each surface shows it from the step event (8gent run on
+				// stderr, the TUI in its footer). Bookkeeping never fails a turn.
+				let cacheTurn: CacheTurn | undefined;
+				try {
+					cacheTurn = this.promptCache.record(
+						event.requestBody,
+						readPromptCache(event.providerMetadata, event.usage.raw),
+					);
+					this.sessionWriter.writePromptCache({
+						cached: cacheTurn.reading?.cached ?? null,
+						fresh: cacheTurn.reading?.fresh ?? null,
+						miss: cacheTurn.miss,
+						...(cacheTurn.cause ? { cause: cacheTurn.cause } : {}),
+						totals: this.promptCache.totals,
+					});
+				} catch {
+					// The cache line is a diagnosis, not part of the turn.
+				}
 
 				this.events.onStepFinish?.({
 					stepNumber: event.stepNumber,
@@ -3905,7 +3910,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					},
 					durationMs: (event as any).durationMs,
 					tokensPerSecond: (event as any).tokensPerSecond,
-					promptCache: cacheLine,
+					promptCache: cacheTurn,
 				});
 
 				// Check for premature completion claims

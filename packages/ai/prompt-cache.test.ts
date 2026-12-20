@@ -41,7 +41,7 @@ describe("prompt-cache line (#78)", () => {
 		expect(second.miss).toBe(true);
 		expect(second.cause).toBe("system prompt changed");
 		expect(formatCacheLine(second)).toBe(
-			"cache: 3 cached, 9,650 fresh (0% hit) - MISS: system prompt changed",
+			"cache 3 cached, 9,650 fresh (0% hit) - miss: system prompt changed",
 		);
 	});
 
@@ -50,7 +50,7 @@ describe("prompt-cache line (#78)", () => {
 		t.record(body("S", ["hi"]), { cached: 0, fresh: 9600 });
 		const hit = t.record(body("S", ["hi", "hello", "next"]), { cached: 9590, fresh: 40 });
 		expect(hit.miss).toBe(false);
-		expect(formatCacheLine(hit)).toBe("cache: 9,590 cached, 40 fresh (100% hit)");
+		expect(formatCacheLine(hit)).toBe("cache 9,590 cached, 40 fresh (100% hit)");
 	});
 
 	test("a changed tool list and a rewritten history name their own causes", () => {
@@ -72,7 +72,7 @@ describe("prompt-cache line (#78)", () => {
 		expect(reading).toBeNull();
 		const t = new PromptCacheTracker();
 		const turn = t.record(body("S", ["hi"]), reading);
-		expect(formatCacheLine(turn)).toBe("cache: not reported");
+		expect(formatCacheLine(turn)).toBe("cache not reported");
 		expect(turn.miss).toBe(false);
 		expect(t.totals).toEqual({
 			calls: 1,

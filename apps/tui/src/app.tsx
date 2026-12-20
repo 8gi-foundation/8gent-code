@@ -1249,7 +1249,7 @@ export function App({
 	// turn the user just saw stream rather than a stale figure from
 	// hours ago.
 	const [tokensPerSecond, setTokensPerSecond] = useState(0);
-	const [cacheLine, setCacheLine] = useState<string | undefined>(undefined);
+	const [cacheTurn, setCacheTurn] = useState<AgentStepEvent["promptCache"]>(undefined);
 	// tokensSaved removed — using real totalTokens from agent events
 	const [startTime] = useState(new Date());
 	// Session clock tick. It sleeps until the clock text next changes (each
@@ -4006,7 +4006,7 @@ export function App({
 						setContextUsed(measured);
 						setContextStale(false);
 					}
-					if (event.promptCache) setCacheLine(event.promptCache);
+					if (event.promptCache) setCacheTurn(event.promptCache);
 					if (event.tokensPerSecond && event.tokensPerSecond > 0) {
 						// Same EWMA shape as packages/ai/agent.ts so the TUI
 						// reading matches what self_inspect reports to the agent.
@@ -9578,7 +9578,7 @@ export function App({
 					adhd={adhdMode}
 					durable={durableOn}
 					tokensPerSecond={tokensPerSecond}
-					cache={cacheLine}
+					cache={cacheTurn}
 					localChip={localChip}
 					judge={judgeState}
 					sandboxOff={sandboxOff}

@@ -417,7 +417,6 @@ export interface ErrorEntry extends BaseEntry {
 	error: SessionError;
 }
 
-/** Prefill meter (#3655, EIGHT_PREFIX_METER=1): one model request's counts and timings. */
 /**
  * Prompt cache (#78): one model call's cached and fresh prompt tokens as the
  * provider reported them (null = not reported), a flagged miss with its likely
@@ -433,6 +432,7 @@ export interface PromptCacheEntry extends BaseEntry {
 	totals: PromptCacheSummary;
 }
 
+/** Prefill meter (#3655, EIGHT_PREFIX_METER=1): one model request's counts and timings. */
 export interface ModelRoundEntry extends BaseEntry {
 	type: "model_round";
 	/** 0-based index of this request within the session. */
