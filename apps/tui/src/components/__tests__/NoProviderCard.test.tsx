@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { render } from "ink";
 import React from "react";
+import { installGuideUrl } from "../../../../../packages/self-autonomy/local-servers.js";
 import { guidanceCopy } from "../../lib/no-provider-guidance.js";
 import { type ReadinessInputs, deriveReadiness } from "../../lib/readiness.js";
 import { palettes } from "../../theme.js";
@@ -79,8 +80,12 @@ describe("no-model card in the chat area (T5)", () => {
 	test("providers 0/3: the card shows both paths and /provider", async () => {
 		const out = await frame(bareMachine);
 		expect(out).toContain("NO MODEL");
-		expect(out).toContain("curl -fsSL https://ollama.com/install.sh | sh");
-		expect(out.replace(/\u00a0/g, " ")).toContain("ollama pull qwen3.5   # about 7 GB");
+		// The local path is llama.cpp's llama-server and this OS's install guide (c2cf6350);
+		// the card runs nothing: no fetch-and-run install line.
+		expect(out).toContain("Start llama.cpp's llama-server");
+		expect(out).toContain("In 8gent: /provider llama-server");
+		expect(out).not.toContain("ollama.com/install");
+		expect(await frame(bareMachine, 100)).toContain(installGuideUrl("linux"));
 		// The documented key flow (8gent.dev models/hosted): keys.env via
 		// `8gent keys`, then /provider openrouter and /model auto:free.
 		expect(out).toContain("8gent keys set openrouter");
@@ -98,10 +103,17 @@ describe("no-model card in the chat area (T5)", () => {
 	test("fits the chat column of an 80-column terminal: no line wraps or clips", async () => {
 		// The chat column is about 76 wide in an 80-column terminal; 72 leaves room.
 		const lines = (await frame(bareMachine, 72)).split("\n").filter(Boolean);
-		// Border, lead, reason, 1 + 3 steps, 2 + 3 steps, border: twelve rows,
-		// none wrapped. The reason always shows now: readiness always has one.
-		expect(lines.length).toBe(12);
 		for (const line of lines) expect(line.length).toBeLessThanOrEqual(72);
+		// Border, lead, reason, 1 + 3 steps, 2 + 3 steps, border: twelve rows, and no
+		// prose wraps. The one exception is the install guide's address (76 characters,
+		// one unbreakable word, the rule no-provider-guidance.test.ts already states):
+		// it cannot fit a 65-cell row, so it takes exactly one continuation row.
+		const inner = lines.map((l) => l.replace(/^│\s?|\s*│$/g, "").trim());
+		const url = installGuideUrl("linux");
+		const at = inner.findIndex((r) => r.length > 0 && r !== url && url.startsWith(r));
+		expect(at).toBeGreaterThan(-1);
+		expect((inner[at] + inner[at + 1]).startsWith(url)).toBe(true);
+		expect(lines.length).toBe(13);
 	});
 
 	test("carries agent init's reason line in place of a chat notice", async () => {
@@ -113,7 +125,7 @@ describe("no-model card in the chat area (T5)", () => {
 		expect(out).toMatchSnapshot();
 	});
 
-	test("short terminal (80x24): compact form keeps the reason, nothing wraps", async () => {
+	test("short terminal (80x24): compact form keeps the reason, no command splits", async () => {
 		const lines = (
 			await frame(
 				{ ...bareMachine, compact: true, unreachable: "Ollama at 127.0.0.1:11434 did not answer." },
@@ -122,13 +134,15 @@ describe("no-model card in the chat area (T5)", () => {
 		)
 			.split("\n")
 			.filter(Boolean);
-		// Border, reason, path 1, path 2 on two lines, border.
-		expect(lines.length).toBe(6);
+		// Border, reason, path 1 on two rows, path 2 on its two lines, path 3, border.
+		// Since c2cf6350 path 1 is one line longer than the row and wraps once, at a word:
+		// its command stays whole on the second row.
+		expect(lines.length).toBe(8);
 		for (const line of lines) expect(line.length).toBeLessThanOrEqual(76);
 		const out = lines.join("\n");
-		expect(out).toMatch(
-			/│ 1\s+Install Ollama \(ollama\.com\), ollama pull qwen3\.5, \/provider ollama/,
-		);
+		expect(out).toMatch(/│ 1\s+Start llama\.cpp's llama-server - see the install guide,/);
+		expect(out).toMatch(/│\s{4}(then )?\/provider llama-server\s+│/);
+		expect(out).toMatch(/│ 3\s+Already run Ollama\? \/provider ollama/);
 		// After onboarding nothing else says why, so the compact form keeps it.
 		expect(out).toMatch(/│ NO MODEL Ollama at 127\.0\.0\.1:11434 did not answer\./);
 		expect(out).toMatch(/│ 2\s+8gent keys set openrouter, restart 8gent/);
@@ -166,10 +180,11 @@ describe("no-model card in the chat area (T5)", () => {
 	test("compact form at 40 columns never splits a command across rows", async () => {
 		const out = await frame({ ...bareMachine, compact: true }, 40);
 		const flat = out.split("\n").map((l) => l.replace(/^[│╭╰]\s?|\s*[│╮╯]$/g, "").trim());
-		for (const cmd of ["/provider ollama", "/model auto:free", "ollama pull qwen3.5"]) {
+		for (const cmd of ["/provider llama-server", "/model auto:free", "/provider ollama"]) {
 			expect(flat.some((l) => l.includes(cmd))).toBe(true);
 		}
-		expect(out.split("\n").length).toBeLessThanOrEqual(11);
+		// Three compact paths since c2cf6350 (the third names Ollama for those who run it).
+		expect(out.split("\n").length).toBeLessThanOrEqual(12);
 	});
 
 	test("a built agent whose engine is lost mid-session: the card shows (#3290)", async () => {
@@ -184,10 +199,12 @@ describe("no-model card in the chat area (T5)", () => {
 		expect(text).not.toMatch(/claude|anthropic|openai|gpt|gemini/i);
 	});
 
-	test("macOS and Windows point at the Ollama download page, not a shell script", () => {
-		for (const p of ["darwin", "win32"] as const) {
+	test("every OS points at its own install guide, not a shell script", () => {
+		for (const p of ["darwin", "win32", "linux"] as const) {
 			const steps = guidanceCopy(p).paths[0]?.steps ?? [];
-			expect(steps[0]).toBe("Install Ollama from https://ollama.com/download");
+			expect(steps[0]).toBe("Start llama.cpp's llama-server");
+			expect(steps[1]?.startsWith(`${installGuideUrl(p)}   #`)).toBe(true);
+			for (const step of steps) expect(step).not.toMatch(/\|\s*(ba|z)?sh\b/);
 		}
 	});
 });
@@ -230,31 +247,23 @@ describe("no-model card at 40 columns", () => {
 });
 
 describe("no-model card notes stay whole at 40 columns", () => {
-	test("'about 7 GB' and 'hidden prompt' never split across rows", async () => {
+	test("'the install guide for this OS' and 'hidden prompt' never split across rows", async () => {
 		const f = (await frame(bareMachine, 40)).replace(/ /g, " ");
 		const rows = f.split("\n");
-		expect(rows.some((r) => r.includes("# about 7 GB"))).toBe(true);
+		expect(rows.some((r) => r.includes("# the install guide for this OS"))).toBe(true);
 		expect(rows.some((r) => r.includes("# hidden prompt, then restart"))).toBe(true);
 	});
 });
 
-describe("the install command at 40 columns pastes as one command", () => {
-	const row = (f: string, from: string) =>
-		f
-			.split("\n")
-			.map((r) => r.replace(/[│╭╮╰╯─]/g, "").trim())
-			.filter(Boolean)
-			.findIndex((r) => r.startsWith(from));
-	test("two rows, the first ends in a backslash, plain ASCII spaces, same address", async () => {
-		const f = await frame(bareMachine, 40);
-		const rows = f.split("\n").map((r) => r.replace(/[│╭╮╰╯─]/g, "").trim());
-		const i = row(f, "cu" + "rl");
-		expect(rows.filter(Boolean)[i]).toBe("cu" + "rl -fsSL \\");
-		expect(rows.filter(Boolean)[i + 1]).toBe("https://ollama.com/install.sh|sh");
-		expect(rows.filter(Boolean)[i] + rows.filter(Boolean)[i + 1]).not.toMatch(/[^\x00-\x7f]/);
-	});
-	test("at 100 columns the command stays on one row, spaced as published", async () => {
-		const f = await frame(bareMachine, 100);
-		expect(f).toContain("cu" + "rl -fsSL https://ollama.com/install.sh | sh");
-	});
+describe("the card carries no fetch-and-run install line (c2cf6350)", () => {
+	// The Ollama install script was the only thing on the card that ran something, and
+	// the local-first gate has no pattern for a script piped into a shell. The card now
+	// points at a guide; fitInstallStep still keeps such a line pasteable if one returns.
+	for (const cols of [40, 100]) {
+		test(`at ${cols} columns no row pipes a download into a shell`, async () => {
+			const f = await frame(bareMachine, cols);
+			expect(f).not.toContain("cu" + "rl");
+			expect(f).not.toMatch(/\|\s*(ba|z)?sh\b/);
+		});
+	}
 });

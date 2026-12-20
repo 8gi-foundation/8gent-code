@@ -28,9 +28,21 @@ async function run(stdin: string): Promise<{ out: string; err: string }> {
 
 describe("the review verdict gate", () => {
 	test("a verdict is announced with the marker", async () => {
-		const r = await run(JSON.stringify({ success: true, review: "[INFO] all good" }));
+		const r = await run(JSON.stringify({ success: true, review: "[INFO] all good\nVERDICT OK" }));
 		expect(r.out).toContain(MARKER);
 		expect(r.err).toBe("");
+	});
+
+	test("a review whose last line is not a verdict is not a verdict", async () => {
+		const r = await run(JSON.stringify({ success: true, review: "[INFO] all good" }));
+		expect(r.out).not.toContain(MARKER);
+		expect(r.err).toContain("carries no verdict");
+	});
+
+	test("a review that ends in VERDICT FAIL is not announced", async () => {
+		const r = await run(JSON.stringify({ success: true, review: "[ERROR] broken\nVERDICT FAIL" }));
+		expect(r.out).not.toContain(MARKER);
+		expect(r.err).toContain("VERDICT FAIL");
 	});
 
 	test("an error result is not a verdict", async () => {

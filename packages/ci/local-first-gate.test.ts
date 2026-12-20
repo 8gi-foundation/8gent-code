@@ -400,12 +400,14 @@ describe.skipIf(process.platform === "win32")("one install, zero deps", () => {
 		).toEqual([]);
 	});
 
-	test("on this tree every install-text file is accounted for, and the defaults are known items", () => {
+	test("on this tree every install-text file is accounted for, and none is a default install", () => {
 		const r = runGate(shippedFiles(), { today: TODAY });
 		expect(r.failures).toEqual([]);
-		expect(r.waived.some((w) => w.rule === "default-install")).toBe(true);
+		// 03fa8e63 (10 Nov) took the last default-path install text out (#4915), so no
+		// waiver is needed for one: with waivers ignored, no default install remains.
+		expect(r.waived.filter((w) => w.rule === "default-install")).toEqual([]);
 		const strict = runGate(shippedFiles(), { today: TODAY, noWaivers: true });
-		expect(strict.failures.filter((f) => f.rule === "default-install").length).toBeGreaterThan(0);
+		expect(strict.failures.filter((f) => f.rule === "default-install")).toEqual([]);
 	});
 });
 

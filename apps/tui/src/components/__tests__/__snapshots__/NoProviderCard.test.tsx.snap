@@ -6,9 +6,10 @@ exports[`no-model card in the chat area (T5) providers 0/3: the card shows both 
 │ NO MODEL 8gent needs a model to answer. Pick one, or type /provider.         │
 │          Ollama is not answering.                                            │
 │ 1  Run a model on this machine (free, stays local)                           │
-│    curl -fsSL https://ollama.com/install.sh | sh                             │
-│    ollama pull qwen3.5   # about 7 GB                                        │
-│    In 8gent: /provider ollama                                                │
+│    Start llama.cpp's llama-server                                            │
+│    https://github.com/8gi-foundation/8gent-code/blob/main/docs/install/linux │
+│    .md   # the install guide for this OS                                     │
+│    In 8gent: /provider llama-server                                          │
 │ 2  Use a free hosted model, key from https://openrouter.ai/keys              │
 │    8gent keys set openrouter   # hidden prompt, then restart                 │
 │    Or edit ~/.8gent/keys.env with 8gent keys                                 │
@@ -22,9 +23,10 @@ exports[`no-model card in the chat area (T5) carries agent init's reason line in
 │ NO MODEL 8gent needs a model to answer. Pick one, or type /provider.         │
 │          LM Studio at localhost:1234 did not answer.                         │
 │ 1  Run a model on this machine (free, stays local)                           │
-│    curl -fsSL https://ollama.com/install.sh | sh                             │
-│    ollama pull qwen3.5   # about 7 GB                                        │
-│    In 8gent: /provider ollama                                                │
+│    Start llama.cpp's llama-server                                            │
+│    https://github.com/8gi-foundation/8gent-code/blob/main/docs/install/linux │
+│    .md   # the install guide for this OS                                     │
+│    In 8gent: /provider llama-server                                          │
 │ 2  Use a free hosted model, key from https://openrouter.ai/keys              │
 │    8gent keys set openrouter   # hidden prompt, then restart                 │
 │    Or edit ~/.8gent/keys.env with 8gent keys                                 │
@@ -32,12 +34,14 @@ exports[`no-model card in the chat area (T5) carries agent init's reason line in
 ╰──────────────────────────────────────────────────────────────────────────────╯"
 `;
 
-exports[`no-model card in the chat area (T5) short terminal (80x24): compact form keeps the reason, nothing wraps 1`] = `
+exports[`no-model card in the chat area (T5) short terminal (80x24): compact form keeps the reason, no command splits 1`] = `
 "╭──────────────────────────────────────────────────────────────────────────╮
 │ NO MODEL Ollama at 127.0.0.1:11434 did not answer.                       │
-│ 1  Install Ollama (ollama.com), ollama pull qwen3.5, /provider ollama    │
+│ 1  Start llama.cpp's llama-server - see the install guide, then          │
+│    /provider llama-server                                                │
 │ 2  8gent keys set openrouter, restart 8gent                              │
 │    /provider openrouter, then /model auto:free                           │
+│ 3  Already run Ollama? /provider ollama                                  │
 ╰──────────────────────────────────────────────────────────────────────────╯"
 `;
 

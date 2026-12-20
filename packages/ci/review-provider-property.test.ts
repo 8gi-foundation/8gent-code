@@ -34,16 +34,19 @@ describe("the hosted providers the review may use", () => {
 		expect(block).toContain("modelEnv:");
 	});
 
-	test("the workflow's active provider is one the review offers, and its key is passed", () => {
+	test("every hosted provider the review offers gets its key in the step that runs the review", () => {
+		// The workflow used to name an activeProvider in a providers.json that the review never
+		// read; 6b0980c8 removed that dead step. The review tries each hosted provider in order,
+		// so every one of their keys must be passed to the step that runs it.
 		const wf = readFileSync(WORKFLOW, "utf-8");
-		const active = /"activeProvider":\s*"([^"]+)"/.exec(wf);
-		expect(active).not.toBe(null);
-		const provider = active?.[1] ?? "";
-		expect(hostedBlock()).toContain(`name: "${provider}"`);
-		// the key the provider names must be passed to the step that runs the review
-		const keyEnv = new RegExp(`name: "${provider}"[\\s\\S]*?keyEnv: "([A-Z0-9_]+)"`).exec(hostedBlock());
-		expect(keyEnv).not.toBe(null);
-		expect(wf).toContain(`\${{ secrets.${keyEnv?.[1] ?? ""} }}`);
+		const from = wf.indexOf("- name: Run 8gent review");
+		const to = wf.indexOf("- name:", from + 1);
+		expect(from).toBeGreaterThan(-1);
+		expect(to).toBeGreaterThan(from);
+		const step = wf.slice(from, to);
+		const keys = [...hostedBlock().matchAll(/keyEnv: "([A-Z0-9_]+)"/g)].map((m) => m[1]);
+		expect(keys.length).toBeGreaterThan(0);
+		for (const key of keys) expect(step).toContain(`${key}: \${{ secrets.${key} }}`);
 	});
 	test("the SYSTEM prompt is static - the diff never becomes instructions", () => {
 		const review = readFileSync(REVIEW, "utf-8");
