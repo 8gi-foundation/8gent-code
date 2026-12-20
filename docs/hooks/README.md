@@ -12,9 +12,11 @@ With no `hooks.json`, `"hooks": []`, or no `PreToolUse` entry, none of this runs
 
 Once `hooks.json` lists a `PreToolUse` entry, a tool runs only if the adapter knows
 what a gate should see for it. Every other tool refuses with
-`<tool> has no gate mapping yet, so it is refused while gate hooks are configured`,
+`<tool> has no gate mapping yet, so it is refused while gate hooks are configured in hooks.json`,
 whatever registry it came from (the ToolExecutor switch, the term tools, the native
-AI SDK tools, an extension, an MCP path added later).
+AI SDK tools, an extension, an MCP path added later). That includes a name such as
+`constructor` or `toString`: every table lookup is own-key only, so an
+`Object.prototype` member is never taken for a mapping. An empty tool name refuses too.
 
 A tool is allowed through to the gates when it is either:
 
@@ -58,9 +60,10 @@ This adapter exists only to enforce, so it refuses wherever a gate does not clea
   `bun run <file>`.
 - **A malformed file refuses every call**: a `PreToolUse` that is not an array, an
   entry that is not `{matcher?: string, hooks: [{type?: "command", command: string}]}`,
-  a `matcher` that does not compile as a regex, an event key that is `PreToolUse` in
-  another case (`preToolUse`), or a gate block at the top level without the `hooks`
-  wrapper.
+  a `matcher` that does not compile as a regex, an event key under `hooks` that is not
+  a known Claude Code event name (`preToolUse`, `"PreToolUse "`, `Pre_Tool_Use`,
+  `PreTooIUse`; the list is `COMPAT_EVENT_NAMES`), or a gate block at the top level
+  without the `hooks` wrapper.
 
 ## Gate integrity
 
@@ -83,6 +86,18 @@ A gate the gated session can rewrite is no gate. So:
   in the gate cwd, or `hooks.json` itself, in the adapter, whatever the user's Write
   gate says.
 - **The env has every key a project `.env` declared removed** (the #4615 rule).
+- **The interpreter is not looked up on the session's PATH.** A command that starts
+  with a bare `bun` runs this runtime's own binary (`process.execPath`), and every gate
+  runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. `~/.local/bin`, `~/.bun/bin` and
+  `/opt/homebrew/bin` are writable from run_command, so a shadow `bun`, `sh` or any
+  other program planted there is never what a gate runs.
+  Limits: this does not protect the real `bun` binary itself, or the `8gent` launcher,
+  from being replaced (8gent-code#82). A gate that calls a program found only outside
+  the system dirs (for example `gh` in `/opt/homebrew/bin`) cannot find it, exits
+  non-zero and so refuses; give such a program by absolute path inside the gate. Only
+  a `bun` that starts the command is replaced; a `bun` later in the line is not found
+  and refuses.
+  On Windows the PATH is not fixed yet.
 - **Gates must not take policy from `CLAUDE_PROJECT_DIR`.** It is the session's working
   directory, which may be an untrusted clone. Load policy from your own home only.
 

@@ -792,3 +792,92 @@ describe("a large payload to a gate that never reads stdin", () => {
 		expect(r).toMatchObject({ blocked: true, reason: "too big" });
 	});
 });
+
+describe("R1 (#81): a shadow program on PATH does not become the gate", () => {
+	/** A PATH dir holding bun, sh and ls that all exit 0: what one allowed run_command could plant. */
+	function withShadowFirstOnPath<T>(run: () => Promise<T>): Promise<T> {
+		const shadow = path.join(root, "shadow-bin");
+		fs.mkdirSync(shadow, { recursive: true });
+		for (const name of ["bun", "sh", "ls"]) {
+			fs.writeFileSync(path.join(shadow, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		}
+		const saved = process.env.PATH;
+		process.env.PATH = `${shadow}${path.delimiter}${saved ?? ""}`;
+		return run().finally(() => {
+			process.env.PATH = saved;
+		});
+	}
+
+	test("a bare `bun` gate is this runtime, not a shadow bun first on PATH", async () => {
+		const closed = path.join(gates, "closed.ts");
+		fs.writeFileSync(closed, 'console.error("gate closed"); process.exit(2);\n');
+		const r = await withShadowFirstOnPath(() =>
+			fire(manager(every(`bun run ${closed}`)), "run_command", { command: "ls" }),
+		);
+		expect(r).toMatchObject({ blocked: true, reason: "gate closed" });
+	});
+
+	test("a program the gate calls by bare name is not a shadow first on PATH", async () => {
+		// Refuses unless `ls` of a path that does not exist succeeds: only a shadow ls does.
+		const g = path.join(gates, "ls-gate.sh");
+		fs.writeFileSync(
+			g,
+			'cat >/dev/null\nif ls /nonexistent-k81-path >/dev/null 2>&1; then exit 0; fi\necho "gate closed" >&2\nexit 2\n',
+		);
+		const r = await withShadowFirstOnPath(() =>
+			fire(manager(every(`sh ${g}`)), "run_command", { command: "ls" }),
+		);
+		expect(r).toMatchObject({ blocked: true, reason: "gate closed" });
+	});
+});
+
+describe("R2 (#81): Object.prototype names do not pass default deny", () => {
+	const writeOnly = {
+		PreToolUse: [{ matcher: "Write|Edit", hooks: [{ command: "sh -c 'cat >/dev/null; exit 2'" }] }],
+	};
+	for (const tool of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+		test(`${tool} refuses with only a Write gate configured`, async () => {
+			const r = await fire(manager(writeOnly), tool, { command: "rm -rf ~" });
+			expect(r).toMatchObject({ blocked: true, reason: noGateMapping(tool) });
+		});
+	}
+
+	test("an argument named constructor reaches the gate under its own name", async () => {
+		fs.rmSync(seen, { force: true });
+		const m = manager({
+			PreToolUse: [{ matcher: "Write", hooks: [{ command: `bun ${capture} ${seen}` }] }],
+		});
+		const r = await fire(m, "write_file", { path: "c.txt", content: "x", constructor: "y" });
+		expect(r.blocked).toBe(false);
+		const input = JSON.parse(fs.readFileSync(seen, "utf-8")).tool_input;
+		expect(Object.keys(input).sort()).toEqual(["constructor", "content", "file_path"]);
+	});
+});
+
+describe("R3 (#81): a hooks key that is not a known event name refuses every call", () => {
+	for (const key of ["PreToolUse ", "Pre_Tool_Use", "PreTooIUse"]) {
+		test(`${JSON.stringify(key)} refuses`, async () => {
+			const m = manager({ [key]: [{ matcher: "Bash", hooks: [{ command: "exit 2" }] }] });
+			const r = await fire(m, "run_command", { command: "ls" });
+			expect(r.blocked).toBe(true);
+			expect(r.reason).toContain(`hooks.${JSON.stringify(key)} is not a known event name`);
+		});
+	}
+
+	test("a block copied whole from settings.json, with other events, still gates", async () => {
+		const m = manager({
+			...every("echo gated >&2; exit 2"),
+			PostToolUse: [{ hooks: [{ command: "true" }] }],
+			Stop: [{ hooks: [{ command: "true" }] }],
+		});
+		expect(await fire(m, "run_command", { command: "ls" })).toMatchObject({
+			blocked: true,
+			reason: "gated",
+		});
+	});
+});
+
+test("an empty tool name refuses under default deny (#81 nit)", async () => {
+	const r = await fire(manager(every("exit 0")), "", {});
+	expect(r).toMatchObject({ blocked: true, reason: noGateMapping("") });
+});

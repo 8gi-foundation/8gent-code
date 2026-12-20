@@ -5,7 +5,7 @@
  * the same block the gate scripts are listed in for Claude Code. Each command
  * gets that tool's protocol, so one gate script decides the same way in both:
  * stdin JSON with tool_name and tool_input, exit 2 refuses with stderr as the
- * reason. The scripts are called, never copied.
+ * reason. The scripts are copied into <data dir>/hooks/ and run from there.
  *
  * This adapter exists only to enforce, so it refuses wherever a gate does not
  * answer "allow": any non-zero exit (exit 1 too, unlike Claude Code), a signal,
@@ -14,14 +14,18 @@
  *
  * Default deny (8GO ruling b on #77): once hooks.json lists a PreToolUse entry,
  * a tool name that is neither mapped below nor on KEEP_OWN_NAME refuses, from
- * whatever registry it came. With no gate file, nothing here runs.
+ * whatever registry it came. Every table lookup is own-key only (lookup), so
+ * `constructor` or `toString` cannot pick up an Object.prototype member
+ * (8SO R2 on #77). With no gate file, nothing here runs.
  *
  * Gate integrity (8SO N2 on #77): gate scripts must live in <data dir>/hooks/,
  * gates run from the empty <data dir>/gate-cwd/, both of which run_command's
  * sandbox cannot write, and the model's file writers may not target either or
  * hooks.json. The project's .env keys are removed from the gate env (8SO F1).
  * The project directory reaches the gate only as `cwd` in the stdin JSON and
- * as CLAUDE_PROJECT_DIR.
+ * as CLAUDE_PROJECT_DIR. A bare `bun` is this runtime (process.execPath), and
+ * gates run with a fixed system PATH, so a shadow `bun` (or any other program)
+ * planted in a PATH dir run_command can write does not become the gate (8SO R1).
  */
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -78,6 +82,11 @@ const FIELD_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = 
 	Agent: { task: "prompt" },
 	Grep: { ignoreCase: "-i" },
 };
+
+/** table[key] for an own key only: never an Object.prototype member such as `constructor` (8SO R2). */
+function lookup<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+	return Object.hasOwn(table, key) ? table[key] : undefined;
+}
 
 /** One argv as a POSIX shell word: bare when safe, else single-quoted. */
 function shellWord(arg: string): string {
@@ -282,15 +291,15 @@ function mapToolCall(
 	a: Record<string, unknown>,
 	cwd: string,
 ): CompatToolCall[] | null {
-	const shell = SHELL_EQUIVALENT[tool];
+	const shell = lookup(SHELL_EQUIVALENT, tool);
 	if (shell) return [{ tool_name: "Bash", tool_input: { command: shell(a) } }];
-	const out = OUT_DEFAULTS[tool];
+	const out = lookup(OUT_DEFAULTS, tool);
 	if (out) {
 		const named = scopedWriteTarget(tool, a);
 		const file = typeof named === "string" && named.trim() ? named.trim() : (out() as string);
 		return [{ tool_name: "Write", tool_input: { file_path: abs(file, cwd) } }];
 	}
-	const mode = NOTEBOOK_MODE[tool];
+	const mode = lookup(NOTEBOOK_MODE, tool);
 	if (mode) {
 		const file = abs(str(a.path), cwd);
 		const input: Record<string, unknown> = {
@@ -318,11 +327,12 @@ function mapToolCall(
 		return [{ tool_name: tool, tool_input: { ...a } }];
 	}
 	// Default deny: a name nobody has classified refuses, whatever registry it came from.
-	const tool_name = COMPAT_TOOL_NAMES[tool] ?? (KEEP_OWN_NAME.has(tool) ? tool : undefined);
+	const tool_name =
+		lookup(COMPAT_TOOL_NAMES, tool) ?? (KEEP_OWN_NAME.has(tool) ? tool : undefined);
 	if (tool_name === undefined) return null;
-	const fields = FIELD_NAMES[tool_name] ?? {};
+	const fields = lookup(FIELD_NAMES, tool_name) ?? {};
 	const tool_input: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(a)) tool_input[fields[key] ?? key] = value;
+	for (const [key, value] of Object.entries(a)) tool_input[lookup(fields, key) ?? key] = value;
 	// The gates see absolute paths, as they do there.
 	if (typeof tool_input.file_path === "string" && !path.isAbsolute(tool_input.file_path)) {
 		tool_input.file_path = path.resolve(cwd, tool_input.file_path);
@@ -349,6 +359,24 @@ export function compatMatcherMatches(matcher: string | undefined, toolName: stri
 }
 
 /**
+ * The event names a settings.json `hooks` block may hold. Any other key refuses
+ * (8SO R3 on #77): "PreToolUse " or "PreTooIUse" would otherwise be ignored and
+ * leave every tool ungated. Only PreToolUse runs here; the rest are accepted so
+ * a block copied whole from settings.json still loads.
+ */
+export const COMPAT_EVENT_NAMES: ReadonlySet<string> = new Set([
+	"PreToolUse",
+	"PostToolUse",
+	"Notification",
+	"UserPromptSubmit",
+	"Stop",
+	"SubagentStop",
+	"PreCompact",
+	"SessionStart",
+	"SessionEnd",
+]);
+
+/**
  * Why a settings.json-shaped hooks.json cannot be run as a gate file, or null
  * when its PreToolUse block is well formed (8SO F7). A malformed block refuses
  * every call rather than run ungated.
@@ -359,10 +387,12 @@ export function compatShapeError(parsed: unknown): string | null {
 	const file = parsed as Record<string, unknown>;
 	if ("PreToolUse" in file) return 'PreToolUse is at the top level; it belongs inside "hooks"';
 	const hooks = file.hooks as Record<string, unknown>;
-	// "preToolUse" would be ignored, and that gate would never run (8SO N3).
+	// "preToolUse" or "PreToolUse " would be ignored, and that gate would never run (8SO N3, R3).
 	for (const key of Object.keys(hooks)) {
-		if (key !== "PreToolUse" && key.toLowerCase() === "pretooluse")
+		if (COMPAT_EVENT_NAMES.has(key)) continue;
+		if (key.toLowerCase() === "pretooluse")
 			return `hooks.${key} is not PreToolUse (the event name is case-sensitive)`;
+		return `hooks.${JSON.stringify(key)} is not a known event name (${[...COMPAT_EVENT_NAMES].join(", ")})`;
 	}
 	const pre = hooks.PreToolUse;
 	if (pre === undefined) return null;
@@ -513,6 +543,23 @@ function readyGateCwd(dir: string): string | null {
 	}
 }
 
+/**
+ * The PATH every gate runs with (8SO R1): system dirs only. ~/.local/bin,
+ * ~/.bun/bin and /opt/homebrew/bin are writable from run_command, so a program
+ * found there could be a planted shadow.
+ */
+export const GATE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/**
+ * A command whose program is a bare `bun`, with that word replaced by this
+ * runtime's own binary (process.execPath), so PATH never picks the gate's
+ * interpreter (8SO R1). Runs after the gate-root check, which refuses an
+ * interpreter given by path in hooks.json.
+ */
+export function withOwnBun(command: string, execPath = process.execPath): string {
+	return command.replace(/^(\s*)bun(?=\s|$)/, (_, lead: string) => lead + shellWord(execPath));
+}
+
 /** Gate tools that write the file named in file_path or notebook_path. */
 const WRITE_GATE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
 
@@ -567,9 +614,10 @@ export async function runCompatPreToolUse(
 	payload: CompatPayload,
 	files: GateFiles = gateFilesFor(),
 ): Promise<{ blocked: boolean; reason?: string }> {
-	if (!payload.tool) return { blocked: false };
 	const groups = hooks.PreToolUse ?? [];
 	if (groups.length === 0) return { blocked: false };
+	// An empty tool name is unclassified too: default deny.
+	if (!payload.tool) return { blocked: true, reason: noGateMapping(String(payload.tool ?? "")) };
 	const projectDir = payload.workingDirectory;
 	const mapping = toCompatToolCalls(payload.tool, payload.args, projectDir);
 	if ("refused" in mapping) return { blocked: true, reason: mapping.refused };
@@ -595,7 +643,11 @@ export async function runCompatPreToolUse(
 	const gateCwd = files.gateCwd;
 	const notReady = readyGateCwd(gateCwd);
 	if (notReady) return { blocked: true, reason: `${notReady}, so the call is refused` };
-	const env = { ...gateEnv(), CLAUDE_PROJECT_DIR: projectDir };
+	const env = {
+		...gateEnv(),
+		...(process.platform === "win32" ? {} : { PATH: GATE_PATH }),
+		CLAUDE_PROJECT_DIR: projectDir,
+	};
 	for (const call of mapping.calls) {
 		const input = JSON.stringify({
 			session_id: payload.sessionId ?? "",
@@ -612,7 +664,7 @@ export async function runCompatPreToolUse(
 					return { blocked: true, reason: `gate hook script not found: ${missing.join(", ")}` };
 				}
 				const verdict = await runOne(
-					hook.command,
+					withOwnBun(hook.command),
 					input,
 					gateCwd,
 					env,
