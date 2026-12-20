@@ -349,3 +349,71 @@ describe("response_format, metadata, user and a non-array tools (#96 item 7)", (
 		expect(body.response_format).toEqual({ type: "json_object" });
 	});
 });
+
+describe("every other top-level field (#96 item 7, fix round 1)", () => {
+	const SEND = async (extra: Record<string, unknown>) => {
+		fakeChat({ content: "Done." });
+		await piiGatedFetch(globalThis.fetch)(`${HOSTED}/chat/completions`, {
+			method: "POST",
+			body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], ...extra }),
+		});
+		expect(sent).toHaveLength(1);
+		expect(sent[0].body).not.toContain(EMAIL);
+		return JSON.parse(sent[0].body);
+	};
+	const MASK = /\[EMAIL_\d+\]/;
+	const schema = (props: Record<string, unknown>) => ({
+		response_format: { type: "json_schema", json_schema: { name: "Card", schema: { type: "object", properties: { a: { type: "string", ...props } }, required: ["a"] } } },
+	});
+	const prop = (b: { response_format: { json_schema: { schema: { properties: { a: Record<string, unknown> } } } } }) => b.response_format.json_schema.schema.properties.a;
+
+	test("response_format examples are masked", async () => {
+		expect(JSON.stringify(prop(await SEND(schema({ examples: [EMAIL, "x"] })))["examples"])).toMatch(MASK);
+	});
+	test("response_format $comment is masked", async () => {
+		expect(prop(await SEND(schema({ $comment: `from ${EMAIL}` })))["$comment"]).toMatch(MASK);
+	});
+	test("response_format default is masked", async () => {
+		expect(prop(await SEND(schema({ default: EMAIL })))["default"]).toMatch(MASK);
+	});
+	test("response_format const is masked", async () => {
+		expect(prop(await SEND(schema({ const: EMAIL })))["const"]).toMatch(MASK);
+	});
+	test("response_format enum is masked, identifiers in it pass through", async () => {
+		expect(prop(await SEND(schema({ enum: [EMAIL, "work"] })))["enum"]).toEqual([expect.stringMatching(MASK), "work"]);
+	});
+	test("response_format name, type and required stay", async () => {
+		const b = await SEND(schema({ description: EMAIL }));
+		expect(b.response_format.type).toBe("json_schema");
+		expect(b.response_format.json_schema.name).toBe("Card");
+		expect(b.response_format.json_schema.schema.required).toEqual(["a"]);
+	});
+	test("tool_choice is masked, function name stays", async () => {
+		const b = await SEND({ tool_choice: { type: "function", function: { name: "send" }, hint: EMAIL } });
+		expect(b.tool_choice.function.name).toBe("send");
+		expect(b.tool_choice.type).toBe("function");
+		expect(b.tool_choice.hint).toMatch(MASK);
+	});
+	test("stop is masked", async () => {
+		expect((await SEND({ stop: [EMAIL, "END"] })).stop).toEqual([expect.stringMatching(MASK), "END"]);
+	});
+	test("prediction is masked", async () => {
+		expect((await SEND({ prediction: { type: "content", content: `Dear ${EMAIL}` } })).prediction.content).toMatch(MASK);
+	});
+	test("function_call is masked", async () => {
+		expect((await SEND({ function_call: { name: "send", note: EMAIL } })).function_call.note).toMatch(MASK);
+	});
+	test("instructions and an unknown vendor field are masked", async () => {
+		const b = await SEND({ instructions: `Write to ${EMAIL}`, vendor_ext: { deep: [EMAIL] } });
+		expect(b.instructions).toMatch(MASK);
+		expect(b.vendor_ext.deep[0]).toMatch(MASK);
+	});
+	test("a non-array functions field is masked", async () => {
+		expect((await SEND({ functions: { f: { description: EMAIL } } })).functions.f.description).toMatch(MASK);
+	});
+	test("known-safe scalars stay byte for byte", async () => {
+		const extra = { stream: false, temperature: 0.2, top_p: 1, n: 1, seed: 7, max_tokens: 50, stream_options: { include_usage: true }, parallel_tool_calls: true };
+		const b = await SEND(extra);
+		expect(b).toMatchObject({ model: "m", ...extra });
+	});
+});

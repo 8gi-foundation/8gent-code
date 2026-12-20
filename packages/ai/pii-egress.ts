@@ -157,33 +157,46 @@ function mapToolText(v: unknown, f: StringMap, key = ""): unknown {
 }
 
 /**
- * Mask the free text of a structured-output declaration (`response_format`):
- * `description` and `title` strings at any depth. Schema names, property
- * names, enum, const and default values are code identifiers and stay as they
- * are, so the model can still fill the schema (#96 item 7).
+ * Top-level request fields that carry no free text: the model id, stream
+ * switches and numeric or boolean sampling parameters. Every other top-level
+ * field is masked (#96 item 7), so a vendor extension or a new text-bearing
+ * field (stop, prediction, tool_choice, function_call, instructions, system,
+ * prompt, response_format, ...) is covered without being listed.
  */
-function mapSchemaText(v: unknown, f: StringMap, key = ""): unknown {
-	if (typeof v === "string") return key === "description" || key === "title" ? f(v) : v;
-	if (Array.isArray(v)) return v.map((x) => mapSchemaText(x, f, key));
-	if (v && typeof v === "object") {
-		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapSchemaText(x, f, k)]));
-	}
-	return v;
-}
+const SAFE_TOP_LEVEL = new Set([
+	"model",
+	"stream",
+	"stream_options",
+	"temperature",
+	"top_p",
+	"top_k",
+	"n",
+	"seed",
+	"max_tokens",
+	"max_completion_tokens",
+	"frequency_penalty",
+	"presence_penalty",
+	"logprobs",
+	"top_logprobs",
+	"parallel_tool_calls",
+	"store",
+	"service_tier",
+	"reasoning_effort",
+]);
 
 /**
- * The request fields other than messages and tool arrays that can carry free
- * text: `response_format` (schema descriptions), `metadata` (every string
- * value, keys kept), `user`, and a `tools` that is not an array. Masked, not
- * verified, like tool text (#96 item 7). Fields absent from `rest` stay absent.
+ * The request fields other than messages and the tool arrays: `user` and
+ * `metadata` have every string value masked (keys kept), any other field not
+ * in SAFE_TOP_LEVEL gets the tool-declaration rule (every string masked except
+ * `name`, `type` and a `required` list; object keys untouched). Masked, not
+ * verified, like tool text.
  */
 function mapRestText(rest: Record<string, unknown>, f: StringMap): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(rest)) {
-		if (k === "response_format") out[k] = mapSchemaText(v, f);
+		if (SAFE_TOP_LEVEL.has(k)) out[k] = v;
 		else if (k === "metadata" || k === "user") out[k] = mapLeaves(v, f);
-		else if (k === "tools") out[k] = mapToolText(v, f);
-		else out[k] = v;
+		else out[k] = mapToolText(v, f);
 	}
 	return out;
 }
@@ -193,7 +206,7 @@ function mapRestText(rest: Record<string, unknown>, f: StringMap): Record<string
  * sent with it, in one pass so they share one pseudonym map. Every outbound
  * message string is verified clean; tool strings are masked, not verified
  * (FULLNAME_RE would refuse Title Case tool text, #96 F1). `rest` carries the
- * other free-text request fields (see mapRestText), masked in the same pass.
+ * other request fields (see mapRestText), masked in the same pass.
  * Throws
  * PiiGateRefusal (nothing may be sent) when the anonymizer fails or personal
  * data survives anywhere in the messages.
@@ -365,10 +378,12 @@ export function piiGatedFetch(base: typeof fetch): typeof fetch {
 		// Tool declarations (OpenAI `tools`, legacy `functions`) are masked with the messages (#96 F1).
 		const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
 		const functions = Array.isArray(parsed.functions) ? parsed.functions : [];
-		// response_format, metadata, user and a non-array tools are masked too (#96 item 7).
+		// Every other top-level field is masked too unless it is a known-safe scalar (#96 item 7).
 		const rest: Record<string, unknown> = {};
-		for (const k of ["response_format", "metadata", "user"]) if (k in parsed) rest[k] = parsed[k];
-		if ("tools" in parsed && !Array.isArray(parsed.tools)) rest.tools = parsed.tools;
+		for (const [k, v] of Object.entries(parsed)) {
+			if (k === "messages" || ((k === "tools" || k === "functions") && Array.isArray(v))) continue;
+			rest[k] = v;
+		}
 		const gated = gateOutboundRequest(parsed.messages, [...tools, ...functions], url, rest);
 		const next: Record<string, unknown> = { ...parsed, messages: gated.messages, ...gated.rest };
 		if (Array.isArray(parsed.tools)) next.tools = gated.tools.slice(0, tools.length);
