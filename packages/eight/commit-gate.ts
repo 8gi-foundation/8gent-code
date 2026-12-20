@@ -36,7 +36,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { firstFailure } from "../orchestration/verify-scope";
-import { NO_SUBMODULE_WORKTREE, daemonGitArgv, daemonGitEnv } from "./harness/daemon-git";
+import { DaemonGitError, readWorkTree } from "./harness/daemon-git";
 import { scrub } from "./secret-scanner";
 
 /** Runs one command through the agent's own gated run_command and returns its output. */
@@ -226,57 +226,31 @@ export function detectTestCommand(cwd: string): string | null {
 const DOCS_ONLY = (p: string) =>
 	/\.(md|mdx)$/i.test(p) || /^(LICENSE|NOTICE)(\.txt)?$/i.test(path.basename(p));
 
-/** Tracked files with changes that are not staged. */
+/**
+ * Tracked files with changes that are not staged. Throws DaemonGitError when the work tree
+ * cannot be read safely; false outside a repository.
+ */
 export function hasUnstaged(cwd: string): boolean {
-	// stderr piped: outside a repository git prints "fatal: not a git repository", and an
-	// inherited stderr would write that over the TUI.
-	// Repository config never runs a program here, and git gets no credential (#93).
-	let argv: string[];
-	try {
-		argv = daemonGitArgv(cwd, ["diff", "--quiet", NO_SUBMODULE_WORKTREE]);
-	} catch {
-		return false;
-	}
-	return (
-		Bun.spawnSync(["git", ...argv], { cwd, env: daemonGitEnv(), stdout: "ignore", stderr: "pipe" })
-			.exitCode === 1
-	);
+	// No status or diff: repository config never runs a program here (#93).
+	return (readWorkTree(cwd)?.unstaged.size ?? 0) > 0;
 }
 
 /**
  * A hash of every changed or untracked path (ignored files excluded) and its content on
  * disk. Staging does not change it, so "ran green, then git add" still matches.
  * null when this is not a git repo; "" when nothing changed or only docs changed.
+ * Throws DaemonGitError when the work tree cannot be read safely.
  */
 export function treeFingerprint(cwd: string): string | null {
-	let argv: string[];
-	try {
-		argv = daemonGitArgv(cwd, ["status", "--porcelain=v1", "-z", "-uall", NO_SUBMODULE_WORKTREE]);
-	} catch {
-		return null;
-	}
-	const r = Bun.spawnSync(["git", ...argv], {
-		cwd,
-		env: daemonGitEnv(),
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	if (r.exitCode !== 0) return null;
-	const entries = r.stdout.toString().split("\0");
-	const paths: string[] = [];
-	for (let i = 0; i < entries.length; i++) {
-		const e = entries[i];
-		if (e.length < 4) continue;
-		paths.push(e.slice(3));
-		// A rename or copy carries its source path as the next entry.
-		if (e[0] === "R" || e[0] === "C") paths.push(entries[++i] ?? "");
-	}
-	const changed = paths.filter(Boolean).sort();
+	const wt = readWorkTree(cwd);
+	if (!wt) return null;
+	const paths = [...wt.staged.keys(), ...wt.unstaged.keys(), ...wt.untracked];
+	const changed = [...new Set(paths)].sort();
 	if (changed.length === 0 || changed.every(DOCS_ONLY)) return "";
 	const h = createHash("sha256");
 	for (const p of changed) {
 		h.update(`${p}\0`);
-		const abs = path.join(cwd, p);
+		const abs = path.join(wt.top, p);
 		try {
 			h.update(statSync(abs).isFile() ? readFileSync(abs) : "<not a file>");
 		} catch {
@@ -285,6 +259,18 @@ export function treeFingerprint(cwd: string): string | null {
 		h.update("\0");
 	}
 	return h.digest("hex");
+}
+
+/**
+ * The work tree could not be read safely (#93 F4): block, never allow. A thrown error must
+ * not turn the gate off.
+ */
+function unreadable(e: unknown): GateDecision {
+	const why = e instanceof DaemonGitError ? e.message : "the working tree could not be read";
+	return {
+		commit: false,
+		message: `[COMMIT BLOCKED] Not committed: the commit gate could not read this repository's changes safely (${why.slice(0, 200)}), so it cannot tell whether the tests pass on them. This is not a test failure. Tell the user why the commit was not made.`,
+	};
 }
 
 type Last = { tree: string; result: "green" | "red"; message?: string; blocks: number };
@@ -303,7 +289,12 @@ export class CommitGate {
 		if (!commitGateEnabled()) return { commit: true };
 		const testCommand = detectTestCommand(this.cwd);
 		if (!testCommand) return { commit: true };
-		const tree = treeFingerprint(this.cwd);
+		let tree: string | null;
+		try {
+			tree = treeFingerprint(this.cwd);
+		} catch (e) {
+			return unreadable(e);
+		}
 		if (!tree) return { commit: true };
 
 		const last = this.last?.tree === tree ? this.last : undefined;
@@ -362,7 +353,12 @@ export class CommitGate {
 	}
 
 	private green(target?: CommitTarget): GateDecision {
-		if (target?.all || !hasUnstaged(this.cwd)) return { commit: true };
+		if (target?.all) return { commit: true };
+		try {
+			if (!hasUnstaged(this.cwd)) return { commit: true };
+		} catch (e) {
+			return unreadable(e);
+		}
 		return {
 			commit: true,
 			note: "[COMMIT GATE] The suite passed on the working tree, but some changes are not staged, so what this commit holds is not verified. Stage everything you mean to commit, or say so in your summary.",

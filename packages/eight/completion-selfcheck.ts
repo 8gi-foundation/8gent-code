@@ -15,11 +15,10 @@
  * Only turns that did something (an action tool succeeded) are checked. On by default (no
  * regression across packages/eight tests); EIGHT_COMPLETION_SELFCHECK=0 turns it off.
  */
-import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { NO_SUBMODULE_WORKTREE, daemonGitArgv, daemonGitEnv } from "./harness/daemon-git";
+import { DaemonGitError, readWorkTree } from "./harness/daemon-git";
 import { ACTION_TOOLS, type ToolLedgerEntry } from "./honesty";
 
 type Env = Record<string, string | undefined>;
@@ -78,34 +77,39 @@ export function deliverableFiles(task: string): string[] {
 	return [...out].slice(0, 10);
 }
 
-/** Git entries now, each with size and mtime so an edit to an already-dirty file shows as changed. */
+/**
+ * Key of the one entry a snapshot holds when git state could not be read safely (#93 F4).
+ * The nudge reports it as unknown, never as clean.
+ */
+export const GIT_UNKNOWN = "<git state unknown>";
+
+/**
+ * Git entries now ("XY path", as status prints them), each with size and mtime so an edit to
+ * an already-dirty file shows as changed. Read without status (#93): see readWorkTree.
+ */
 export function gitSnapshot(cwd: string): Map<string, string> | null {
+	let wt: ReturnType<typeof readWorkTree>;
 	try {
-		const out = execFileSync(
-			"git",
-			daemonGitArgv(cwd, ["status", "--porcelain", NO_SUBMODULE_WORKTREE]),
-			{
-				cwd,
-				env: daemonGitEnv(),
-				encoding: "utf8",
-				timeout: 3000,
-				maxBuffer: 256 * 1024,
-				stdio: ["ignore", "pipe", "ignore"],
-			},
-		);
-		const snap = new Map<string, string>();
-		for (const line of out.split("\n").filter(Boolean).slice(0, 500)) {
-			let sig = "";
-			try {
-				const st = statSync(path.join(cwd, line.slice(3).split(" -> ").pop() ?? ""));
-				sig = `${st.size}:${st.mtimeMs}`;
-			} catch {}
-			snap.set(line, sig);
-		}
-		return snap;
-	} catch {
-		return null; // not a repo, git missing, or too slow: nothing to say
+		wt = readWorkTree(cwd, { collapseUntracked: true });
+	} catch (e) {
+		const why = e instanceof DaemonGitError ? e.message : "git state could not be read";
+		return new Map([[GIT_UNKNOWN, why]]);
 	}
+	if (!wt) return null; // not a repo: nothing to say
+	const lines: string[] = [];
+	for (const p of new Set([...wt.staged.keys(), ...wt.unstaged.keys()]))
+		lines.push(`${wt.staged.get(p) ?? " "}${wt.unstaged.get(p) ?? " "} ${p}`);
+	for (const p of wt.untracked) lines.push(`?? ${p}`);
+	const snap = new Map<string, string>();
+	for (const line of lines.slice(0, 500)) {
+		let sig = "";
+		try {
+			const st = statSync(path.join(wt.top, line.slice(3)));
+			sig = `${st.size}:${st.mtimeMs}`;
+		} catch {}
+		snap.set(line, sig);
+	}
+	return snap;
 }
 
 const quote = (line: string) => JSON.stringify(line.slice(0, 120));
@@ -142,8 +146,13 @@ export function completionSelfCheckNudge(opts: {
 	if (missing.length) misses.push(`these files the task names do not exist: ${missing.join(", ")}`);
 	if (asksForCommit(task, opts.env) && opts.gitBaseline) {
 		const now = gitSnapshot(cwd);
+		const unknown = now?.get(GIT_UNKNOWN) ?? opts.gitBaseline.get(GIT_UNKNOWN);
 		const left = now ? [...now].filter(([line, sig]) => opts.gitBaseline?.get(line) !== sig) : [];
-		if (left.length)
+		if (unknown !== undefined)
+			misses.push(
+				`the task asks for a commit and whether this turn left uncommitted changes is unknown: git state could not be read safely (${unknown.slice(0, 200)}). Say so in your summary; do not report the work as committed`,
+			);
+		else if (left.length)
 			misses.push(
 				`the task asks for a commit but this turn left uncommitted changes: ${left
 					.slice(0, 10)

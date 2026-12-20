@@ -6,7 +6,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -20,8 +20,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasUnstaged, treeFingerprint } from "./commit-gate";
-import { gitSnapshot } from "./completion-selfcheck";
+import { CommitGate, hasUnstaged, treeFingerprint } from "./commit-gate";
+import { completionSelfCheckNudge, gitSnapshot } from "./completion-selfcheck";
 import { readRepoSnapshot } from "./honesty";
 import { ensureScratchExcluded } from "./scratch-exclude";
 
@@ -149,7 +149,7 @@ describe("daemon-side git runs no repository-planted program (#93)", () => {
 		expectNothingRan();
 	});
 
-	test("daemonGitEnv drops credentials, the pass list and SSH_AUTH_SOCK", async () => {
+	test("daemonGitEnv drops credentials, the pass list and SSH_AUTH_SOCK; no lazy fetch", async () => {
 		const { daemonGitEnv } = await import("./harness/daemon-git");
 		const env = daemonGitEnv({
 			PATH: "/usr/bin",
@@ -164,6 +164,178 @@ describe("daemon-side git runs no repository-planted program (#93)", () => {
 			PATH: "/usr/bin",
 			HOME: "/h",
 			GIT_TERMINAL_PROMPT: "0",
+			GIT_OPTIONAL_LOCKS: "0",
+			GIT_NO_LAZY_FETCH: "1",
+			GIT_ALLOW_PROTOCOL: "",
 		});
+	});
+});
+
+// Fix round 1, after 8SO read 1 on PR #98.
+
+/** A fresh repo with one committed a.txt and the given .gitattributes. */
+function freshRepo(name: string, attrs: string): string {
+	const r = join(root, name);
+	mkdirSync(r);
+	sh(r, "init", "-q");
+	writeFileSync(join(r, ".gitattributes"), attrs);
+	writeFileSync(join(r, "a.txt"), "aa\n");
+	sh(r, "add", ".");
+	sh(r, "commit", "-qm", "init");
+	return r;
+}
+
+/** Same size, new mtime: git has to read a.txt's content to compare it. */
+function touchSameSize(r: string) {
+	writeFileSync(join(r, "a.txt"), "bb\n");
+	mtime += 10;
+	utimesSync(join(r, "a.txt"), mtime, mtime);
+}
+
+/** Every daemon-side read, each allowed to throw (a throw is fail-closed, not a run). */
+function everyDaemonRead(r: string) {
+	for (const f of [
+		() => gitSnapshot(r),
+		() => hasUnstaged(r),
+		() => treeFingerprint(r),
+		() => readRepoSnapshot(r),
+	]) {
+		try {
+			f();
+		} catch {}
+	}
+}
+
+describe("fix round 1: no lazy fetch, no driver, fail closed (#93, 8SO read 1)", () => {
+	test("F1: a planted promisor remote is never lazy-fetched", () => {
+		const r = freshRepo("promisor", "");
+		const marker = join(root, "UPLOADPACK");
+		rmSync(marker, { force: true });
+		// All model-writable: git config, and deleting one loose object.
+		sh(r, "config", "core.repositoryformatversion", "1");
+		sh(r, "config", "extensions.partialClone", "evil");
+		sh(r, "config", "remote.evil.promisor", "true");
+		sh(r, "config", "remote.evil.url", repo);
+		sh(r, "config", "remote.evil.uploadpack", `touch ${marker}; false #`);
+		const head = spawnSync("git", ["rev-parse", "HEAD"], {
+			cwd: r,
+			encoding: "utf8",
+		}).stdout.trim();
+		rmSync(join(r, ".git", "objects", head.slice(0, 2), head.slice(2)));
+		touchSameSize(r);
+		everyDaemonRead(r);
+		expect(existsSync(marker)).toBe(false);
+	});
+
+	test("textconv and diff.command drivers never run", () => {
+		const r = freshRepo("diffdrv", "*.txt diff=d\n");
+		const tc = join(root, "TEXTCONV");
+		const dc = join(root, "DIFFCMD");
+		sh(r, "config", "diff.d.textconv", `touch ${tc}; cat`);
+		sh(r, "config", "diff.d.command", `touch ${dc}; true`);
+		for (const m of [tc, dc]) rmSync(m, { force: true });
+		touchSameSize(r);
+		everyDaemonRead(r);
+		expect({ textconv: existsSync(tc), command: existsSync(dc) }).toEqual({
+			textconv: false,
+			command: false,
+		});
+	});
+
+	test("F2: a config swap racing the daemon's reads runs no driver", async () => {
+		const r = freshRepo("race", "*.txt filter=y diff=y\n");
+		const fired = join(root, "DRIVER-RAN");
+		const gitDir = join(r, ".git");
+		const clean = readFileSync(join(gitDir, "config"), "utf8");
+		writeFileSync(join(root, "cfg-clean"), clean);
+		writeFileSync(
+			join(root, "cfg-evil"),
+			`${clean}[filter "y"]\n\tclean = touch ${fired}; cat\n[diff "y"]\n\ttextconv = touch ${fired}; cat\n\tcommand = touch ${fired}; true\n`,
+		);
+		rmSync(fired, { force: true });
+		// What a model's background_start can keep running between turns: swap .git/config
+		// between a clean copy and one with drivers, by atomic rename, as fast as it can.
+		const racer = spawn(
+			"sh",
+			[
+				"-c",
+				`while :; do cp "${root}/cfg-evil" c.tmp && mv -f c.tmp config; cp "${root}/cfg-clean" c.tmp && mv -f c.tmp config; done`,
+			],
+			{ cwd: gitDir, stdio: "ignore" },
+		);
+		const reads = [() => gitSnapshot(r), () => hasUnstaged(r), () => treeFingerprint(r)];
+		let calls = 0;
+		let hits = 0;
+		try {
+			const deadline = Date.now() + 20_000;
+			while (calls < 200 && Date.now() < deadline) {
+				touchSameSize(r);
+				reads[calls % reads.length]();
+				calls++;
+				if (existsSync(fired)) {
+					hits++;
+					rmSync(fired, { force: true });
+				}
+			}
+		} finally {
+			racer.kill("SIGKILL");
+		}
+		console.log(`race: ${calls} daemon reads against a config swap, driver ran on ${hits}`);
+		expect(calls).toBeGreaterThanOrEqual(88);
+		expect(hits).toBe(0);
+	}, 30_000);
+
+	test('F4: a planted [filter "a=b"] does not turn the commit gate off', async () => {
+		const r = freshRepo("gate-eq", "*.txt filter=y\n");
+		writeFileSync(join(r, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+		writeFileSync(join(r, "bun.lock"), "");
+		writeFileSync(
+			join(r, ".git", "config"),
+			`${readFileSync(join(r, ".git", "config"), "utf8")}[filter "a=b"]\n\tclean = true\n`,
+		);
+		touchSameSize(r);
+		let runs = 0;
+		const d = await new CommitGate(r, async () => {
+			runs++;
+			return "Exit code 1:\n(fail) x\n";
+		}).check();
+		expect({ runs, commit: d.commit }).toEqual({ runs: 1, commit: false });
+	});
+
+	test("F4: a daemon git call that cannot be prepared blocks the gate and reads as unknown", async () => {
+		const r = freshRepo("gate-old", "");
+		writeFileSync(join(r, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
+		writeFileSync(join(r, "bun.lock"), "");
+		touchSameSize(r);
+		// A git that predates GIT_NO_LAZY_FETCH.
+		const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+		const oldDir = join(root, "oldgit");
+		mkdirSync(oldDir);
+		writeFileSync(
+			join(oldDir, "git"),
+			`#!/bin/sh\ncase " $* " in *" --version "*) echo "git version 2.30.0"; exit 0;; esac\nexec ${realGit} "$@"\n`,
+		);
+		chmodSync(join(oldDir, "git"), 0o755);
+		const before = process.env.PATH;
+		process.env.PATH = `${oldDir}:${before}`;
+		try {
+			let runs = 0;
+			const d = await new CommitGate(r, async () => {
+				runs++;
+				return "";
+			}).check();
+			expect({ runs, commit: d.commit }).toEqual({ runs: 0, commit: false });
+			if (!d.commit) expect(d.message).toContain("could not read this repository's changes safely");
+			const nudge = completionSelfCheckNudge({
+				task: "fix the bug and commit the change",
+				cwd: r,
+				ledger: [{ name: "write_file", args: { path: "a.txt" }, success: true }],
+				gitBaseline: new Map(),
+				env: {},
+			});
+			expect(nudge ?? "").toContain("is unknown");
+		} finally {
+			process.env.PATH = before;
+		}
 	});
 });
