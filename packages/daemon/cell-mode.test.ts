@@ -12,7 +12,6 @@ import { removeDir } from "../../tests/temp-dirs";
 import {
 	CellMeter,
 	DAILY_CAP_MESSAGE,
-	DEFAULT_CELL_MODEL,
 	METER_STOP_MESSAGE,
 	applyCellEnv,
 	bootCell,
@@ -76,9 +75,8 @@ describe("readCellConfig", () => {
 		expect(cfg?.usage).toBeNull();
 	});
 
-	test("the default model is the Qwen instruct model", () => {
-		expect(readCellConfig(founderEnv())?.model).toBe(DEFAULT_CELL_MODEL);
-		expect(DEFAULT_CELL_MODEL).toBe("Qwen3-30B-A3B-Instruct-2507");
+	test("with no CELL_MODEL the config names no model: bootCell reads it from the endpoint", () => {
+		expect(readCellConfig(founderEnv())?.model).toBe("");
 	});
 
 	test("a bad slug, a missing endpoint or a missing cap refuses to start", () => {
@@ -188,6 +186,7 @@ describe("readCellConfig", () => {
 describe("applyCellEnv", () => {
 	test("memory on the volume, one tenant, the cell's model, no Telegram, no mesh, no board", () => {
 		const env = founderEnv({
+			CELL_MODEL: "cell-model",
 			CELL_DATA_DIR: "/data",
 			USAGE_URL: "https://meter.example",
 			USAGE_KEY: KEY,
@@ -207,7 +206,7 @@ describe("applyCellEnv", () => {
 		expect(env.HOME).toBe("/data");
 		expect(env.EIGHGENT_DEFAULT_TENANT).toBe("acme");
 		expect(env.DEFAULT_RUNTIME).toBe("lmstudio");
-		expect(env.DEFAULT_MODEL).toBe(DEFAULT_CELL_MODEL);
+		expect(env.DEFAULT_MODEL).toBe("cell-model");
 		expect(env.EIGHT_DAEMON_PORT).toBe("8080");
 		expect(env.DAEMON_HOSTNAME).toBe("0.0.0.0");
 		expect(env.EIGHT_DAEMON_REQUIRE_TOKEN).toBe("1");
@@ -272,16 +271,90 @@ describe("bootCell: no run_command OS sandbox, no cell (8SO B1)", () => {
 	});
 
 	test("starts when the sandbox applies", async () => {
-		const env = founderEnv({ EIGHT_SEATBELT: "0" });
+		const env = founderEnv({ EIGHT_SEATBELT: "0", CELL_MODEL: "named-model" });
 		const lines: string[] = [];
+		let listed = false;
 		const cfg = await bootCell(
 			env,
 			async () => ({ applied: true as const, mechanism: "bwrap" as const }),
 			(l) => lines.push(l),
+			async () => {
+				listed = true;
+				return [];
+			},
 		);
 		expect(cfg.tenant).toBe("acme");
+		expect(cfg.model).toBe("named-model");
+		// A named model is used as given: the endpoint's list is not read.
+		expect(listed).toBe(false);
 		expect(lines).toEqual(["[cell] run_command OS sandbox applied: bwrap"]);
 		expect(env.EIGHT_SEATBELT).toBe("require");
+	});
+
+	describe("no CELL_MODEL: the one model the endpoint lists", () => {
+		const applies = async () => ({ applied: true as const, mechanism: "bwrap" as const });
+		const quiet = () => {};
+
+		test("one model listed: the cell runs it, and the daemon is told", async () => {
+			const env = founderEnv({ CELL_MODEL_KEY: MODEL_KEY, CELL_MODEL_URL: "https://m.example/v1" });
+			const asked: [string, string | null][] = [];
+			const cfg = await bootCell(env, applies, quiet, async (url, key) => {
+				asked.push([url, key]);
+				return ["served-model"];
+			});
+			expect(cfg.model).toBe("served-model");
+			expect(env.DEFAULT_MODEL).toBe("served-model");
+			// Asked at the cell's own endpoint with the cell's own key.
+			expect(asked).toEqual([["https://m.example/v1", MODEL_KEY]]);
+		});
+
+		test("several listed: refuses to start rather than pick one", async () => {
+			await expect(bootCell(founderEnv(), applies, quiet, async () => ["a", "b"])).rejects.toThrow(
+				"CELL_MODEL is unset and CELL_MODEL_URL serves 2 models",
+			);
+		});
+
+		test("none listed: refuses to start", async () => {
+			await expect(bootCell(founderEnv(), applies, quiet, async () => [])).rejects.toThrow(
+				"CELL_MODEL_URL lists no model",
+			);
+		});
+
+		test("an unreadable list refuses to start and never names the endpoint", async () => {
+			const env = founderEnv({ CELL_MODEL_URL: "https://secret-host.example" });
+			const err = await bootCell(env, applies, quiet, async () => {
+				throw new Error("connect failed to https://secret-host.example");
+			}).catch((e: Error) => e);
+			expect(String(err)).toContain("the model list at CELL_MODEL_URL could not be read");
+			expect(String(err)).not.toContain("secret-host");
+		});
+
+		test("listCellModels reads the endpoint's own OpenAI-compatible list with its key", async () => {
+			const { listCellModels } = await import("./cell-mode");
+			const seen: { path: string; auth: string | null }[] = [];
+			const server = Bun.serve({
+				port: 0,
+				hostname: "127.0.0.1",
+				fetch(req) {
+					seen.push({ path: new URL(req.url).pathname, auth: req.headers.get("authorization") });
+					return Response.json({ data: [{ id: "only-model" }] });
+				},
+			});
+			try {
+				expect(await listCellModels(`http://127.0.0.1:${server.port}`, MODEL_KEY)).toEqual([
+					"only-model",
+				]);
+				expect(await listCellModels(`http://127.0.0.1:${server.port}/v1/`, null)).toEqual([
+					"only-model",
+				]);
+			} finally {
+				server.stop(true);
+			}
+			expect(seen).toEqual([
+				{ path: "/v1/models", auth: `Bearer ${MODEL_KEY}` },
+				{ path: "/v1/models", auth: null },
+			]);
+		});
 	});
 
 	test("bad env refuses before the probe runs", async () => {

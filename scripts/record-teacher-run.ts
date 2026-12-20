@@ -247,13 +247,18 @@ async function main() {
 	mkdirSync(dirname(out), { recursive: true });
 	const scored = readScored(reuse ?? out);
 	if (scored.size > 0) console.log(`  already scored: ${scored.size} (reused)`);
+	const { createDecider } = await import("/home/artale/wide/packages/decide/index");
+	const decider = createDecider();
+	// The summary names the model and backend the teacher actually runs on, as the decider resolved
+	// them, never a name written here that the run may not have used.
+	const teacher = await decider.backend();
 	if (!existsSync(out)) {
 		writeFileSync(
 			out,
 			`${JSON.stringify({
 				summary: {
-					model: "hf.co/AtlaAI/Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF:latest",
-					backend: "llamacpp",
+					model: teacher.model,
+					backend: teacher.name,
 					date: new Date().toISOString().slice(0, 10),
 					source: "the estate's judge set and the seat's own shell commands",
 					population: population.length,
@@ -263,8 +268,6 @@ async function main() {
 		);
 	}
 
-	const { createDecider } = await import("/home/artale/wide/packages/decide/index");
-	const decider = createDecider();
 	// The rows this file already carries: they are not written again.
 	const written = readScored(out);
 	let done = 0;

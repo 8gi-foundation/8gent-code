@@ -359,7 +359,8 @@ async function main(): Promise<void> {
 	// session can write into the repo. Officers run read-only (__table__ scope).
 	const pool = new AgentPool({
 		workingDirectory: NIGHT_HOME,
-		model: "llama3.2:3b",
+		// No model here: each officer session names its own runtime and model, and
+		// anything else takes the pool's default rather than a name pinned in this file.
 		runtime: "ollama",
 	});
 

@@ -189,7 +189,8 @@ async function main(): Promise<void> {
 	// nothing is written into the repo. The pool builds a real Agent per session.
 	const pool = new AgentPool({
 		workingDirectory: tmp,
-		model: "llama3.2:3b",
+		// No model here: each officer session names its own runtime and model, and
+		// anything else takes the pool's default rather than a name pinned in this file.
 		runtime: "ollama",
 	});
 

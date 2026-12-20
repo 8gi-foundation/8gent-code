@@ -30,7 +30,6 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const FOUNDER_MODE = "founder";
-export const DEFAULT_CELL_MODEL = "Qwen3-30B-A3B-Instruct-2507";
 export const DEFAULT_CELL_DATA_DIR = "/data";
 export const DEFAULT_CELL_PORT = "8080";
 
@@ -79,6 +78,11 @@ export interface CellConfig {
 	tenant: string;
 	plan: string;
 	modelUrl: string;
+	/**
+	 * CELL_MODEL. When it is unset this is "" until bootCell reads the one model
+	 * the endpoint at CELL_MODEL_URL serves from its own list: no model name is
+	 * written into this file.
+	 */
 	model: string;
 	/**
 	 * CELL_MODEL_KEY: the key of a rented model service at CELL_MODEL_URL, named as
@@ -153,7 +157,7 @@ export function readCellConfig(env: Env): CellConfig | null {
 		tenant,
 		plan,
 		modelUrl,
-		model: env.CELL_MODEL?.trim() || DEFAULT_CELL_MODEL,
+		model: env.CELL_MODEL?.trim() ?? "",
 		modelKey,
 		dataDir: (env.CELL_DATA_DIR?.trim() || DEFAULT_CELL_DATA_DIR).replace(/\/+$/, "") || "/",
 		dailyTokenCap,
@@ -220,14 +224,35 @@ export async function cellSandboxProbe(): Promise<CellSandboxStatus> {
 }
 
 /**
+ * The models the endpoint at CELL_MODEL_URL serves, from its own OpenAI-compatible
+ * list, asked with the cell's model key when it has one. The URL is never put in
+ * an error: a refusal names CELL_MODEL_URL, not its value.
+ */
+export async function listCellModels(modelUrl: string, key: string | null): Promise<string[]> {
+	const base = modelUrl.replace(/\/+$/, "");
+	const res = await fetch(`${/\/v1$/.test(base) ? base : `${base}/v1`}/models`, {
+		headers: key ? { Authorization: `Bearer ${key}` } : {},
+		signal: AbortSignal.timeout(10_000),
+	});
+	if (!res.ok) throw new Error(`it answered HTTP ${res.status}`);
+	const body = (await res.json()) as { data?: { id?: unknown }[] };
+	return (body.data ?? [])
+		.map((m) => m.id)
+		.filter((id): id is string => typeof id === "string" && id !== "");
+}
+
+/**
  * Read the cell env, apply it, then refuse to start unless run_command's OS
  * sandbox can be applied on this host. Throws one line naming what is missing.
  * On success logs one line naming the sandbox applied, so a deploy check is a log read.
+ * With no CELL_MODEL the cell runs the one model its endpoint lists; none, several
+ * or an unreadable list refuses to start rather than guess.
  */
 export async function bootCell(
 	env: Env,
 	probe: () => Promise<CellSandboxStatus> = cellSandboxProbe,
 	log: (line: string) => void = (l) => console.log(l),
+	listModels: (modelUrl: string, key: string | null) => Promise<string[]> = listCellModels,
 ): Promise<CellConfig> {
 	const cfg = readCellConfig(env);
 	if (!cfg) throw new Error("CELL_MODE is unset");
@@ -235,6 +260,27 @@ export async function bootCell(
 	const status = await probe();
 	if (!status.applied)
 		throw new Error(`run_command OS sandbox cannot be applied: ${status.reason}`);
+	if (!cfg.model) {
+		let models: string[];
+		try {
+			models = await listModels(cfg.modelUrl, cfg.modelKey);
+		} catch (err) {
+			const why =
+				err instanceof Error && err.message.startsWith("it answered") ? err.message : "no answer";
+			throw new Error(
+				`CELL_MODEL is unset and the model list at CELL_MODEL_URL could not be read (${why})`,
+			);
+		}
+		if (models.length !== 1) {
+			throw new Error(
+				models.length === 0
+					? "CELL_MODEL is unset and CELL_MODEL_URL lists no model"
+					: `CELL_MODEL is unset and CELL_MODEL_URL serves ${models.length} models: set CELL_MODEL to one of them`,
+			);
+		}
+		cfg.model = models[0];
+		env.DEFAULT_MODEL = cfg.model;
+	}
 	log(`[cell] run_command OS sandbox applied: ${status.mechanism}`);
 	return cfg;
 }

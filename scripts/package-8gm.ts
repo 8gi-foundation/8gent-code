@@ -149,7 +149,7 @@ export function package8gm(opts: {
 			emit(
 				result,
 				opts.out,
-				`.claude-plugin/agents/${name}`,
+				`./.claude-plugin/agents/${name}`,
 				readFileSync(join(agentsDir, name), "utf8"),
 				opts.check ?? false,
 			);
