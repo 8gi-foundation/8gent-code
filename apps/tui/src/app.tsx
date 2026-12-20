@@ -7672,13 +7672,13 @@ export function App({
 										addSystemMessage(
 											me.confirmTerm(dir, name)
 												? `Confirmed ${name}. Undo with /me undo ${name}.`
-												: `No proposal named ${name}.`,
+												: `No proposal named ${name}. Run /me to see what is waiting.`,
 										);
 									} else {
 										addSystemMessage(
 											me.undoTerm(dir, name)
-												? `Restored the previous ${name}.`
-												: `Nothing to undo for ${name}.`,
+												? `Undone: the last confirm of ${name}.`
+												: `Nothing to undo for ${name}. Run /me to see what is waiting.`,
 										);
 									}
 								} else {
@@ -7692,7 +7692,7 @@ export function App({
 													const term = f.file.replace(/\.md$/, "");
 													return (
 														me.proposalPreview(dir, term) ??
-														`${term}: not a term /me confirm will take`
+														`${term} cannot be confirmed: it has hidden characters or is not written as a term. Ask for ${term} to be proposed again.`
 													);
 												})
 												.join("\n\n")}`,

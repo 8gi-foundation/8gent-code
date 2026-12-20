@@ -233,7 +233,9 @@ function oneLine(s: string): string {
 function appendIndexLine(dir: string, line: string): void {
 	const p = path.join(dir, INDEX_FILE);
 	if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
-		throw new Error(`${INDEX_FILE} is a symlink; not writing through it.`);
+		throw new Error(
+			`${INDEX_FILE} is a link to a file somewhere else, so 8gent did not change it.`,
+		);
 	}
 	const cur = readIfFile(p) ?? "";
 	const sep = cur === "" || cur.endsWith("\n") ? "" : "\n";
@@ -337,7 +339,9 @@ function termName(name: string): string {
 /** Refuse to write through a symlink, as the index writer does. */
 function refuseLink(p: string): void {
 	if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
-		throw new Error(`${path.basename(p)} is a symlink; not writing through it.`);
+		throw new Error(
+			`${path.basename(p)} is a link to a file somewhere else, so 8gent did not change it.`,
+		);
 	}
 }
 
