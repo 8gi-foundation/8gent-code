@@ -250,16 +250,22 @@ export function isStartupCodePath(resolved: string, host: PathGuardHost = {}): b
 	return files.includes(target) || dirs.some((d) => isPathWithin(target, d, h.platform));
 }
 
+/** ~/.8gent/me and EIGHT_ME_DIR (relative to home, as memory/me.ts meDir resolves it). */
+export function founderMapRoots(host: Required<PathGuardHost>): string[] {
+	const { platform, home } = host;
+	const roots = [pathFor(platform).join(home, ".8gent", "me")];
+	if (process.env.EIGHT_ME_DIR) roots.push(process.env.EIGHT_ME_DIR);
+	return roots.map((r) => resolveSafe(r, home, platform));
+}
+
 /** True when `resolved` lies in the founder's map folder but outside its proposed/ folder. */
 export function isFounderMapWrite(resolved: string, host: Required<PathGuardHost>): boolean {
 	const { platform, home } = host;
 	const flavor = pathFor(platform);
 	const fold = (s: string) => (foldsCase(platform) ? s.toLowerCase() : s);
 	const target = fold(resolved);
-	const roots = [flavor.join(home, ".8gent", "me")];
-	if (process.env.EIGHT_ME_DIR) roots.push(process.env.EIGHT_ME_DIR);
-	return roots.some((r) => {
-		const root = fold(resolveSafe(r, home, platform));
+	return founderMapRoots(host).some((r) => {
+		const root = fold(r);
 		return (
 			isPathWithin(target, root, platform) &&
 			!isPathWithin(target, flavor.join(root, "proposed"), platform)
@@ -658,8 +664,65 @@ export function commandWritesStartupCode(
 	cwd: string = process.cwd(),
 	host: PathGuardHost = {},
 ): boolean {
+	return commandWritesInto(command, cwd, host, {
+		isProtected: (abs, h) => isStartupCodePath(abs, h),
+		mention: STARTUP_MENTION,
+		split: SPLIT_MENTION,
+		globTargets: (h, last) => {
+			const { files, dirs } = startupCodeTargets(h);
+			return [...files, ...dirs, ...dirs.map((d) => pathFor(h.platform).join(d, last))];
+		},
+	});
+}
+
+/** `.8gent/me` (the folder, or anything in it) but not `.8gent/me/proposed/...`. */
+const MAP_MENTION = /\.8gent[/\\]+me(?:[/\\]+(?!proposed(?:[/\\]|$|[^\w.-]))|(?![\w.-]))/i;
+/** The same once quotes, spaces and `+` are squashed: `'.8gent','me','customer.md'`. */
+const MAP_SPLIT = /\.8gent[^a-z0-9]{0,4}me(?![a-z0-9])(?![^a-z0-9]{0,4}proposed)/;
+
+/**
+ * True when a shell command would write, delete, move or link into the founder's map
+ * (~/.8gent/me, or EIGHT_ME_DIR) outside its proposed/ folder (8SO F1 on #83). The same
+ * resolution as commandWritesStartupCode; the run_command sandbox is the boundary.
+ */
+export function commandWritesFounderMap(
+	command: string,
+	cwd: string = process.cwd(),
+	host: PathGuardHost = {},
+): boolean {
+	return commandWritesInto(command, cwd, host, {
+		isProtected: (abs, h) => isFounderMapWrite(abs, h),
+		mention: MAP_MENTION,
+		split: MAP_SPLIT,
+		globTargets: (h, last) =>
+			founderMapRoots(h).flatMap((r) => {
+				const j = pathFor(h.platform).join;
+				return [r, j(r, last), j(r, "ME.md"), j(r, "history.jsonl")];
+			}),
+	});
+}
+
+interface ShellWriteTarget {
+	/** A resolved absolute path the command may not write. */
+	isProtected(abs: string, host: Required<PathGuardHost>): boolean;
+	/** The target named in text no resolver can follow (an unknown variable, inline code). */
+	mention: RegExp;
+	/** `mention` after squash(): quotes, spaces and `+` gone, lower case. */
+	split: RegExp;
+	/** Concrete protected paths a glob is tested against; `last` is the glob's final part. */
+	globTargets(host: Required<PathGuardHost>, last: string): string[];
+}
+
+function commandWritesInto(
+	command: string,
+	cwd: string,
+	host: PathGuardHost,
+	target: ShellWriteTarget,
+): boolean {
 	const platform = host.platform ?? process.platform;
 	const home = host.home ?? homeDir();
+	const h = { platform, home };
+	const isTargetPath = (abs: string) => target.isProtected(abs, h);
 	const fold = foldsCase(platform);
 	const flavor = pathFor(platform);
 	// Unresolvable text ($(...), backticks, a script piped into a shell): refuse whenever the
@@ -671,7 +734,7 @@ export function commandWritesStartupCode(
 	if ((SUBSTITUTION.test(command) || pipedToShell) && mentionsHome) return true;
 	if (pipedToShell && DECODER.test(command)) return true;
 	// Inline interpreter code is split on ; like shell text, so judge it whole.
-	if (INTERPRETER_WORD.test(command) && SPLIT_MENTION.test(squash(command))) return true;
+	if (INTERPRETER_WORD.test(command) && target.split.test(squash(command))) return true;
 
 	const flat = command.replace(/["'`\\]/g, "").replace(/\s*\+\s*/g, "");
 	const vars = new Map<string, string>([["HOME", home]]);
@@ -682,18 +745,16 @@ export function commandWritesStartupCode(
 		if (t === "~" || t.startsWith("~/")) t = home + t.slice(1);
 		return t.includes("$") ? null : t;
 	};
-	const { files, dirs } = startupCodeTargets({ platform, home });
 	const isProtected = (tok: string): boolean => {
 		if (!tok) return false;
 		const t = expand(tok);
 		// An unknown variable: judge the literal spelling.
-		if (t === null) return STARTUP_MENTION.test(tok);
+		if (t === null) return target.mention.test(tok);
 		if (/[*?]/.test(t)) {
 			const re = globToRegExp(flavor.resolve(dir, t), fold);
-			const last = flavor.basename(t);
-			return [...files, ...dirs, ...dirs.map((d) => flavor.join(d, last))].some((p) => re.test(p));
+			return target.globTargets(h, flavor.basename(t)).some((p) => re.test(p));
 		}
-		return isStartupCodePath(resolveSafe(t, dir, platform), { platform, home });
+		return isTargetPath(resolveSafe(t, dir, platform));
 	};
 	/** The token, every `=` value in it, and every startup-code path span in it. */
 	const candidates = (tok: string): string[] => {
@@ -716,7 +777,7 @@ export function commandWritesStartupCode(
 		const t = expand(tok);
 		if (t === null) return /^~|\$\{?HOME\b|\.8gent/i.test(tok);
 		const r = resolveSafe(t.replace(/(?:[/\\]+\.?)+$/, "") || t, dir, platform);
-		return isRootPath(r) || isStartupCodePath(r, { platform, home });
+		return isRootPath(r) || isTargetPath(r);
 	};
 	/** A script file the interpreter will run, if it exists and is small enough to read. */
 	const scriptMentions = (file: string | undefined): boolean => {
@@ -726,7 +787,7 @@ export function commandWritesStartupCode(
 			const abs = resolveSafe(t, dir, platform);
 			const st = fs.statSync(abs);
 			if (!st.isFile() || st.size > 1_000_000) return false;
-			return SPLIT_MENTION.test(squash(fs.readFileSync(abs, "utf-8")));
+			return target.split.test(squash(fs.readFileSync(abs, "utf-8")));
 		} catch {
 			return false;
 		}
@@ -763,7 +824,7 @@ export function commandWritesStartupCode(
 			continue;
 		}
 		// Inside startup code, anything but a read writes there, named or not (npm install).
-		const inside = isStartupCodePath(resolveSafe(dir, dir, platform), { platform, home });
+		const inside = isTargetPath(resolveSafe(dir, dir, platform));
 		if (READ_ONLY_VERBS.has(verb)) continue;
 		if (verb === "find") {
 			if (
@@ -777,7 +838,7 @@ export function commandWritesStartupCode(
 		// An interpreter can write anything it names, in ways no verb list sees: its inline
 		// code, and the script file it runs (a file written by an earlier call).
 		if (INTERPRETER_VERB.test(verb)) {
-			if (STARTUP_MENTION.test(seg) || SPLIT_MENTION.test(squash(raw))) return true;
+			if (target.mention.test(seg) || target.split.test(squash(raw))) return true;
 			const pos = args.filter((a) => !a.startsWith("-"));
 			if (scriptMentions(pos[0] === "run" ? pos[1] : pos[0])) return true;
 		}

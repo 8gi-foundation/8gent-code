@@ -68,7 +68,11 @@ export function meEnabled(env: Env = process.env): boolean {
 }
 
 export function meDir(env: Env = process.env): string {
-	return env.EIGHT_ME_DIR || path.join(os.homedir(), ".8gent", "me");
+	// A relative EIGHT_ME_DIR is under home, as path-guard resolves it, so the guard and the
+	// loader always name the same folder (8SO F5 on #83).
+	return env.EIGHT_ME_DIR
+		? path.resolve(os.homedir(), env.EIGHT_ME_DIR)
+		: path.join(os.homedir(), ".8gent", "me");
 }
 
 /** Parse one fact file. Returns null when the frontmatter shape is missing. */
@@ -342,8 +346,8 @@ function writeRegular(p: string, text: string): void {
 	fs.writeFileSync(p, text);
 }
 
-/** The 8gent's only write: `proposed/<name>.md`. Answers never read it. */
-export function proposeTerm(dir: string, t: TermInput): string {
+/** The one shape a term file has: every field one line, description derived from the definition. */
+function serialiseTerm(t: TermInput): string {
 	const name = termName(t.name);
 	const def = oneLine(t.definition);
 	if (!def) throw new Error("A term needs a definition.");
@@ -351,14 +355,56 @@ export function proposeTerm(dir: string, t: TermInput): string {
 		(k) => `${k}: ${oneLine(t[k] ?? "")}\n`,
 	);
 	const desc = def.length > 80 ? `${def.slice(0, 77)}...` : def;
+	return `---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: term\n${extra.join("")}---\n${def}\n`;
+}
+
+/** The 8gent's only write: `proposed/<name>.md`. Answers never read it. */
+export function proposeTerm(dir: string, t: TermInput): string {
+	const name = termName(t.name);
+	const text = serialiseTerm(t);
 	const pdir = path.join(dir, PROPOSED_DIR);
 	fs.mkdirSync(pdir, { recursive: true });
 	const file = path.join(pdir, `${name}.md`);
-	writeRegular(
-		file,
-		`---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: term\n${extra.join("")}---\n${def}\n`,
-	);
+	writeRegular(file, text);
 	return file;
+}
+
+/**
+ * What `/me confirm` would write for a proposal, rebuilt from its parsed term fields, or null
+ * when it is not a term named for its file. A file in proposed/ can be hand-written with any
+ * text (8SO F2 on #83), so nothing is copied raw: the founder confirms exactly what they saw.
+ */
+export function committedTerm(dir: string, name: string): { text: string; fact: MeFact } | null {
+	const n = termName(name);
+	const raw = readIfFile(path.join(dir, PROPOSED_DIR, `${n}.md`));
+	const f = raw === null ? null : parseFact(`${n}.md`, raw);
+	if (!f || f.type !== "term" || f.name !== n || !oneLine(f.body)) return null;
+	const text = serialiseTerm({
+		name: n,
+		definition: f.body,
+		synonyms: f.synonyms,
+		lives_in: f.lives_in,
+		built_from: f.built_from,
+		source: f.source,
+	});
+	const fact = parseFact(`${n}.md`, text);
+	return fact ? { text, fact } : null;
+}
+
+/**
+ * The founder's view of a proposal: exactly the lines an answer will read once it is
+ * confirmed, plus its source. Null when /me confirm would refuse it.
+ */
+export function proposalPreview(dir: string, name: string): string | null {
+	let c: ReturnType<typeof committedTerm>;
+	try {
+		c = committedTerm(dir, name);
+	} catch {
+		return null;
+	}
+	if (!c) return null;
+	const shown = renderFact(c.fact);
+	return c.fact.source ? `${shown}\nSource: ${c.fact.source}` : shown;
 }
 
 export function listProposals(dir: string): MeFact[] {
@@ -369,8 +415,8 @@ export function listProposals(dir: string): MeFact[] {
 export function confirmTerm(dir: string, name: string): boolean {
 	const n = termName(name);
 	const src = path.join(dir, PROPOSED_DIR, `${n}.md`);
-	const text = readIfFile(src);
-	if (text === null || parseFact(`${n}.md`, text)?.name !== n) return false;
+	const committed = committedTerm(dir, n);
+	if (!committed) return false;
 	const target = path.join(dir, `${n}.md`);
 	const hp = path.join(dir, HISTORY_FILE);
 	refuseLink(target);
@@ -381,7 +427,7 @@ export function confirmTerm(dir: string, name: string): boolean {
 		before: readIfFile(target),
 	});
 	fs.appendFileSync(hp, `${line}\n`);
-	fs.writeFileSync(target, text);
+	fs.writeFileSync(target, committed.text);
 	fs.rmSync(src);
 	return true;
 }
@@ -391,10 +437,21 @@ export function undoTerm(dir: string, name: string): boolean {
 	const n = termName(name);
 	const hp = path.join(dir, HISTORY_FILE);
 	const lines = (readIfFile(hp) ?? "").split("\n").filter(Boolean);
+	// One unreadable line does not take undo away for every term (8SO F3 on #83).
+	const entry = (l: string): { term: string; before: string | null } | null => {
+		try {
+			const v = JSON.parse(l);
+			const ok =
+				v && typeof v.term === "string" && (v.before === null || typeof v.before === "string");
+			return ok ? v : null;
+		} catch {
+			return null;
+		}
+	};
 	let i = lines.length - 1;
-	while (i >= 0 && JSON.parse(lines[i]).term !== n) i--;
+	while (i >= 0 && entry(lines[i])?.term !== n) i--;
 	if (i < 0) return false;
-	const { before } = JSON.parse(lines[i]) as { before: string | null };
+	const before = entry(lines[i])?.before ?? null;
 	const target = path.join(dir, `${n}.md`);
 	if (before === null) fs.rmSync(target, { force: true });
 	else writeRegular(target, before);

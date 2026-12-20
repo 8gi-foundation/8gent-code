@@ -7685,10 +7685,17 @@ export function App({
 									const facts = loadMe(dir).facts;
 									const proposals = me.listProposals(dir);
 									if (proposals.length > 0) {
+										// Every line an answer will read once confirmed, not just the definition (8SO F2 on #83).
 										addSystemMessage(
 											`Proposed, waiting for /me confirm <term>:\n${proposals
-												.map((f) => `${f.name}: ${f.body}`)
-												.join("\n")}`,
+												.map((f) => {
+													const term = f.file.replace(/\.md$/, "");
+													return (
+														me.proposalPreview(dir, term) ??
+														`${term}: not a term /me confirm will take`
+													);
+												})
+												.join("\n\n")}`,
 										);
 									}
 									addSystemMessage(

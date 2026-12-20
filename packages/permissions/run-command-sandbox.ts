@@ -115,6 +115,9 @@ export const PROTECTED_DATA_DIRS = [
 	"secrets",
 	// A file or a directory: a subpath rule covers both.
 	"policy-checksum",
+	// The founder's map (8gi-ops#419, 8SO F1 on #83): confirmed terms, their index and undo
+	// history. The whole folder, proposed/ too: the 8gent proposes with write_file, never the shell.
+	"me",
 ] as const;
 
 // ============================================
@@ -421,10 +424,16 @@ function withReal(paths: string[]): string[] {
 /** Every protected path, spelled as given and by realpath. */
 export function protectedRunCommandPaths(): ProtectedPaths {
 	const roots = protectedDataRoots();
+	// A relocated map (EIGHT_ME_DIR), resolved against home as memory/me.ts meDir does. Only adds.
+	const meDir = process.env.EIGHT_ME_DIR;
+	const maps = meDir ? [path.resolve(fakeHome() ?? os.homedir(), meDir)] : [];
 	return {
 		roots: withReal(roots),
 		files: withReal(roots.flatMap((r) => PROTECTED_DATA_FILES.map((f) => path.join(r, f)))),
-		dirs: withReal(roots.flatMap((r) => PROTECTED_DATA_DIRS.map((d) => path.join(r, d)))),
+		dirs: withReal([
+			...roots.flatMap((r) => PROTECTED_DATA_DIRS.map((d) => path.join(r, d))),
+			...maps,
+		]),
 	};
 }
 
