@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { refreshSecurityEnvForTests } from "../permissions/run-command-sandbox";
 import { spawnAgentTool } from "./delegation-tools";
-import { listCLIAgents, resetOrchestration } from "./index";
+import { listCLIAgents, resetOrchestration, spawnCLIAgent } from "./index";
 
 const PLANTED = {
 	TELEGRAM_BOT_TOKEN: "fake-0000:planted",
@@ -77,5 +77,55 @@ describe("spawn_agent shell child environment", () => {
 		process.env.EIGHT_SHELL_ENV_PASS = "ZZ_SPAWN_PASSED";
 		const seen = await childSees(["ZZ_SPAWN_PASSED", "TELEGRAM_BOT_TOKEN"]);
 		expect(seen).toEqual({ ZZ_SPAWN_PASSED: true, TELEGRAM_BOT_TOKEN: false });
+	});
+});
+
+describe("spawnCLIAgent shell runtime filters a caller-supplied environment (#89 item 4)", () => {
+	test("a full planted env in options.env yields the allowlisted env out", async () => {
+		const full = { ...process.env, ...PLANTED, EIGHT_AGENT_DEPTH: "1" } as Record<string, string>;
+		const agent = spawnCLIAgent("shell", "env", { workingDirectory: dir, env: full });
+		const result = await agent.promise;
+		expect(result.exitCode).toBe(0);
+		const seen = new Set(
+			result.stdout.split("\n").map((l) => l.slice(0, Math.max(0, l.indexOf("=")))),
+		);
+		const names = [...Object.keys(PLANTED), "PATH", "HOME", "EIGHT_AGENT_DEPTH"];
+		expect(Object.fromEntries(names.map((n) => [n, seen.has(n)]))).toEqual({
+			TELEGRAM_BOT_TOKEN: false,
+			OPENROUTER_API_KEY: false,
+			ANTHROPIC_API_KEY: false,
+			ZZ_SPAWN_PASSED: false,
+			PATH: true,
+			HOME: true,
+			EIGHT_AGENT_DEPTH: true,
+		});
+	});
+
+	test("EIGHT_SHELL_ENV_PASS from this process still passes a named variable through a full env", async () => {
+		process.env.EIGHT_SHELL_ENV_PASS = "ZZ_SPAWN_PASSED";
+		const full = { ...process.env, ...PLANTED } as Record<string, string>;
+		const result = await spawnCLIAgent("shell", "env", { workingDirectory: dir, env: full })
+			.promise;
+		const seen = new Set(
+			result.stdout.split("\n").map((l) => l.slice(0, Math.max(0, l.indexOf("=")))),
+		);
+		expect({ pass: seen.has("ZZ_SPAWN_PASSED"), token: seen.has("TELEGRAM_BOT_TOKEN") }).toEqual({
+			pass: true,
+			token: false,
+		});
+	});
+
+	test("a pass list set only inside the caller env is ignored", async () => {
+		const full = {
+			...process.env,
+			...PLANTED,
+			EIGHT_SHELL_ENV_PASS: "TELEGRAM_BOT_TOKEN",
+		} as Record<string, string>;
+		const result = await spawnCLIAgent("shell", "env", { workingDirectory: dir, env: full })
+			.promise;
+		const seen = new Set(
+			result.stdout.split("\n").map((l) => l.slice(0, Math.max(0, l.indexOf("=")))),
+		);
+		expect(seen.has("TELEGRAM_BOT_TOKEN")).toBe(false);
 	});
 });

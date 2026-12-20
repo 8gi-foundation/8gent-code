@@ -9,7 +9,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { killProcessTree, shellInvocation } from "../core/shell";
-import { runCommandEnv } from "../eight/harness/child-env";
+import { buildChildEnv, envPassList, runCommandEnv } from "../eight/harness/child-env";
 
 // ============================================
 // Types
@@ -93,6 +93,17 @@ function generateCLIId(): string {
 // Core Spawner
 // ============================================
 
+/** buildChildEnv reads EIGHT_SHELL_ENV_PASS from its source; a caller must not widen the allowlist through its own copy. */
+function callerEnvWithoutPassList(
+	env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+	const { EIGHT_SHELL_ENV_PASS: _ignored, ...rest } = env;
+	return rest;
+}
+
+/** Names beyond the run_command allowlist that a shell child may receive from its caller: the agent depth. */
+const SHELL_CHILD_CALLER_NAMES = ["EIGHT_AGENT_DEPTH"] as const;
+
 /**
  * Spawn a CLI agent with the given runtime.
  *
@@ -134,10 +145,20 @@ export function spawnCLIAgent(
 	let stderr = "";
 	let timedOut = false;
 
-	// A shell child never inherits the daemon's environment: the caller's env, else run_command's allowlist.
+	// A shell child never inherits the daemons environment, and neither does it trust the callers:
+	// options.env is filtered through the run_command allowlist, so a full environment in yields the
+	// allowlisted one out. What a caller may add beyond the allowlist is its depth (EIGHT_AGENT_DEPTH)
+	// and the names this process lists in EIGHT_SHELL_ENV_PASS, the same deliberate per-session choice
+	// run_command honours. The pass list is read from this process, never from options.env.
 	const childEnv: NodeJS.ProcessEnv =
 		runtime === "shell"
-			? ((options.env ?? runCommandEnv(process.env)) as NodeJS.ProcessEnv)
+			? runCommandEnv(
+					process.env,
+					buildChildEnv(callerEnvWithoutPassList(options.env ?? process.env), [
+						...SHELL_CHILD_CALLER_NAMES,
+						...envPassList(process.env),
+					]),
+				)
 			: { ...process.env, ...(options.env || {}) };
 
 	const proc = spawn(cmd, args, {
