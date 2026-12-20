@@ -45,6 +45,21 @@ const hasFfmpeg =
 	spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
 const ffTest = hasFfmpeg ? test : test.skip;
 
+/**
+ * Whether this host can draw a glyph in the deck's own font stack. A machine with no font
+ * installed (8gi-ci-1 has none) paints text as nothing, so a test that text changes the
+ * picture cannot run there: reported as a skip, never a pass.
+ */
+const canDrawText = await (async () => {
+	const { createCanvas } = await import("@napi-rs/canvas");
+	const c = createCanvas(64, 64);
+	const ctx = c.getContext("2d");
+	ctx.font = '700 40px "Avenir Next", Avenir, "Helvetica Neue", "DejaVu Sans", sans-serif';
+	ctx.fillStyle = "#000";
+	ctx.fillText("08", 4, 48);
+	return ctx.getImageData(0, 0, 64, 64).data.some((v, i) => i % 4 === 3 && v > 0);
+})();
+
 const SPEC = {
 	title: "Brief",
 	slides: [
@@ -714,7 +729,7 @@ describe("house film look (#4263)", () => {
 		expect(new Set([sha(start), sha(mid), sha(held)]).size).toBe(3);
 	});
 
-	test("the counter and the caption are part of the picture", async () => {
+	test.skipIf(!canDrawText)("the counter and the caption are part of the picture", async () => {
 		const root = tempDir("vdeck-film-cap-");
 		const slide = { title: "What it is", bullets: ["Tools to borrow"] };
 		const plain = await paintSlide(slide, "1280x720", root, undefined, { index: 0, count: 5 });

@@ -644,7 +644,9 @@ describe.skipIf(process.platform === "win32")("existing temp files are judged, w
 		expect(rmOfNothingOrOwn(`rm -f ${tmp}/absent.json`, ws, rec)).toBe("nothing-temp");
 	});
 
-	test("an archive that removed its source into temp: rm -f of it is judged", async () => {
+	// Runs the real `zip -m`; a host without zip cannot (reported as a skip, never a pass).
+	const zipTest = Bun.which("zip") ? test : test.skip;
+	zipTest("an archive that removed its source into temp: rm -f of it is judged", async () => {
 		const rec = new CreatedFiles();
 		await Bun.sleep(5);
 		const src = userFile();
