@@ -224,9 +224,10 @@ export function buildFooterSegments(d: FooterData): FooterSegment[] {
 			key: "cache",
 			label: "cache",
 			value: miss ? "miss" : (hit ?? ""),
-			// A miss is what makes a local turn take minutes: it outranks the standing facts.
+			// A miss is what makes a local turn take minutes: it outranks the standing facts,
+			// but a warn or danger context meter keeps priority 1 and the miss yields (8DO H4).
 			color: miss ? ui.orange : ui.muted,
-			priority: miss ? 1 : 4,
+			priority: miss ? (ctx?.level === "danger" || ctx?.level === "warn" ? 2 : 1) : 4,
 		});
 	}
 	if (!perm && known(d.permissions) && d.permissions !== "ask") {

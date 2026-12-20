@@ -47,9 +47,13 @@ const row: Props = {
 	tokensPerSecond: 12,
 };
 
-async function footer(cols: number, cache?: CacheTurn): Promise<string> {
+async function footer(
+	cols: number,
+	cache?: CacheTurn,
+	ctx: Props["ctx"] = row.ctx,
+): Promise<string> {
 	const stdout = fakeStdout(cols, 30);
-	const app = render(<BottomBar {...row} cache={cache} />, {
+	const app = render(<BottomBar {...row} ctx={ctx} cache={cache} />, {
 		stdout: stdout as unknown as NodeJS.WriteStream,
 		debug: true,
 		patchConsole: false,
@@ -104,6 +108,23 @@ describe("the cache chip is a short form that never empties the footer (#78)", (
 		expect(r).toContain("perm Guarded");
 		expect(r).toContain("cache miss");
 		expect(r).toContain("[^P] palette");
+	});
+
+	test("a warn or danger context meter survives a miss at 80 and 100 columns (8DO H4)", async () => {
+		// 79% is warn, 93% is danger: both put the meter at priority 1, and a miss
+		// must yield to it rather than tie with it.
+		const window = 32800;
+		for (const [pct, text] of [
+			[79, "ctx 79%"],
+			[93, "ctx 93%!"],
+		] as const) {
+			const ctx = { used: Math.round((window * pct) / 100), window, stale: false };
+			for (const cols of [80, 100]) {
+				const r = await footer(cols, miss, ctx);
+				expect(r, `ctx ${pct}% at ${cols}`).toContain(text);
+				expect(r.length, `ctx ${pct}% at ${cols}`).toBeLessThanOrEqual(cols);
+			}
+		}
 	});
 
 	test("at 40 columns the mode and perm stay and the row fits", async () => {
