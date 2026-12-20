@@ -281,6 +281,10 @@ export function workTreeEntry(
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) return null;
+		// Again, uncached, before anything is returned or read: a directory swapped for a
+		// symlink since the first check must not get a cached oid, a cap verdict or a read of
+		// an outside file (#106, 8SO read 3 R3-1).
+		if (!insideTop(top, rel)) return null;
 		const mode = st.mode & 0o100 ? "100755" : "100644"; // as git: owner x bit
 		const sig = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${mode}`;
 		const key = `${algo}\0${abs}`;
@@ -295,9 +299,6 @@ export function workTreeEntry(
 			}
 			budget.left -= st.size;
 		}
-		// Again just before reading, uncached: a directory swapped for a symlink since the
-		// first check must not get an outside file read.
-		if (!insideTop(top, rel)) return null;
 		const h = hash().update(`blob ${st.size}\0`);
 		if (!readExactly(fd, st.size, (b) => h.update(b))) return { mode, oid: null, sig };
 		const oid = h.digest("hex");

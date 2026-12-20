@@ -11,9 +11,11 @@ import {
 	chmodSync,
 	existsSync,
 	mkdirSync,
+	linkSync,
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	truncateSync,
@@ -24,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CommitGate, hasUnstaged, treeFingerprint } from "./commit-gate";
 import { completionSelfCheckNudge, gitSnapshot } from "./completion-selfcheck";
-import { HASH_CAP, readWorkTree } from "./harness/daemon-git";
+import { HASH_CAP, readWorkTree, workTreeEntry } from "./harness/daemon-git";
 import { readRepoSnapshot } from "./honesty";
 import { ensureScratchExcluded } from "./scratch-exclude";
 
@@ -672,4 +674,43 @@ describe("#105: one call hashes at most HASH_BUDGET bytes", () => {
 		// the first two are cached now and spend no budget: the next call hashes the third
 		expect(readWorkTree(r)?.unstaged.get("z2") ?? "clean").toBe("clean");
 	}, 30_000);
+});
+
+describe("#106: the uncached inside check comes before the hash cache and the cap return (8SO read 3 R3-1)", () => {
+	// Each call of readWorkTree starts with a fresh directory cache, so the swap cannot be
+	// staged between two calls. These tests hand workTreeEntry the stale per-pass cache a
+	// racing swap leaves behind: `l` was a directory when the pass cached it, and is a
+	// symlink to an outside directory now.
+	function swapped(name: string) {
+		const r = freshRepo(name, "");
+		const out = join(root, `${name}-outside`);
+		mkdirSync(out, { recursive: true });
+		mkdirSync(join(r, "l"));
+		return { r, out, stale: () => new Map([[`${r}/l`, true]]) };
+	}
+	const swapDirForLink = (r: string, out: string) => {
+		renameSync(join(r, "l"), join(r, "l.real"));
+		symlinkSync(out, join(r, "l"));
+	};
+
+	test("a cached outside oid is never returned for a path whose leading directory is now a symlink", () => {
+		const { r, out, stale } = swapped("recheck-cache");
+		writeFileSync(join(r, "l", "secret"), "s\n");
+		// A hard link makes the outside file the same inode, size and times as the inside one,
+		// so its stat signature matches the cached entry: the state one race win leaves.
+		linkSync(join(r, "l", "secret"), join(out, "secret"));
+		expect(workTreeEntry(r, "l/secret", "sha1")?.oid).toBeTruthy(); // hashed and cached
+		swapDirForLink(r, out);
+		expect(workTreeEntry(r, "l/secret", "sha1", stale())).toBeNull();
+		// and through the reader: the swapped path reads deleted, not clean, not cached
+		plant(r, blobOid(r, join(out, "secret")), "l/secret");
+		expect(readWorkTree(r)?.unstaged.get("l/secret")).toBe("D");
+	});
+
+	test("a file over the cap beyond a swapped directory reads as absent, not as modified", () => {
+		const { r, out, stale } = swapped("recheck-cap");
+		sparse(join(out, "big"), HASH_CAP + 1);
+		swapDirForLink(r, out);
+		expect(workTreeEntry(r, "l/big", "sha1", stale())).toBeNull();
+	});
 });
