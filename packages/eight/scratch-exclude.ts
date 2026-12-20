@@ -9,6 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { DAEMON_GIT_CONFIG, daemonGitEnv } from "./harness/daemon-git";
 
 export const SCRATCH_DIR = ".tmp";
 export const SCRATCH_IGNORE_BODY = "*\n";
@@ -22,8 +23,9 @@ export function ensureScratchExcluded(cwd: string): boolean {
 		if (!st || !st.isDirectory()) return false;
 		const file = resolve(dir, ".gitignore");
 		// Read-only probe: rev-parse never writes to .git, unlike status (index refresh).
-		const r = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+		const r = spawnSync("git", [...DAEMON_GIT_CONFIG, "rev-parse", "--is-inside-work-tree"], {
 			cwd,
+			env: daemonGitEnv(),
 			encoding: "utf8",
 			timeout: 5000,
 		});

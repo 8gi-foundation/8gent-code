@@ -22,6 +22,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { DAEMON_GIT_CONFIG, daemonGitEnv } from "./harness/daemon-git";
 import { isTestRun } from "./test-claim-gate";
 
 /** One tool call made during the current turn. */
@@ -221,12 +222,12 @@ export interface RepoDelta {
 
 function git(cwd: string, args: string[]): string | undefined {
 	try {
-		return execFileSync("git", args, {
+		return execFileSync("git", [...DAEMON_GIT_CONFIG, ...args], {
 			cwd,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "ignore"],
 			timeout: 3000,
-			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+			env: { ...daemonGitEnv(), GIT_OPTIONAL_LOCKS: "0" },
 		}).trim();
 	} catch {
 		return undefined;

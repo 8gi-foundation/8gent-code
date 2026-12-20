@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { NO_SUBMODULE_WORKTREE, daemonGitArgv, daemonGitEnv } from "./harness/daemon-git";
 import { ACTION_TOOLS, type ToolLedgerEntry } from "./honesty";
 
 type Env = Record<string, string | undefined>;
@@ -80,13 +81,18 @@ export function deliverableFiles(task: string): string[] {
 /** Git entries now, each with size and mtime so an edit to an already-dirty file shows as changed. */
 export function gitSnapshot(cwd: string): Map<string, string> | null {
 	try {
-		const out = execFileSync("git", ["status", "--porcelain"], {
-			cwd,
-			encoding: "utf8",
-			timeout: 3000,
-			maxBuffer: 256 * 1024,
-			stdio: ["ignore", "pipe", "ignore"],
-		});
+		const out = execFileSync(
+			"git",
+			daemonGitArgv(cwd, ["status", "--porcelain", NO_SUBMODULE_WORKTREE]),
+			{
+				cwd,
+				env: daemonGitEnv(),
+				encoding: "utf8",
+				timeout: 3000,
+				maxBuffer: 256 * 1024,
+				stdio: ["ignore", "pipe", "ignore"],
+			},
+		);
 		const snap = new Map<string, string>();
 		for (const line of out.split("\n").filter(Boolean).slice(0, 500)) {
 			let sig = "";

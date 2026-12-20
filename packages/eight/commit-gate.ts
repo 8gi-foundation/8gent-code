@@ -36,6 +36,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { firstFailure } from "../orchestration/verify-scope";
+import { NO_SUBMODULE_WORKTREE, daemonGitArgv, daemonGitEnv } from "./harness/daemon-git";
 import { scrub } from "./secret-scanner";
 
 /** Runs one command through the agent's own gated run_command and returns its output. */
@@ -229,8 +230,15 @@ const DOCS_ONLY = (p: string) =>
 export function hasUnstaged(cwd: string): boolean {
 	// stderr piped: outside a repository git prints "fatal: not a git repository", and an
 	// inherited stderr would write that over the TUI.
+	// Repository config never runs a program here, and git gets no credential (#93).
+	let argv: string[];
+	try {
+		argv = daemonGitArgv(cwd, ["diff", "--quiet", NO_SUBMODULE_WORKTREE]);
+	} catch {
+		return false;
+	}
 	return (
-		Bun.spawnSync(["git", "diff", "--quiet"], { cwd, stdout: "ignore", stderr: "pipe" })
+		Bun.spawnSync(["git", ...argv], { cwd, env: daemonGitEnv(), stdout: "ignore", stderr: "pipe" })
 			.exitCode === 1
 	);
 }
@@ -241,8 +249,15 @@ export function hasUnstaged(cwd: string): boolean {
  * null when this is not a git repo; "" when nothing changed or only docs changed.
  */
 export function treeFingerprint(cwd: string): string | null {
-	const r = Bun.spawnSync(["git", "status", "--porcelain=v1", "-z", "-uall"], {
+	let argv: string[];
+	try {
+		argv = daemonGitArgv(cwd, ["status", "--porcelain=v1", "-z", "-uall", NO_SUBMODULE_WORKTREE]);
+	} catch {
+		return null;
+	}
+	const r = Bun.spawnSync(["git", ...argv], {
 		cwd,
+		env: daemonGitEnv(),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
