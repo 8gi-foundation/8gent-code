@@ -263,6 +263,21 @@ export const SINKS: Sink[] = [
 		files: ["packages/board-vessel/", "packages/orchestration/sequential-pipeline.ts"],
 	},
 
+	{
+		id: "vessel-forge",
+		what: "A vessel's own work on the organisation's forge (issues it reads, comments and pull requests it writes), with the forge token from the vessel's key file. Daemon only.",
+		mode: "optin",
+		hosts: ["git.8gi.org"],
+		files: ["packages/daemon/vessel-work.ts"],
+		optIn: [
+			{
+				file: "packages/daemon/vessel-work.ts",
+				mustMatch: /if \(env\.EIGHT_VESSEL_WORK !== "1"\) return null;/,
+				how: "the work loop is off unless EIGHT_VESSEL_WORK=1, and it needs a forge token file",
+			},
+		],
+	},
+
 	// --- scouts -------------------------------------------------------------
 	{
 		id: "scout-sources",
@@ -422,6 +437,7 @@ export const SINKS: Sink[] = [
 			"raw.githubusercontent.com",
 			"github.com",
 			"fonts.googleapis.com",
+			"downloads.8gi.org",
 		],
 	},
 
