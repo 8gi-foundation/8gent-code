@@ -73,10 +73,19 @@ function mapArguments(a: unknown, f: StringMap): unknown {
 	return JSON.stringify(mapLeaves(parsed, f));
 }
 
+/** An inline image: the only data: string sent without masking or verification (#96 F2). */
+const IMAGE_DATA_RE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]*={0,2}$/;
+const isImageData = (s: string) => IMAGE_DATA_RE.test(s);
+
+/** A non-image data: string is text in disguise, so it is masked like text. */
+const maskDataUrl = (s: unknown, f: StringMap) =>
+	typeof s === "string" && s.startsWith("data:") && !isImageData(s) ? f(s) : s;
+
 /**
  * Apply `f` to the maskable text of one chat message: string content, text
- * parts of array content, and tool-call argument values. Everything else
- * (role, ids, names, images) is copied as is and checked by verification.
+ * parts of array content, tool-call argument values, and data: strings that
+ * are not image base64. Everything else (role, ids, names, images) is copied
+ * as is and checked by verification.
  */
 function mapMessageText<T>(m: T, f: StringMap): T {
 	if (!m || typeof m !== "object") return m;
@@ -85,12 +94,16 @@ function mapMessageText<T>(m: T, f: StringMap): T {
 	if (typeof src.content === "string") out.content = f(src.content);
 	else if (Array.isArray(src.content)) {
 		out.content = src.content.map((p) => {
-			const part = p as { type?: unknown; text?: unknown } | null;
-			return part && part.type === "text" && typeof part.text === "string"
-				? { ...part, text: f(part.text) }
-				: p;
+			const part = p as { type?: unknown; text?: unknown; image_url?: { url?: unknown } } | null;
+			if (part && part.type === "text" && typeof part.text === "string") return { ...part, text: f(part.text) };
+			if (part && part.type === "image_url" && part.image_url) {
+				const url = maskDataUrl(part.image_url.url, f);
+				return url === part.image_url.url ? p : { ...part, image_url: { ...part.image_url, url } };
+			}
+			return p;
 		});
 	}
+	if (Array.isArray(src.images)) out.images = src.images.map((u) => maskDataUrl(u, f));
 	if (Array.isArray(src.tool_calls)) {
 		out.tool_calls = src.tool_calls.map((tc) => {
 			const fn = (tc as { function?: Record<string, unknown> } | null)?.function;
@@ -104,7 +117,7 @@ function mapMessageText<T>(m: T, f: StringMap): T {
 /** Every string an outbound message would carry, keys included, images excluded. */
 function outboundStrings(v: unknown, out: string[], key = ""): void {
 	if (typeof v === "string") {
-		if (v.startsWith("data:")) return; // an image, not text
+		if (isImageData(v)) return; // an image, not text
 		if (key === "arguments") {
 			try {
 				outboundStrings(JSON.parse(v), out);
@@ -127,33 +140,64 @@ function outboundStrings(v: unknown, out: string[], key = ""): void {
 }
 
 /**
- * Anonymize a chat message list bound for `url` and verify every outbound
- * string is clean. Returns the masked messages and the reverse map. Throws
+ * Apply `f` to every string of a tool declaration (OpenAI `tools` entry or
+ * legacy `functions` entry): descriptions, parameter descriptions, enum
+ * values. `name` and `type` strings and the `required` list (parameter names)
+ * stay as they are, so the model can still call the tool; object keys are
+ * never touched.
+ */
+function mapToolText(v: unknown, f: StringMap, key = ""): unknown {
+	if (typeof v === "string") return key === "name" || key === "type" ? v : f(v);
+	if (key === "required" && Array.isArray(v) && v.every((x) => typeof x === "string")) return v;
+	if (Array.isArray(v)) return v.map((x) => mapToolText(x, f));
+	if (v && typeof v === "object") {
+		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapToolText(x, f, k)]));
+	}
+	return v;
+}
+
+/**
+ * Anonymize a chat message list bound for `url`, and the tool declarations
+ * sent with it, in one pass so they share one pseudonym map. Every outbound
+ * message string is verified clean; tool strings are masked, not verified
+ * (FULLNAME_RE would refuse Title Case tool text, #96 F1). Throws
  * PiiGateRefusal (nothing may be sent) when the anonymizer fails or personal
  * data survives anywhere in the messages.
  */
+export function gateOutboundRequest<T, U>(
+	messages: T[],
+	tools: U[],
+	url: string,
+): { messages: T[]; tools: U[]; map: Map<string, string> } {
+	try {
+		const leaves: { role: string; content: string }[] = [];
+		const collect = (s: string) => {
+			leaves.push({ role: "leaf", content: s });
+			return s;
+		};
+		for (const m of messages) mapMessageText(m, collect);
+		for (const t of tools) mapToolText(t, collect);
+		const gated = anonymizeMessages(leaves);
+		let next = 0;
+		const take = () => gated.messages[next++].content;
+		const clean = messages.map((m) => mapMessageText(m, take));
+		const cleanTools = tools.map((t) => mapToolText(t, take) as U);
+		const strings: string[] = [];
+		outboundStrings(clean, strings);
+		if (next !== leaves.length || !verifyClean(strings.join("\n"))) throw new Error("not clean");
+		return { messages: clean, tools: cleanTools, map: gated.map };
+	} catch {
+		throw new PiiGateRefusal(url);
+	}
+}
+
+/** gateOutboundRequest for a request that declares no tools. */
 export function gateOutboundMessages<T>(
 	messages: T[],
 	url: string,
 ): { messages: T[]; map: Map<string, string> } {
-	try {
-		const leaves: { role: string; content: string }[] = [];
-		for (const m of messages) {
-			mapMessageText(m, (s) => {
-				leaves.push({ role: "leaf", content: s });
-				return s;
-			});
-		}
-		const gated = anonymizeMessages(leaves);
-		let next = 0;
-		const clean = messages.map((m) => mapMessageText(m, () => gated.messages[next++].content));
-		const strings: string[] = [];
-		outboundStrings(clean, strings);
-		if (next !== leaves.length || !verifyClean(strings.join("\n"))) throw new Error("not clean");
-		return { messages: clean, map: gated.map };
-	} catch {
-		throw new PiiGateRefusal(url);
-	}
+	const { messages: clean, map } = gateOutboundRequest(messages, [], url);
+	return { messages: clean, map };
 }
 
 /** Restore real values in every string leaf (content and tool-call arguments alike). */
@@ -281,8 +325,14 @@ export function piiGatedFetch(base: typeof fetch): typeof fetch {
 			if (!verifyClean(body)) throw new PiiGateRefusal(url);
 			return base(input, init);
 		}
-		const gated = gateOutboundMessages(parsed.messages, url);
-		const res = await base(input, { ...init, body: JSON.stringify({ ...parsed, messages: gated.messages }) });
+		// Tool declarations (OpenAI `tools`, legacy `functions`) are masked with the messages (#96 F1).
+		const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
+		const functions = Array.isArray(parsed.functions) ? parsed.functions : [];
+		const gated = gateOutboundRequest(parsed.messages, [...tools, ...functions], url);
+		const next: Record<string, unknown> = { ...parsed, messages: gated.messages };
+		if (Array.isArray(parsed.tools)) next.tools = gated.tools.slice(0, tools.length);
+		if (Array.isArray(parsed.functions)) next.functions = gated.tools.slice(tools.length);
+		const res = await base(input, { ...init, body: JSON.stringify(next) });
 		return restoreResponse(res, gated.map);
 	}) as typeof fetch;
 }

@@ -8,7 +8,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { generateText, streamText } from "ai";
+import { type JSONSchema7, generateText, jsonSchema, streamText, tool } from "ai";
+import { piiGatedFetch } from "./pii-egress";
 import { createModel } from "./providers";
 import { buildTextToolCall } from "./text-tool-endpoint";
 
@@ -169,5 +170,106 @@ describe("AI-SDK path (createModel)", () => {
 		});
 		await expect(run).rejects.toThrow(/Personal data could not be removed.*nothing was sent to api\.hosted-model\.example/);
 		expect(sent).toHaveLength(0);
+	});
+});
+
+/**
+ * #96 F1 and F2: tool declarations are masked (not verified) on both hosted
+ * paths, and only image base64 skips the gate among data: strings.
+ */
+describe("tool declarations and data: strings (#96)", () => {
+	// A Title Case tool name: FULLNAME_RE would refuse it if tool strings were verified.
+	const TOOL_NAME = "Send Report";
+	const TOOL_DESC = `Mails the weekly report to ${EMAIL}.`;
+	const PARAM_DESC = `Recipient, for example ${EMAIL}`;
+
+	const assertMaskedTool = (fn: { name?: unknown; description?: unknown; parameters?: unknown }) => {
+		expect(fn.name).toBe(TOOL_NAME);
+		expect(fn.description).toMatch(/^Mails the weekly report to \[EMAIL_\d+\]\.$/);
+		const p = fn.parameters as { properties: { to: { description: string; enum: string[] } }; required: string[] };
+		expect(p.properties.to.description).toMatch(/^Recipient, for example \[EMAIL_\d+\]$/);
+		expect(p.properties.to.enum).toEqual([expect.stringMatching(/^\[EMAIL_\d+\]$/), "team"]);
+		expect(p.required).toEqual(["to"]);
+	};
+	const PARAMS: JSONSchema7 = {
+		type: "object",
+		properties: {
+			to: { type: "string", description: PARAM_DESC, enum: [EMAIL, "team"] },
+			// A parameter named like a schema keyword is still masked.
+			type: { type: "string", description: `Copy to ${EMAIL}` },
+		},
+		required: ["to"],
+	};
+
+	test("text-tool path: tool and parameter descriptions reach the hosted endpoint masked, name unchanged", async () => {
+		fakeChat({ content: "Done." });
+		const call = buildTextToolCall({
+			provider: "ollama",
+			model: "m",
+			baseUrl: HOSTED,
+			apiKey: "k-test",
+			idleMs: null,
+			timeoutMs: 5_000,
+			tools: [{ name: TOOL_NAME, description: TOOL_DESC, parameters: { ...PARAMS } }],
+		});
+		expect(await call([{ role: "user", content: "hi" }])).toBe("Done.");
+		expect(sent).toHaveLength(1);
+		expect(sent[0].body).not.toContain(EMAIL);
+		const body = JSON.parse(sent[0].body);
+		expect(body.tools).toHaveLength(1);
+		assertMaskedTool(body.tools[0].function);
+	});
+
+	test("AI-SDK path: tool and parameter descriptions reach the hosted endpoint masked, name unchanged", async () => {
+		fakeChat({ content: "Done." });
+		const model = createModel({ name: "cell", model: "m", baseURL: HOSTED, apiKey: "k-test" });
+		const r = await generateText({
+			model,
+			prompt: "hi",
+			maxRetries: 0,
+			tools: { [TOOL_NAME]: tool({ description: TOOL_DESC, inputSchema: jsonSchema(PARAMS) }) },
+		});
+		expect(r.text).toBe("Done.");
+		expect(sent).toHaveLength(1);
+		expect(sent[0].body).not.toContain(EMAIL);
+		const body = JSON.parse(sent[0].body);
+		expect(body.tools).toHaveLength(1);
+		assertMaskedTool(body.tools[0].function);
+	});
+
+	test("legacy `functions` field: masked the same way, name unchanged", async () => {
+		fakeChat({ content: "Done." });
+		const gated = piiGatedFetch(globalThis.fetch);
+		await gated(`${HOSTED}/chat/completions`, {
+			method: "POST",
+			body: JSON.stringify({
+				model: "m",
+				messages: [{ role: "user", content: "hi" }],
+				functions: [{ name: TOOL_NAME, description: TOOL_DESC, parameters: PARAMS }],
+			}),
+		});
+		expect(sent).toHaveLength(1);
+		expect(sent[0].body).not.toContain(EMAIL);
+		assertMaskedTool(JSON.parse(sent[0].body).functions[0]);
+	});
+
+	test("a data:text/plain string carrying an address is masked, not skipped", async () => {
+		fakeChat({ content: "Done." });
+		const call = buildTextToolCall({ provider: "cell", model: "m", baseUrl: HOSTED, apiKey: "k-test", idleMs: null, timeoutMs: 5_000 });
+		await call([{ role: "user", content: "see attached", images: [`data:text/plain,${EMAIL}`] }]);
+		expect(sent).toHaveLength(1);
+		expect(sent[0].body).not.toContain(EMAIL);
+		const parts = JSON.parse(sent[0].body).messages[0].content;
+		expect(parts[1].image_url.url).toMatch(/^data:text\/plain,\[EMAIL_\d+\]$/);
+	});
+
+	test("a data:image/png;base64 string is passed through byte for byte", async () => {
+		fakeChat({ content: "Done." });
+		// The payload holds a card-shaped digit run: masking or verifying it would change or refuse it.
+		const png = "data:image/png;base64,iVBORw0KGgo+4111111111111111/AAAANSUhEUgAAAAE=";
+		const call = buildTextToolCall({ provider: "cell", model: "m", baseUrl: HOSTED, apiKey: "k-test", idleMs: null, timeoutMs: 5_000 });
+		await call([{ role: "user", content: "see attached", images: [png] }]);
+		expect(sent).toHaveLength(1);
+		expect(JSON.parse(sent[0].body).messages[0].content[1].image_url.url).toBe(png);
 	});
 });

@@ -40,7 +40,7 @@ import {
 } from "../providers/thinking-request";
 import { noteStreamText } from "../specifications/session/durable-ledger";
 import { type ModelFetchTimers, modelFetch } from "./model-fetch";
-import { deanonymizeDeep, gateOutboundMessages, isHostedUrl } from "./pii-egress";
+import { deanonymizeDeep, gateOutboundRequest, isHostedUrl } from "./pii-egress";
 import { OutputCapError, type TextToolReply } from "./text-tool-client";
 import type { TextTool } from "./text-tool-loop";
 import { type ParsedToolCall, type ToolSpec, escapeControlCharsInStrings } from "./text-tools";
@@ -985,7 +985,7 @@ export function buildTextToolCall(opts: {
 			.text()
 			.catch(() => "")
 			.then((b) => (apiKey ? b.split(apiKey).join("[key]") : b));
-	const post = (messages: ChatMessage[], withTools: boolean) =>
+	const post = (messages: ChatMessage[], withTools: boolean, tools: typeof declared) =>
 		modelFetch(
 			endpoint,
 			{
@@ -1005,7 +1005,7 @@ export function buildTextToolCall(opts: {
 					...(streamed ? { stream_options: { include_usage: true } } : {}),
 					...thinkingWire.fields,
 					...(noThink ? { reasoning_effort: "none" } : {}),
-					...(withTools ? { tools: declared } : {}),
+					...(withTools ? { tools } : {}),
 				}),
 				signal: opts.signal,
 			},
@@ -1020,13 +1020,13 @@ export function buildTextToolCall(opts: {
 	// One completion: POST, surface a non-2xx as an error, report real usage,
 	// and return the assistant text and structured calls alongside what we need
 	// to judge the reply.
-	const attempt = async (messages: ChatMessage[]): Promise<Attempt> => {
+	const attempt = async (messages: ChatMessage[], tools: typeof declared): Promise<Attempt> => {
 		const t0 = performance.now();
 		if (!thinkingReported) {
 			thinkingReported = true;
 			opts.onThinkingApplied?.(thinkingWire.applied);
 		}
-		let res = await post(messages, declareTools);
+		let res = await post(messages, declareTools, tools);
 		if (!res.ok && thinkingWire.applied) {
 			// A model with no thinking control refuses the field: drop it, once, and
 			// say the level did not apply. Tools are judged on the retry.
@@ -1034,19 +1034,19 @@ export function buildTextToolCall(opts: {
 			if (isThinkingUnsupported(res.status, body)) {
 				thinkingWire = { applied: false, fields: {}, reason: "not-applicable" };
 				opts.onThinkingApplied?.(false);
-				res = await post(messages, declareTools);
+				res = await post(messages, declareTools, tools);
 			} else if (!declareTools || !isToolsUnsupported(res.status, body)) {
 				return { ok: false, status: res.status, body };
 			} else {
 				declareTools = false;
-				res = await post(messages, false);
+				res = await post(messages, false, tools);
 			}
 		}
 		if (!res.ok && declareTools) {
 			const body = await bodyOf(res);
 			if (!isToolsUnsupported(res.status, body)) return { ok: false, status: res.status, body };
 			declareTools = false;
-			res = await post(messages, false);
+			res = await post(messages, false, tools);
 		}
 		if (!res.ok) {
 			return { ok: false, status: res.status, body: await bodyOf(res) };
@@ -1195,14 +1195,15 @@ export function buildTextToolCall(opts: {
 	const hosted = isHostedUrl(endpoint);
 	const run = hosted
 		? async (messages: ChatMessage[]): Promise<string | TextToolReply> => {
-				const gated = gateOutboundMessages(messages, endpoint);
-				return deanonymizeDeep(await send(gated.messages), gated.map);
+				// Tool descriptions are masked too, in the same pseudonym map (#96 F1).
+				const gated = gateOutboundRequest(messages, declared, endpoint);
+				return deanonymizeDeep(await send(gated.messages, gated.tools), gated.map);
 			}
-		: (messages: ChatMessage[]) => send(messages);
+		: (messages: ChatMessage[]) => send(messages, declared);
 	return run;
 
-	async function send(messages: ChatMessage[]): Promise<string | TextToolReply> {
-		const first = await attempt(messages);
+	async function send(messages: ChatMessage[], tools: typeof declared): Promise<string | TextToolReply> {
+		const first = await attempt(messages, tools);
 		let firstFailure: string;
 		if (first.ok) {
 			if (!swallowed(first)) return reply(first);
@@ -1234,10 +1235,10 @@ export function buildTextToolCall(opts: {
 		}
 
 		// 2. One reminder retry on the normal endpoint.
-		const retry = await attempt([
-			...messages,
-			{ role: "user", content: NATIVE_TOOL_MARKUP_REMINDER },
-		]);
+		const retry = await attempt(
+			[...messages, { role: "user", content: NATIVE_TOOL_MARKUP_REMINDER }],
+			tools,
+		);
 		if (retry.ok && !swallowed(retry)) return reply(retry);
 
 		// 3. Out of recoveries: say what happened, never hand back "".
