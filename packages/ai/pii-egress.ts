@@ -157,10 +157,44 @@ function mapToolText(v: unknown, f: StringMap, key = ""): unknown {
 }
 
 /**
+ * Mask the free text of a structured-output declaration (`response_format`):
+ * `description` and `title` strings at any depth. Schema names, property
+ * names, enum, const and default values are code identifiers and stay as they
+ * are, so the model can still fill the schema (#96 item 7).
+ */
+function mapSchemaText(v: unknown, f: StringMap, key = ""): unknown {
+	if (typeof v === "string") return key === "description" || key === "title" ? f(v) : v;
+	if (Array.isArray(v)) return v.map((x) => mapSchemaText(x, f, key));
+	if (v && typeof v === "object") {
+		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapSchemaText(x, f, k)]));
+	}
+	return v;
+}
+
+/**
+ * The request fields other than messages and tool arrays that can carry free
+ * text: `response_format` (schema descriptions), `metadata` (every string
+ * value, keys kept), `user`, and a `tools` that is not an array. Masked, not
+ * verified, like tool text (#96 item 7). Fields absent from `rest` stay absent.
+ */
+function mapRestText(rest: Record<string, unknown>, f: StringMap): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(rest)) {
+		if (k === "response_format") out[k] = mapSchemaText(v, f);
+		else if (k === "metadata" || k === "user") out[k] = mapLeaves(v, f);
+		else if (k === "tools") out[k] = mapToolText(v, f);
+		else out[k] = v;
+	}
+	return out;
+}
+
+/**
  * Anonymize a chat message list bound for `url`, and the tool declarations
  * sent with it, in one pass so they share one pseudonym map. Every outbound
  * message string is verified clean; tool strings are masked, not verified
- * (FULLNAME_RE would refuse Title Case tool text, #96 F1). Throws
+ * (FULLNAME_RE would refuse Title Case tool text, #96 F1). `rest` carries the
+ * other free-text request fields (see mapRestText), masked in the same pass.
+ * Throws
  * PiiGateRefusal (nothing may be sent) when the anonymizer fails or personal
  * data survives anywhere in the messages.
  */
@@ -168,7 +202,8 @@ export function gateOutboundRequest<T, U>(
 	messages: T[],
 	tools: U[],
 	url: string,
-): { messages: T[]; tools: U[]; map: Map<string, string> } {
+	rest: Record<string, unknown> = {},
+): { messages: T[]; tools: U[]; rest: Record<string, unknown>; map: Map<string, string> } {
 	try {
 		const leaves: { role: string; content: string }[] = [];
 		const collect = (s: string) => {
@@ -177,15 +212,17 @@ export function gateOutboundRequest<T, U>(
 		};
 		for (const m of messages) mapMessageText(m, collect);
 		for (const t of tools) mapToolText(t, collect);
+		mapRestText(rest, collect);
 		const gated = anonymizeMessages(leaves);
 		let next = 0;
 		const take = () => gated.messages[next++].content;
 		const clean = messages.map((m) => mapMessageText(m, take));
 		const cleanTools = tools.map((t) => mapToolText(t, take) as U);
+		const cleanRest = mapRestText(rest, take);
 		const strings: string[] = [];
 		outboundStrings(clean, strings);
 		if (next !== leaves.length || !verifyClean(strings.join("\n"))) throw new Error("not clean");
-		return { messages: clean, tools: cleanTools, map: gated.map };
+		return { messages: clean, tools: cleanTools, rest: cleanRest, map: gated.map };
 	} catch {
 		throw new PiiGateRefusal(url);
 	}
@@ -328,8 +365,12 @@ export function piiGatedFetch(base: typeof fetch): typeof fetch {
 		// Tool declarations (OpenAI `tools`, legacy `functions`) are masked with the messages (#96 F1).
 		const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
 		const functions = Array.isArray(parsed.functions) ? parsed.functions : [];
-		const gated = gateOutboundRequest(parsed.messages, [...tools, ...functions], url);
-		const next: Record<string, unknown> = { ...parsed, messages: gated.messages };
+		// response_format, metadata, user and a non-array tools are masked too (#96 item 7).
+		const rest: Record<string, unknown> = {};
+		for (const k of ["response_format", "metadata", "user"]) if (k in parsed) rest[k] = parsed[k];
+		if ("tools" in parsed && !Array.isArray(parsed.tools)) rest.tools = parsed.tools;
+		const gated = gateOutboundRequest(parsed.messages, [...tools, ...functions], url, rest);
+		const next: Record<string, unknown> = { ...parsed, messages: gated.messages, ...gated.rest };
 		if (Array.isArray(parsed.tools)) next.tools = gated.tools.slice(0, tools.length);
 		if (Array.isArray(parsed.functions)) next.functions = gated.tools.slice(tools.length);
 		const res = await base(input, { ...init, body: JSON.stringify(next) });

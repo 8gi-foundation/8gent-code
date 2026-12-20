@@ -273,3 +273,79 @@ describe("tool declarations and data: strings (#96)", () => {
 		expect(JSON.parse(sent[0].body).messages[0].content[1].image_url.url).toBe(png);
 	});
 });
+
+describe("response_format, metadata, user and a non-array tools (#96 item 7)", () => {
+	const PHONE = "+353 87 123 4567";
+	const gatedSend = async (extra: Record<string, unknown>) => {
+		fakeChat({ content: "Done." });
+		const gated = piiGatedFetch(globalThis.fetch);
+		await gated(`${HOSTED}/chat/completions`, {
+			method: "POST",
+			body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], ...extra }),
+		});
+		expect(sent).toHaveLength(1);
+		expect(sent[0].body).not.toContain(EMAIL);
+		expect(sent[0].body).not.toContain(PHONE);
+		return JSON.parse(sent[0].body);
+	};
+
+	test("response_format.json_schema: descriptions and titles at any depth are masked, identifiers are not", async () => {
+		const body = await gatedSend({
+			response_format: {
+				type: "json_schema",
+				json_schema: {
+					name: "Contact_Card",
+					description: `Card for ${EMAIL}`,
+					strict: true,
+					schema: {
+						type: "object",
+						title: `Owner ${EMAIL}`,
+						properties: {
+							email: { type: "string", description: `Reach them at ${EMAIL} or ${PHONE}` },
+							kind: { type: "string", enum: ["work", "home"] },
+							nested: { type: "object", properties: { description: { type: "string", description: `Call ${PHONE}` } } },
+						},
+						required: ["email"],
+					},
+				},
+			},
+		});
+		const js = body.response_format.json_schema;
+		expect(js.name).toBe("Contact_Card");
+		expect(js.description).toMatch(/^Card for \[EMAIL_\d+\]$/);
+		expect(js.schema.title).toMatch(/^Owner \[EMAIL_\d+\]$/);
+		expect(js.schema.properties.email.description).toMatch(/^Reach them at \[EMAIL_\d+\] or \[PHONE_\d+\]$/);
+		expect(js.schema.properties.nested.properties.description.description).toMatch(/^Call \[PHONE_\d+\]$/);
+		expect(js.schema.properties.kind.enum).toEqual(["work", "home"]);
+		expect(js.schema.required).toEqual(["email"]);
+		expect(js.strict).toBe(true);
+	});
+
+	test("metadata: every string value is masked, keys kept", async () => {
+		const body = await gatedSend({ metadata: { session: "s-1", note: `Mail ${EMAIL}`, deep: { who: PHONE } } });
+		expect(body.metadata.session).toBe("s-1");
+		expect(body.metadata.note).toMatch(/^Mail \[EMAIL_\d+\]$/);
+		expect(body.metadata.deep.who).toMatch(/^\[PHONE_\d+\]$/);
+	});
+
+	test("user: the end-user string is masked", async () => {
+		const body = await gatedSend({ user: EMAIL });
+		expect(body.user).toMatch(/^\[EMAIL_\d+\]$/);
+	});
+
+	test("a non-array tools object is masked, names and keys kept", async () => {
+		const body = await gatedSend({
+			tools: { send_mail: { type: "function", description: `Mails ${EMAIL}`, parameters: { type: "object", properties: { to: { type: "string", description: `e.g. ${PHONE}` } } } } },
+		});
+		expect(body.tools.send_mail.type).toBe("function");
+		expect(body.tools.send_mail.description).toMatch(/^Mails \[EMAIL_\d+\]$/);
+		expect(body.tools.send_mail.parameters.properties.to.description).toMatch(/^e\.g\. \[PHONE_\d+\]$/);
+	});
+
+	test("a clean request is unchanged", async () => {
+		const body = await gatedSend({ user: "u-42", metadata: { k: "v" }, response_format: { type: "json_object" } });
+		expect(body.user).toBe("u-42");
+		expect(body.metadata).toEqual({ k: "v" });
+		expect(body.response_format).toEqual({ type: "json_object" });
+	});
+});
