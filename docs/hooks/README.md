@@ -91,6 +91,17 @@ A gate the gated session can rewrite is no gate. So:
   runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. `~/.local/bin`, `~/.bun/bin` and
   `/opt/homebrew/bin` are writable from run_command, so a shadow `bun`, `sh` or any
   other program planted there is never what a gate runs.
+  Which binary that is depends on how 8gent was started:
+  - **From source or the npm package under Bun:** the Bun that runs 8gent.
+  - **The compiled release binary:** the `8gent` executable itself, started with
+    `BUN_BE_BUN=1` so it acts as Bun and runs the gate script. Without that variable it
+    would run 8gent's own `run` command with the gate path as a prompt, and the gate
+    would never run. `BUN_BE_BUN=1` is set for every bare-`bun` gate, so it is in that
+    gate's env and in the env of anything the gate starts.
+  - **The Node build** (`EIGHT_RUNTIME=node`, or no Bun installed): there is no Bun to
+    run, so every call whose gate starts with a bare `bun` refuses with
+    `this 8gent is not running under Bun ...`. Gates that start with another program
+    (`sh`, an absolute path inside the gate) still run.
   Limits: this does not protect the real `bun` binary itself, or the `8gent` launcher,
   from being replaced (8gent-code#82). A gate that calls a program found only outside
   the system dirs (for example `gh` in `/opt/homebrew/bin`) cannot find it, exits

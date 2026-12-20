@@ -23,7 +23,8 @@
  * sandbox cannot write, and the model's file writers may not target either or
  * hooks.json. The project's .env keys are removed from the gate env (8SO F1).
  * The project directory reaches the gate only as `cwd` in the stdin JSON and
- * as CLAUDE_PROJECT_DIR. A bare `bun` is this runtime (process.execPath), and
+ * as CLAUDE_PROJECT_DIR. A bare `bun` is this runtime (process.execPath, with
+ * BUN_BE_BUN=1 so a compiled 8gent acts as Bun; refused when the host is not Bun), and
  * gates run with a fixed system PATH, so a shadow `bun` (or any other program)
  * planted in a PATH dir run_command can write does not become the gate (8SO R1).
  */
@@ -550,14 +551,45 @@ function readyGateCwd(dir: string): string | null {
  */
 export const GATE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
+/** The process the gates are started from: its binary, and whether Bun runs it. */
+export interface GateHost {
+	execPath: string;
+	bun: boolean;
+}
+
+/** This process as a GateHost. */
+export function thisHost(): GateHost {
+	return { execPath: process.execPath, bun: typeof process.versions.bun === "string" };
+}
+
+const BARE_BUN = /^(\s*)bun(?=\s|$)/;
+
 /**
  * A command whose program is a bare `bun`, with that word replaced by this
  * runtime's own binary (process.execPath), so PATH never picks the gate's
  * interpreter (8SO R1). Runs after the gate-root check, which refuses an
  * interpreter given by path in hooks.json.
+ *
+ * In a `bun build --compile` 8gent, execPath is the 8gent executable, which runs
+ * its own entry for any argv (`8gent run <gate>` is a headless agent turn) unless
+ * BUN_BE_BUN=1 (8SO F1 on #85). So the swap always comes with BUN_BE_BUN=1: a
+ * no-op for the Bun CLI, and the compiled binary then acts as Bun. A host that is
+ * not Bun (the Node build) has no Bun to give, so the call refuses (8SO F2).
  */
-export function withOwnBun(command: string, execPath = process.execPath): string {
-	return command.replace(/^(\s*)bun(?=\s|$)/, (_, lead: string) => lead + shellWord(execPath));
+export function withOwnBun(
+	command: string,
+	host: GateHost = thisHost(),
+): { command: string; env: Record<string, string> } | { refused: string } {
+	if (!BARE_BUN.test(command)) return { command, env: {} };
+	if (!host.bun) {
+		return {
+			refused: `this 8gent is not running under Bun (${host.execPath}), so a gate that starts with a bare \`bun\` cannot run and the call is refused`,
+		};
+	}
+	return {
+		command: command.replace(BARE_BUN, (_, lead: string) => lead + shellWord(host.execPath)),
+		env: { BUN_BE_BUN: "1" },
+	};
 }
 
 /** Gate tools that write the file named in file_path or notebook_path. */
@@ -613,6 +645,7 @@ export async function runCompatPreToolUse(
 	hooks: CompatHooks,
 	payload: CompatPayload,
 	files: GateFiles = gateFilesFor(),
+	host: GateHost = thisHost(),
 ): Promise<{ blocked: boolean; reason?: string }> {
 	const groups = hooks.PreToolUse ?? [];
 	if (groups.length === 0) return { blocked: false };
@@ -663,11 +696,13 @@ export async function runCompatPreToolUse(
 				if (missing.length > 0) {
 					return { blocked: true, reason: `gate hook script not found: ${missing.join(", ")}` };
 				}
+				const own = withOwnBun(hook.command, host);
+				if ("refused" in own) return { blocked: true, reason: own.refused };
 				const verdict = await runOne(
-					withOwnBun(hook.command),
+					own.command,
 					input,
 					gateCwd,
-					env,
+					{ ...env, ...own.env },
 					(hook.timeout ?? 60) * 1000,
 				);
 				if (verdict.blocked) return verdict;

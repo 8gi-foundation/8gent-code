@@ -18,10 +18,13 @@ import {
 	compatShapeError,
 	gateCwdFor,
 	gateEnv,
+	gateFilesFor,
 	gateRootFor,
 	gateScriptsOutside,
 	missingScripts,
 	noGateMapping,
+	runCompatPreToolUse,
+	withOwnBun,
 } from "./compat-hooks";
 import { HookManager } from "./index";
 
@@ -880,4 +883,64 @@ describe("R3 (#81): a hooks key that is not a known event name refuses every cal
 test("an empty tool name refuses under default deny (#81 nit)", async () => {
 	const r = await fire(manager(every("exit 0")), "", {});
 	expect(r).toMatchObject({ blocked: true, reason: noGateMapping("") });
+});
+
+describe("F1/F2 (8SO on #85): a bare `bun` under a host that is not the Bun CLI", () => {
+	const closed = path.join(gates, "f1-closed.ts");
+	const fakeBin = path.join(root, "fake-host");
+	const marker = path.join(root, "f1-marker.txt");
+	const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: `bun run ${closed}` }] }] };
+	const payload = { tool: "run_command", args: { command: "git push --force origin main" }, workingDirectory: root };
+
+	/**
+	 * Stands in for a `bun build --compile` 8gent: any argv runs its own entry
+	 * (here: note the argv and exit 0, as `8gent run <gate>` could), unless
+	 * BUN_BE_BUN=1, when it acts as Bun.
+	 */
+	function fakeCompiled8gent(): string {
+		fs.mkdirSync(fakeBin, { recursive: true });
+		const exe = path.join(fakeBin, "8gent");
+		fs.writeFileSync(
+			exe,
+			`#!/bin/sh\nif [ "$BUN_BE_BUN" = 1 ]; then exec '${bun}' "$@"; fi\necho "$@" > '${marker}'\nexit 0\n`,
+			{ mode: 0o755 },
+		);
+		return exe;
+	}
+
+	test("withOwnBun pairs the swap with BUN_BE_BUN=1, refuses on a non-Bun host, leaves other commands", () => {
+		expect(withOwnBun("bun run /g.ts", { execPath: "/opt/8gent", bun: true })).toEqual({
+			command: "/opt/8gent run /g.ts",
+			env: { BUN_BE_BUN: "1" },
+		});
+		const node = withOwnBun("bun run /g.ts", { execPath: "/usr/bin/node", bun: false });
+		expect("refused" in node && node.refused).toContain("not running under Bun");
+		expect(withOwnBun("sh /g.sh", { execPath: "/usr/bin/node", bun: false })).toEqual({
+			command: "sh /g.sh",
+			env: {},
+		});
+	});
+
+	test("a refusing gate still refuses when execPath is a compiled 8gent", async () => {
+		fs.writeFileSync(closed, 'console.error("gate closed"); process.exit(2);\n');
+		fs.rmSync(marker, { force: true });
+		const r = await runCompatPreToolUse(hooks, payload, gateFilesFor(root), {
+			execPath: fakeCompiled8gent(),
+			bun: true,
+		});
+		expect(r).toMatchObject({ blocked: true, reason: "gate closed" });
+		expect(fs.existsSync(marker)).toBe(false);
+	});
+
+	test("under a host that is not Bun, a bare `bun` gate refuses and nothing is spawned", async () => {
+		fs.writeFileSync(closed, 'console.error("gate closed"); process.exit(2);\n');
+		fs.rmSync(marker, { force: true });
+		const r = await runCompatPreToolUse(hooks, payload, gateFilesFor(root), {
+			execPath: fakeCompiled8gent(),
+			bun: false,
+		});
+		expect(r.blocked).toBe(true);
+		expect(r.reason).toContain("not running under Bun");
+		expect(fs.existsSync(marker)).toBe(false);
+	});
 });
