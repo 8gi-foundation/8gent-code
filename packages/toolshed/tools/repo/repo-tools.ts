@@ -304,7 +304,8 @@ registerTool(
 			argv.push("-e", pattern);
 		} catch {
 			cmd = "grep";
-			argv = ["-rn", `--include=*.${fileType || "*"}`, "-e", pattern, "."];
+			// -E: the pattern is a regex in ripgrep's extended syntax ("hel+o"), not a basic one.
+			argv = ["-rnE", `--include=*.${fileType || "*"}`, "-e", pattern, "."];
 		}
 
 		try {

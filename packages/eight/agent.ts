@@ -451,9 +451,11 @@ function openAiBaseForShape(baseUrl: string, providerName: string): string {
 	const shape = wireShapeFor({ name: providerName, baseUrl });
 	const problem = mismatchMessage({ name: providerName, baseUrl }, shape);
 	if (problem) throw new Error(problem);
-	// anthropic and ollama bases are passed through unchanged: createModel is only asked for the
-	// OpenAI shape, so a non-OpenAI provider must not reach it with a fabricated /v1.
-	return shape === "openai" ? toOpenAiV1Base(baseUrl) : baseUrl.replace(/\/+$/, "");
+	// createModel speaks the OpenAI-compatible shape only, and Ollama serves that shape at /v1, so
+	// an ollama base gets the /v1 root as an openai one does. Without it every native request with
+	// a session base went to <host>/chat/completions, a path Ollama does not serve (#3261). Only an
+	// anthropic base passes through unchanged: it must not reach createModel with a fabricated /v1.
+	return shape === "anthropic" ? baseUrl.replace(/\/+$/, "") : toOpenAiV1Base(baseUrl);
 }
 
 export function shouldUseTextTools(providerName: string, scoped = false): boolean {
