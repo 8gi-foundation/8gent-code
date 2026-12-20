@@ -15,6 +15,8 @@ import {
 	readFileSync,
 	readdirSync,
 	rmSync,
+	symlinkSync,
+	truncateSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -22,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CommitGate, hasUnstaged, treeFingerprint } from "./commit-gate";
 import { completionSelfCheckNudge, gitSnapshot } from "./completion-selfcheck";
+import { readWorkTree } from "./harness/daemon-git";
 import { readRepoSnapshot } from "./honesty";
 import { ensureScratchExcluded } from "./scratch-exclude";
 
@@ -337,5 +340,274 @@ describe("fix round 1: no lazy fetch, no driver, fail closed (#93, 8SO read 1)",
 		} finally {
 			process.env.PATH = before;
 		}
+	});
+});
+
+// Fix round 2, after 8SO read 2 on PR #98 and the 8GO ruling: the daemon's reader of work-tree
+// files must not block (F6), must not read a huge file whole (F7) and must not read beyond a
+// symlinked directory (F8), in readWorkTree and in treeFingerprint alike.
+
+const DAEMON_GIT = join(import.meta.dir, "harness", "daemon-git.ts");
+const COMMIT_GATE = join(import.meta.dir, "commit-gate.ts");
+
+/** Calls one exported function on a repo in a loop for `ms` (at least once); prints a summary. */
+const CALLER = `
+const [mod, entry, repo, ms] = process.argv.slice(2);
+const fn = (await import(mod))[entry];
+let n = 0, last;
+const end = Date.now() + Number(ms);
+do { last = fn(repo); n++; } while (Date.now() < end);
+const out = last && typeof last === "object" && "unstaged" in last ? Object.fromEntries(last.unstaged) : last;
+console.log(JSON.stringify({ n, out }));
+`;
+
+/** Swaps f<a>..f<b-1> between a regular file and a FIFO, by link and rename, as fast as it can. */
+const RACER = `
+import { linkSync, renameSync } from "node:fs";
+const [repo, a, b] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4])];
+for (;;) for (let i = a; i < b; i++) for (const src of ["reg", "fifo"]) {
+	const tmp = repo + "/.git/swap/t" + i;
+	try { linkSync(repo + "/.git/swap/" + src + i, tmp); renameSync(tmp, repo + "/f" + i); } catch {}
+}
+`;
+
+function script(name: string, src: string): string {
+	const p = join(root, name);
+	if (!existsSync(p)) writeFileSync(p, src);
+	return p;
+}
+
+/**
+ * Runs CALLER in a child under a hard deadline, so a hang fails the test instead of hanging
+ * the suite (or the daemon).
+ */
+function watchdog(mod: string, entry: string, r: string, ms: number, deadline: number) {
+	const c = spawnSync(process.execPath, [script("caller.ts", CALLER), mod, entry, r, String(ms)], {
+		encoding: "utf8",
+		timeout: deadline,
+		killSignal: "SIGKILL",
+		// Without the logging shim: what is under test here is the reader, not git's argv.
+		env: { ...process.env, PATH: saved.PATH },
+	});
+	const hung = c.status === null;
+	const res = hung
+		? { n: 0, out: undefined }
+		: JSON.parse(c.stdout.trim().split("\n").pop() ?? "{}");
+	return { hung, status: c.status, n: res.n as number, out: res.out as unknown };
+}
+
+/** Tracked f0..f<n-1>, changed on disk, with a FIFO and a regular file ready to swap in. */
+function swapRepo(name: string, n: number): string {
+	const r = freshRepo(name, "");
+	const swap = join(r, ".git", "swap");
+	mkdirSync(swap);
+	for (let i = 0; i < n; i++) writeFileSync(join(r, `f${i}`), "x\n");
+	sh(r, "add", ".");
+	sh(r, "commit", "-qm", "f");
+	for (let i = 0; i < n; i++) writeFileSync(join(swap, `reg${i}`), "yy\n");
+	const fifos = Array.from({ length: n }, (_, i) => join(swap, `fifo${i}`));
+	expect(spawnSync("mkfifo", fifos).status).toBe(0);
+	return r;
+}
+
+/** Stage a path git would never let `add` create, as a model can with update-index. */
+function plant(r: string, oid: string, p: string, mode = "100644") {
+	sh(r, "update-index", "--add", "--cacheinfo", `${mode},${oid},${p}`);
+}
+
+function blobOid(r: string, file: string): string {
+	return spawnSync("git", ["hash-object", "--no-filters", file], {
+		cwd: r,
+		encoding: "utf8",
+	}).stdout.trim();
+}
+
+/** A sparse file: size bytes of zeros, almost nothing on disk. */
+function sparse(p: string, size: number) {
+	writeFileSync(p, "");
+	truncateSync(p, size);
+}
+
+describe("fix round 2: the work-tree reader never blocks, never reads whole, stays inside (#93, 8SO read 2)", () => {
+	for (const [entry, mod] of [
+		["readWorkTree", DAEMON_GIT],
+		["treeFingerprint", COMMIT_GATE],
+	] as const) {
+		test(`F6: ${entry} finishes while tracked files are swapped for FIFOs`, () => {
+			// 16 files, 8 racers, 2 trials of 4 s. At 3b8c7b7a these trials hung 12 of 12 (three
+			// runs, both entry points); one racer on 8 files hung 0 of 4, too slow to bite.
+			const [n, k] = [16, 8];
+			const r = swapRepo(`swap-${entry}`, n);
+			const racers = Array.from({ length: k }, (_, j) =>
+				spawn(process.execPath, [script("racer.ts", RACER), r, String(j * 2), String(j * 2 + 2)], {
+					stdio: "ignore",
+				}),
+			);
+			const trials: string[] = [];
+			try {
+				for (let t = 0; t < 2; t++) {
+					const c = watchdog(mod, entry, r, 4000, 12_000);
+					trials.push(c.hung ? "hung" : `${c.n} calls`);
+				}
+			} finally {
+				for (const p of racers) p.kill("SIGKILL");
+			}
+			console.log(`F6 ${entry}: ${trials.join(", ")}`);
+			expect(trials.filter((t) => t === "hung")).toEqual([]);
+		}, 40_000);
+	}
+
+	test("F6: a tracked FIFO, a tracked path through a symlink to /dev and a FIFO package.json read without blocking", () => {
+		const r = freshRepo("static-fifo", "");
+		expect(spawnSync("mkfifo", [join(r, "pipe"), join(r, "package.json")]).status).toBe(0);
+		symlinkSync("/dev", join(r, "devl"));
+		const any = blobOid(r, "a.txt");
+		plant(r, any, "pipe");
+		plant(r, any, "package.json");
+		plant(r, any, "devl/zero");
+		const wt = watchdog(DAEMON_GIT, "readWorkTree", r, 0, 10_000);
+		expect({ hung: wt.hung, out: wt.out }).toEqual({
+			hung: false,
+			out: { pipe: "D", "package.json": "D", "devl/zero": "D" },
+		});
+		for (const entry of ["treeFingerprint", "detectTestCommand"]) {
+			const c = watchdog(COMMIT_GATE, entry, r, 0, 10_000);
+			expect({ entry, hung: c.hung, status: c.status }).toEqual({ entry, hung: false, status: 0 });
+		}
+	}, 40_000);
+
+	test("F7: a file over the cap reads as modified and is never read; under the cap it is read in chunks", () => {
+		const r = freshRepo("big", "");
+		sparse(join(r, "mid"), 200 * 1024 * 1024);
+		plant(r, blobOid(r, "mid"), "mid");
+		sparse(join(r, "big"), 1024 * 1024 * 1024);
+		sparse(join(r, "huge"), 5 * 1024 * 1024 * 1024);
+		for (const p of ["big", "huge"]) plant(r, blobOid(r, "a.txt"), p);
+		// Peak RSS (KiB) in a fresh child, so earlier tests do not hide the growth.
+		const MEASURE = `
+const [mod, gate, repo] = process.argv.slice(2);
+const { readWorkTree } = await import(mod);
+const { treeFingerprint } = await import(gate);
+const peak = () => process.resourceUsage().maxRSS / 1024;
+const base = peak();
+let t = performance.now();
+const wt = readWorkTree(repo);
+const wtMs = performance.now() - t;
+const wtGrowth = peak() - base;
+t = performance.now();
+const fp = treeFingerprint(repo);
+const fpMs = performance.now() - t;
+console.log(JSON.stringify({ unstaged: Object.fromEntries(wt.unstaged), wtGrowth, wtMs, fpGrowth: peak() - base, fpMs, fp }));
+`;
+		const run = () => {
+			const c = spawnSync(
+				process.execPath,
+				[script("measure.ts", MEASURE), DAEMON_GIT, COMMIT_GATE, r],
+				{
+					encoding: "utf8",
+					timeout: 60_000,
+					killSignal: "SIGKILL",
+				},
+			);
+			expect(c.status).toBe(0);
+			return JSON.parse(c.stdout.trim().split("\n").pop() ?? "{}");
+		};
+		const m = run();
+		console.log(
+			`F7: readWorkTree +${m.wtGrowth.toFixed(1)} MiB RSS in ${m.wtMs.toFixed(0)} ms, treeFingerprint +${m.fpGrowth.toFixed(1)} MiB in ${m.fpMs.toFixed(0)} ms (200 MiB hashed, 1 GiB and 5 GiB over the cap)`,
+		);
+		// mid hashes to git's own oid; big and huge read as modified without a read.
+		expect(m.unstaged).toEqual({ big: "M", huge: "M" });
+		expect(m.wtGrowth).toBeLessThan(64);
+		expect(m.fpGrowth).toBeLessThan(64);
+		// Over the cap the fingerprint follows the stat: a touch changes it.
+		mtime += 10;
+		utimesSync(join(r, "big"), mtime, mtime);
+		expect(run().fp).not.toBe(m.fp);
+	}, 120_000);
+
+	test("F7: hashes match git hash-object --no-filters across chunk boundaries, sha1 and sha256", () => {
+		const sizes = [0, 1, 1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1, 3 * 1024 * 1024 + 17];
+		for (const format of ["sha1", "sha256"]) {
+			const r = join(root, `eq-${format}`);
+			mkdirSync(r);
+			sh(r, "init", "-q", `--object-format=${format}`);
+			for (const s of sizes) {
+				const b = Buffer.alloc(s);
+				for (let i = 0; i < s; i++) b[i] = (i * 2654435761) >>> 24;
+				writeFileSync(join(r, `s${s}`), b);
+			}
+			sh(r, "add", ".");
+			sh(r, "commit", "-qm", "sizes");
+			const wt = readWorkTree(r);
+			expect({ format, files: wt?.staged.size, unstaged: [...(wt?.unstaged ?? [])] }).toEqual({
+				format,
+				files: 0,
+				unstaged: [],
+			});
+		}
+	});
+
+	test("F8: a tracked path beyond a symlinked directory reads as deleted, its target unread", () => {
+		const r = freshRepo("beyond", "");
+		const out = join(root, "outside");
+		mkdirSync(join(out, "deep"), { recursive: true });
+		writeFileSync(join(out, "secret"), "s\n");
+		writeFileSync(join(out, "deep", "c"), "c\n");
+		symlinkSync(out, join(r, "l"));
+		mkdirSync(join(r, "a"));
+		symlinkSync(out, join(r, "a", "b"));
+		// The index holds the outside files' real oids: reading them would say "unchanged".
+		plant(r, blobOid(r, join(out, "secret")), "l/secret");
+		plant(r, blobOid(r, join(out, "deep", "c")), "a/b/deep/c");
+		expect(Object.fromEntries(readWorkTree(r)?.unstaged ?? [])).toEqual({
+			"l/secret": "D",
+			"a/b/deep/c": "D",
+		});
+		// treeFingerprint gives the same answer: the outside content does not move it.
+		const before = treeFingerprint(r);
+		writeFileSync(join(out, "secret"), "changed outside\n");
+		writeFileSync(join(out, "deep", "c"), "changed outside\n");
+		expect(treeFingerprint(r)).toBe(before);
+	});
+
+	test("F8: an outside FIFO beyond a symlinked directory is never opened", () => {
+		const r = freshRepo("beyond-fifo", "");
+		const out = join(root, "outside-fifo");
+		mkdirSync(out);
+		expect(spawnSync("mkfifo", [join(out, "secret")]).status).toBe(0);
+		symlinkSync(out, join(r, "l"));
+		plant(r, blobOid(r, "a.txt"), "l/secret");
+		// The writer's open returns only once something opens the read end.
+		const opened = join(root, "OUTSIDE-OPENED");
+		const writer = spawn("sh", ["-c", `exec 3>"${join(out, "secret")}"; touch "${opened}"`], {
+			stdio: "ignore",
+		});
+		try {
+			for (const [mod, entry] of [
+				[DAEMON_GIT, "readWorkTree"],
+				[COMMIT_GATE, "treeFingerprint"],
+			]) {
+				expect(watchdog(mod, entry, r, 0, 10_000).hung).toBe(false);
+			}
+			Bun.sleepSync(300);
+			expect(existsSync(opened)).toBe(false);
+		} finally {
+			writer.kill("SIGKILL");
+		}
+	}, 30_000);
+
+	test("F8: relative escapes and empty components are refused before any open", async () => {
+		const { workTreeEntry } = await import("./harness/daemon-git");
+		const r = freshRepo("escape", "");
+		writeFileSync(join(root, "x"), "x\n");
+		for (const p of ["../x", "a/../../x", "./a.txt", "a//b", ""])
+			expect({ p, e: workTreeEntry(r, p, "sha1") }).toEqual({ p, e: null });
+		expect(workTreeEntry(r, "a.txt", "sha1")?.oid).toBe(blobOid(r, "a.txt"));
+	});
+
+	test("commit-gate.ts reads no work-tree path except through the shared reader", () => {
+		const src = readFileSync(COMMIT_GATE, "utf8");
+		expect(src.match(/\b(statSync|lstatSync|readFileSync|openSync|readSync)\b/g) ?? []).toEqual([]);
 	});
 });

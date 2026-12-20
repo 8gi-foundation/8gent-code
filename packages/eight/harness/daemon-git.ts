@@ -25,7 +25,16 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import {
+	constants,
+	closeSync,
+	existsSync,
+	fstatSync,
+	lstatSync,
+	openSync,
+	readSync,
+	readlinkSync,
+} from "node:fs";
 import * as path from "node:path";
 import { buildChildEnv } from "./child-env";
 
@@ -142,32 +151,142 @@ export interface WorkTreeState {
 	untracked: string[];
 }
 
-// Hash per file, reused while size, mtime, ctime and inode hold.
-const hashCache = new Map<string, { sig: string; oid: string }>();
+/**
+ * Reading a path the model can write (#93, 8SO read 2 F6 to F8). The open never blocks: a
+ * FIFO, device or socket opens at once with O_NONBLOCK and fstat on that same fd refuses it,
+ * so swapping a file for a FIFO after any check cannot hang the daemon's main thread. Content
+ * is read in 1 MiB chunks from that fd, never whole.
+ */
+const OPEN_READ = constants.O_RDONLY | constants.O_NONBLOCK;
+const CHUNK = 1024 * 1024;
+const chunk = Buffer.allocUnsafe(CHUNK);
 
-function workTreeOid(abs: string, algo: string): { mode: string; oid: string } | null {
-	let st: ReturnType<typeof lstatSync>;
+/** Above this a tracked file is not read: it counts as modified (fingerprint: its stat). */
+export const HASH_CAP = 256 * 1024 * 1024;
+
+/** Feeds exactly `size` bytes of fd to sink. false when the file shrank or grew meanwhile. */
+function readExactly(fd: number, size: number, sink: (b: Buffer) => void): boolean {
+	for (let left = size; left > 0; ) {
+		const n = readSync(fd, chunk, 0, Math.min(CHUNK, left), null);
+		if (n === 0) return false;
+		sink(chunk.subarray(0, n));
+		left -= n;
+	}
+	return readSync(fd, chunk, 0, 1, null) === 0;
+}
+
+/**
+ * A regular file's content, at most `cap` bytes; null for anything else, a larger file, or a
+ * file that changed while read. Follows symlinks; never blocks on a FIFO or device.
+ */
+export function readRegularFile(abs: string, cap: number): Buffer | null {
+	let fd: number;
 	try {
-		st = lstatSync(abs);
+		fd = openSync(abs, OPEN_READ);
 	} catch {
 		return null;
 	}
-	let mode: string;
-	if (st.isSymbolicLink()) mode = "120000";
-	else if (st.isFile())
-		mode = st.mode & 0o100 ? "100755" : "100644"; // as git: owner x bit
-	else return null;
-	const sig = `${algo}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${mode}`;
-	const hit = hashCache.get(abs);
-	if (hit?.sig === sig) return { mode, oid: hit.oid };
-	const body = mode === "120000" ? Buffer.from(readlinkSync(abs)) : readFileSync(abs);
-	const oid = createHash(algo === "sha256" ? "sha256" : "sha1")
-		.update(`blob ${body.length}\0`)
-		.update(body)
-		.digest("hex");
-	if (hashCache.size > 200_000) hashCache.clear();
-	hashCache.set(abs, { sig, oid });
-	return { mode, oid };
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > cap) return null;
+		const parts: Buffer[] = [];
+		return readExactly(fd, st.size, (b) => parts.push(Buffer.from(b)))
+			? Buffer.concat(parts)
+			: null;
+	} catch {
+		return null;
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/**
+ * True when rel names something inside top: no empty, "." or ".." component, and every
+ * leading component a real directory, not a symlink (git does not follow those either).
+ * `dirs` caches the lstat of each directory for one pass over the index.
+ */
+function insideTop(top: string, rel: string, dirs?: Map<string, boolean>): boolean {
+	const parts = rel.split("/");
+	if (parts.some((c) => c === "" || c === "." || c === "..")) return false;
+	let dir = top;
+	for (const c of parts.slice(0, -1)) {
+		dir = `${dir}/${c}`;
+		let ok = dirs?.get(dir);
+		if (ok === undefined) {
+			try {
+				ok = lstatSync(dir).isDirectory();
+			} catch {
+				ok = false;
+			}
+			dirs?.set(dir, ok);
+		}
+		if (!ok) return false;
+	}
+	return true;
+}
+
+/**
+ * One work-tree path as git would store it: mode and blob oid. oid is null for a file over
+ * HASH_CAP or one that changed while read (both read as modified); `sig` is its stat. null
+ * when it is absent, not a regular file or symlink, or beyond a symlinked directory.
+ */
+export interface WorkTreeEntry {
+	mode: string;
+	oid: string | null;
+	sig: string;
+}
+
+// Hash per algorithm and file, reused while device, inode, size, mtime and ctime hold.
+const hashCache = new Map<string, { sig: string; oid: string }>();
+
+export function workTreeEntry(
+	top: string,
+	rel: string,
+	algo: string,
+	dirs?: Map<string, boolean>,
+): WorkTreeEntry | null {
+	if (!insideTop(top, rel, dirs)) return null;
+	const abs = `${top}/${rel}`;
+	const hash = () => createHash(algo === "sha256" ? "sha256" : "sha1");
+	let fd: number;
+	try {
+		fd = openSync(abs, OPEN_READ | constants.O_NOFOLLOW);
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "ELOOP") return null;
+		// The last component is a symlink: git stores its target, so hash that.
+		try {
+			const st = lstatSync(abs);
+			if (!st.isSymbolicLink()) return null;
+			const target = Buffer.from(readlinkSync(abs));
+			const oid = hash().update(`blob ${target.length}\0`).update(target).digest("hex");
+			return { mode: "120000", oid, sig: `link:${st.dev}:${st.ino}:${st.ctimeMs}` };
+		} catch {
+			return null;
+		}
+	}
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile()) return null;
+		const mode = st.mode & 0o100 ? "100755" : "100644"; // as git: owner x bit
+		const sig = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${mode}`;
+		const key = `${algo}\0${abs}`;
+		const hit = hashCache.get(key);
+		if (hit?.sig === sig) return { mode, oid: hit.oid, sig };
+		if (st.size > HASH_CAP) return { mode, oid: null, sig };
+		// Again just before reading, uncached: a directory swapped for a symlink since the
+		// first check must not get an outside file read.
+		if (!insideTop(top, rel)) return null;
+		const h = hash().update(`blob ${st.size}\0`);
+		if (!readExactly(fd, st.size, (b) => h.update(b))) return { mode, oid: null, sig };
+		const oid = h.digest("hex");
+		if (hashCache.size > 200_000) hashCache.clear();
+		hashCache.set(key, { sig, oid });
+		return { mode, oid, sig };
+	} catch {
+		return null;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /**
@@ -179,7 +298,8 @@ function workTreeOid(abs: string, algo: string): { mode: string; oid: string } |
  *
  * Differences from status: renames show as a delete and an add; submodules (gitlinks) are
  * not inspected; a file whose checkout is converted (CRLF, ident, a filter such as LFS)
- * reads as modified, because the daemon does not apply the conversion.
+ * reads as modified, because the daemon does not apply the conversion; a file over
+ * HASH_CAP reads as modified without being read.
  */
 export function readWorkTree(
 	cwd: string,
@@ -211,6 +331,7 @@ export function readWorkTree(
 	const staged = new Map<string, string>();
 	const unstaged = new Map<string, string>();
 	const seen = new Set<string>();
+	const dirs = new Map<string, boolean>();
 	const index = gitOk(
 		top,
 		["ls-files", "-z", "--format=%(objectmode) %(objectname) %(stage) %(path)"],
@@ -232,7 +353,7 @@ export function readWorkTree(
 		if (h === undefined) staged.set(p, "A");
 		else if (h !== `${mode} ${oid}`) staged.set(p, "M");
 		if (mode === "160000") continue; // a submodule: not inspected
-		const wt = workTreeOid(path.join(top, p), algo);
+		const wt = workTreeEntry(top, p, algo, dirs);
 		if (!wt) unstaged.set(p, "D");
 		else if (wt.oid !== oid || wt.mode !== mode) unstaged.set(p, "M");
 	}

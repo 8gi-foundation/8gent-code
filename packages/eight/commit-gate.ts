@@ -33,10 +33,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { firstFailure } from "../orchestration/verify-scope";
-import { DaemonGitError, readWorkTree } from "./harness/daemon-git";
+import { DaemonGitError, readRegularFile, readWorkTree, workTreeEntry } from "./harness/daemon-git";
 import { scrub } from "./secret-scanner";
 
 /** Runs one command through the agent's own gated run_command and returns its output. */
@@ -203,13 +203,17 @@ export function isGitCommit(command: string): boolean {
 	return parseGitCommit(command) !== null;
 }
 
+const PACKAGE_JSON_CAP = 4 * 1024 * 1024;
+
 /** The command that runs this repo's test script, or null when it has none. */
 export function detectTestCommand(cwd: string): string | null {
 	const pkgPath = path.join(cwd, "package.json");
 	if (!existsSync(pkgPath)) return null;
 	let script: unknown;
 	try {
-		script = JSON.parse(readFileSync(pkgPath, "utf-8"))?.scripts?.test;
+		// Never blocks: package.json swapped for a FIFO must not hang the gate (#93 F6).
+		const body = readRegularFile(pkgPath, PACKAGE_JSON_CAP);
+		script = body && JSON.parse(body.toString("utf-8"))?.scripts?.test;
 	} catch {
 		return null;
 	}
@@ -248,15 +252,12 @@ export function treeFingerprint(cwd: string): string | null {
 	const changed = [...new Set(paths)].sort();
 	if (changed.length === 0 || changed.every(DOCS_ONLY)) return "";
 	const h = createHash("sha256");
+	const dirs = new Map<string, boolean>();
 	for (const p of changed) {
-		h.update(`${p}\0`);
-		const abs = path.join(wt.top, p);
-		try {
-			h.update(statSync(abs).isFile() ? readFileSync(abs) : "<not a file>");
-		} catch {
-			h.update("<absent>");
-		}
-		h.update("\0");
+		// The same reader as readWorkTree (#93 F6 to F8): no blocking open, chunked, a file
+		// over the cap by its stat, nothing beyond a symlinked directory.
+		const e = workTreeEntry(wt.top, p, "sha256", dirs);
+		h.update(`${p}\0${e ? `${e.mode} ${e.oid ?? `stat ${e.sig}`}` : "<absent>"}\0`);
 	}
 	return h.digest("hex");
 }
