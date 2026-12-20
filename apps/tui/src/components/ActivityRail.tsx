@@ -181,6 +181,17 @@ interface ActivityRailProps {
 /** Rows of the screen the rail does not own: header, tab strip, shell frame, footer (measured at 100x32). */
 export const RAIL_CHROME_ROWS = 9;
 
+/**
+ * The 8GENTS section lists sub-8gents. With none running, the only row is the
+ * idle main session, which the tab bar already names, so the section stays off
+ * the rail.
+ */
+export function agentsToShow(agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentRow> {
+	const onlyIdleMain =
+		agents.length === 1 && agents[0].name === "main" && agents[0].state === "idle";
+	return onlyIdleMain ? [] : agents;
+}
+
 /** Free rows left in the rail for the LOOPS block at a given terminal height. */
 export function railSpareRows(
 	height: number,
@@ -205,7 +216,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(agentsToShow(p.agents).length ? 2 + p.agents.length : 0) +
 		(p.bodyParts ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -464,15 +475,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{agentsToShow(agents).length > 0 ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyParts ? (
 				<RailSection title="BODY">

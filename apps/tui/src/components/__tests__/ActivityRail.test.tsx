@@ -231,6 +231,21 @@ describe("ActivityRail", () => {
 		expect(partial).not.toContain("cache");
 	});
 
+	test("8GENTS leaves the rail when the only row is the idle main stub, and stays for real sub-8gents", () => {
+		const sections = (props: ActivityRailProps) =>
+			flatten(expand(render(props)))
+				.filter((el) => el.type === Text)
+				.map((el) => React.Children.toArray(el.props.children as React.ReactNode).join(""));
+		const stub = sections({ ...baseProps, agents: [{ name: "main", state: "idle" }] });
+		expect(stub).not.toContain("8GENTS");
+		expect(stub.some((text) => text.includes("main"))).toBe(false);
+		const running = sections({ ...baseProps, agents: [{ name: "main", state: "active" }] });
+		expect(running).toContain("8GENTS");
+		const crowd = sections({ ...baseProps, agents: [{ name: "main", state: "idle" }, { name: "Core", state: "idle" }] });
+		expect(crowd).toContain("8GENTS");
+		expect(crowd.some((text) => text.includes("Core"))).toBe(true);
+	});
+
 	test("a task's tone sets its colour: waiting is orange, a plan at rest is quiet (#3152)", () => {
 		const colourOf = (label: string, tone?: "waiting" | "quiet") =>
 			flatten(expand(render({ ...baseProps, tasks: [{ id: "x", label, tone }] })))
