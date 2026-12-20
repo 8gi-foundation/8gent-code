@@ -258,8 +258,8 @@ describe("every judged spawner: its real shell sees exactly what the check judge
 		sameEnv(out, boundaryEnv());
 	});
 
-	test("native run_command (keeps the full process environment)", async () => {
-		sameEnv(await native("run_command", { command: "env" }), toolShellEnv(process.env));
+	test("native run_command (the minimal environment, never the daemon's own, #68)", async () => {
+		sameEnv(await native("run_command", { command: "env" }), boundaryEnv());
 	});
 
 	test("spawn_agent, shell runtime (keeps the full process environment plus its depth)", async () => {
@@ -289,17 +289,19 @@ describe("through each real tool, a variable cannot carry a read outside", () =>
 		process.env.EIGHT_HEADLESS_APPROVE = "1";
 		withhold("ZZ_BCE_WITHHELD", ws);
 		const out = String(
-			await new ToolExecutor(ws).execute("run_command", { command: `cat $ZZ_BCE_WITHHELD${outFile}` }),
+			await new ToolExecutor(ws).execute("run_command", {
+				command: `cat $ZZ_BCE_WITHHELD${outFile}`,
+			}),
 		);
 		expect(out).not.toContain("OUTSIDE");
 		expect(out).toContain("[BLOCKED]");
 	});
 
-	test("native run_command: a name only its full-environment shell has", async () => {
+	test("native run_command: a name its shell does not get", async () => {
 		process.env.EIGHT_HEADLESS_APPROVE = "1";
-		withhold("ZZ_BCE_DEEP", path.join(outDir, "deep"));
-		const out = await native("run_command", { command: "cat ${ZZ_BCE_DEEP}/../x" });
-		expect(out).not.toContain("OUTSIDE-DEEP");
+		withhold("ZZ_BCE_WITHHELD", ws);
+		const out = await native("run_command", { command: `cat $ZZ_BCE_WITHHELD${outFile}` });
+		expect(out).not.toContain("OUTSIDE");
 		expect(out).toContain("[BLOCKED]");
 	});
 });

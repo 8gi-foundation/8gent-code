@@ -15,7 +15,14 @@ import type { ToolSet } from "ai";
 import { z } from "zod";
 import { activeShellKind, killProcessTree, spawnShell } from "../core/shell";
 import { deckVideoAfterWrite } from "../deck/auto";
-import { judgedShellEnv, withShellEnv } from "../eight/harness/child-env";
+import {
+	GH_ENV_NAMES,
+	GIT_ENV_NAMES,
+	buildChildEnv,
+	judgedShellEnv,
+	runCommandEnv,
+	withShellEnv,
+} from "../eight/harness/child-env";
 import { readOnlyChain, readPrefixesFor } from "../eight/read-chain";
 import {
 	OFFICE_TOOLS,
@@ -46,7 +53,6 @@ import {
 	emptyOldTextError,
 	normaliseAllowedPaths,
 } from "../permissions/edit-guards";
-import { toolShellEnv } from "../permissions/nested-guard";
 import { type PathAccess, validatePath } from "../permissions/path-guard";
 import {
 	type PermissionModeHolder,
@@ -881,9 +887,11 @@ const runCommand = tool({
 		// `a; b` and `a && b` run when every part is read-only (#4715).
 		if (!validation.safe && !readOnlyChain(command))
 			return `[BLOCKED] ${validation.reason}. Command: ${command}`;
-		// This shell keeps the full process environment: every check below and the spawn
-		// read it through judgedShellEnv, so they agree on what `$VAR` is.
-		return withShellEnv(toolShellEnv(), async () => {
+		// The shell gets the minimal allowlisted environment, never the daemon's own: a
+		// bot token or provider key in process.env must not reach model commands (#68).
+		// Every check below and the spawn read it through judgedShellEnv, so they agree
+		// on what `$VAR` is.
+		return withShellEnv(runCommandEnv(process.env), async () => {
 			const refused = gateCommand(command);
 			if (refused) return refused;
 			const startedAt = Date.now();
@@ -2063,7 +2071,15 @@ async function runArgv(bin: string, words: ArgvWord[]): Promise<string> {
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: process.platform !== "win32",
 			shell: false,
-			env: { ...process.env, ...ARGV_NON_INTERACTIVE_ENV },
+			// Allowlisted, not process.env: git runs repository hooks and config, so its
+			// environment must not carry the daemon's secrets either (#68).
+			env: {
+				...(buildChildEnv(
+					process.env,
+					bin === "gh" ? GH_ENV_NAMES : GIT_ENV_NAMES,
+				) as NodeJS.ProcessEnv),
+				...ARGV_NON_INTERACTIVE_ENV,
+			},
 		});
 		let stdout = "";
 		let stderr = "";
