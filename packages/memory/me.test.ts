@@ -5,11 +5,14 @@ import * as path from "node:path";
 import {
 	addFact,
 	buildMeContext,
+	confirmTerm,
 	forgetFact,
 	importMe,
 	loadMe,
 	meBlockForTurn,
 	parseFact,
+	proposeTerm,
+	undoTerm,
 } from "./me.js";
 import { estimateTokens } from "./types.js";
 
@@ -184,5 +187,60 @@ describe.skipIf(process.platform === "win32")("symlinks are never followed", () 
 		} finally {
 			fs.rmSync(outside, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("founder's map: terms are proposed, confirmed and undone (8gi-ops#419)", () => {
+	const on = () => ({ EIGHT_ME: "1", EIGHT_ME_DIR: dir });
+	const ask = "how many clients did we win in March?";
+	const customer = {
+		name: "customer",
+		definition: "Someone who paid at least once in the last 12 months.",
+		synonyms: "client, buyer",
+		lives_in: "Stripe",
+		built_from: "orders, refunds",
+		source: "founder, 19 Dec session",
+	};
+
+	test("a proposal is invisible to answers until confirmed", () => {
+		const file = proposeTerm(dir, customer);
+		expect(file).toBe(path.join(dir, "proposed", "customer.md"));
+		expect(meBlockForTurn(ask, on()) ?? "").not.toContain("paid at least once");
+		expect(loadMe(dir).facts.map((f) => f.name)).not.toContain("customer");
+	});
+
+	test("confirm makes it visible, found under its other words, with no history text", () => {
+		proposeTerm(dir, customer);
+		expect(confirmTerm(dir, "customer")).toBe(true);
+		expect(fs.existsSync(path.join(dir, "proposed", "customer.md"))).toBe(false);
+		const b = meBlockForTurn(ask, on());
+		expect(b).toContain("### customer (also: client, buyer)\nSomeone who paid at least once");
+		expect(b).toContain("Lives in: Stripe");
+		expect(b).toContain("Built from: orders, refunds");
+		expect(b).not.toContain("history");
+		expect(confirmTerm(dir, "nobody")).toBe(false);
+	});
+
+	test("undo restores the previous text, then removes a term that was new", () => {
+		proposeTerm(dir, customer);
+		confirmTerm(dir, "customer");
+		const first = fs.readFileSync(path.join(dir, "customer.md"), "utf8");
+		proposeTerm(dir, { ...customer, definition: "Anyone who ever ordered." });
+		confirmTerm(dir, "customer");
+		expect(meBlockForTurn(ask, on())).toContain("Anyone who ever ordered.");
+		expect(undoTerm(dir, "customer")).toBe(true);
+		expect(fs.readFileSync(path.join(dir, "customer.md"), "utf8")).toBe(first);
+		expect(meBlockForTurn(ask, on())).not.toContain("Anyone who ever ordered.");
+		expect(undoTerm(dir, "customer")).toBe(true);
+		expect(fs.existsSync(path.join(dir, "customer.md"))).toBe(false);
+		expect(undoTerm(dir, "customer")).toBe(false);
+	});
+
+	test("the 8gent's write lands only in proposed/; a term name cannot leave the folder", () => {
+		const before = fs.readdirSync(dir).sort();
+		proposeTerm(dir, customer);
+		expect(fs.readdirSync(dir).sort()).toEqual([...before, "proposed"].sort());
+		expect(() => proposeTerm(dir, { ...customer, name: "../customer" })).toThrow();
+		expect(() => confirmTerm(dir, "../forge")).toThrow();
 	});
 });

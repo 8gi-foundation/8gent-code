@@ -16,6 +16,12 @@
  *
  * Index line shape (ME.md): `- [Title](file.md) - hook`
  *
+ * Founder's map (8gi-ops#419): type `term` is a business word, the body its
+ * definition, with optional `synonyms`, `lives_in` (where its number lives),
+ * `built_from` and `source` lines. The 8gent writes only to `proposed/`, which
+ * loadMe never reads; `/me confirm` moves a proposal into the map and appends
+ * the prior text to `history.jsonl`; `/me undo` restores it.
+ *
  * Deterministic: matching is token overlap, ordering is score then name.
  * No embeddings, no network, no second store.
  */
@@ -27,7 +33,7 @@ import { estimateTokens } from "./types.js";
 
 type Env = Record<string, string | undefined>;
 
-export const ME_TYPES = ["user", "feedback", "project", "reference"] as const;
+export const ME_TYPES = ["user", "feedback", "project", "reference", "term"] as const;
 export type MeType = (typeof ME_TYPES)[number];
 
 export interface MeFact {
@@ -37,7 +43,16 @@ export interface MeFact {
 	body: string;
 	/** File name inside the folder, e.g. `repo-truth.md`. */
 	file: string;
+	/** Term fields: other words for it, where its number lives, what it is built from, who said it. */
+	synonyms?: string;
+	lives_in?: string;
+	built_from?: string;
+	source?: string;
 }
+
+const TERM_FIELDS = ["synonyms", "lives_in", "built_from", "source"] as const;
+export const PROPOSED_DIR = "proposed";
+const HISTORY_FILE = "history.jsonl";
 
 export interface Me {
 	dir: string;
@@ -63,6 +78,7 @@ export function parseFact(file: string, text: string): MeFact | null {
 	let name = "";
 	let description = "";
 	let type = "";
+	const extra: Partial<Record<(typeof TERM_FIELDS)[number], string>> = {};
 	for (const raw of m[1].split(/\r?\n/)) {
 		const kv = /^\s*([A-Za-z_]+):\s*(.*)$/.exec(raw);
 		if (!kv) continue;
@@ -70,9 +86,11 @@ export function parseFact(file: string, text: string): MeFact | null {
 		if (kv[1] === "name") name = value;
 		else if (kv[1] === "description") description = value;
 		else if (kv[1] === "type") type = value;
+		else if ((TERM_FIELDS as readonly string[]).includes(kv[1]) && value)
+			extra[kv[1] as (typeof TERM_FIELDS)[number]] = value;
 	}
 	if (!name || !(ME_TYPES as readonly string[]).includes(type)) return null;
-	return { name, description, type: type as MeType, body: m[2].trim(), file };
+	return { name, description, type: type as MeType, body: m[2].trim(), file, ...extra };
 }
 
 /** Regular files only: lstat, so a symlink is never followed. */
@@ -142,14 +160,15 @@ const STOP = new Set([
 function tokens(text: string): Set<string> {
 	const out = new Set<string>();
 	for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) {
-		if (w.length >= 3 && !STOP.has(w)) out.add(w);
+		// A trailing s is dropped on both sides, so "clients" finds a term that says "client".
+		if (w.length >= 3 && !STOP.has(w)) out.add(w.length > 3 ? w.replace(/s$/, "") : w);
 	}
 	return out;
 }
 
-/** Number of distinct query words found in the fact's name, description or body. */
+/** Number of distinct query words found in the fact's name, description, body or synonyms. */
 export function scoreFact(fact: MeFact, query: Set<string>): number {
-	const have = tokens(`${fact.name} ${fact.description} ${fact.body}`);
+	const have = tokens(`${fact.name} ${fact.description} ${fact.body} ${fact.synonyms ?? ""}`);
 	let n = 0;
 	for (const q of query) if (have.has(q)) n++;
 	return n;
@@ -168,11 +187,20 @@ export function buildMeContext(me: Me, query?: string, maxTokens = 1500): string
 			.map((f) => ({ f, s: scoreFact(f, q) }))
 			.filter((x) => x.s > 0)
 			.sort((a, b) => b.s - a.s || a.f.name.localeCompare(b.f.name));
-		for (const { f } of ranked) parts.push(`### ${f.name}\n${f.body}`);
+		for (const { f } of ranked) parts.push(renderFact(f));
 	}
 	const out = parts.join("\n\n");
 	if (estimateTokens(out) <= maxTokens) return out;
 	return out.slice(0, Math.max(0, maxTokens * 4));
+}
+
+/** A term shows its other words and pointers; history never reaches the prompt. */
+function renderFact(f: MeFact): string {
+	if (f.type !== "term") return `### ${f.name}\n${f.body}`;
+	const lines = [`### ${f.name}${f.synonyms ? ` (also: ${f.synonyms})` : ""}`, f.body];
+	if (f.lives_in) lines.push(`Lives in: ${f.lives_in}`);
+	if (f.built_from) lines.push(`Built from: ${f.built_from}`);
+	return lines.join("\n");
 }
 
 /** The `## ME` block for one turn, or null when the flag is off or the folder is empty. */
@@ -284,4 +312,93 @@ export function importMe(src: string, dest: string): ImportResult {
 		else res.skipped++;
 	}
 	return res;
+}
+
+export interface TermInput {
+	name: string;
+	definition: string;
+	synonyms?: string;
+	lives_in?: string;
+	built_from?: string;
+	source?: string;
+}
+
+/** A term name is its slug, so it can never name a path outside the folder. */
+function termName(name: string): string {
+	const slug = slugify(name);
+	if (slug !== name.trim().toLowerCase()) throw new Error(`Not a term name: ${name}`);
+	return slug;
+}
+
+/** Refuse to write through a symlink, as the index writer does. */
+function refuseLink(p: string): void {
+	if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(`${path.basename(p)} is a symlink; not writing through it.`);
+	}
+}
+
+function writeRegular(p: string, text: string): void {
+	refuseLink(p);
+	fs.writeFileSync(p, text);
+}
+
+/** The 8gent's only write: `proposed/<name>.md`. Answers never read it. */
+export function proposeTerm(dir: string, t: TermInput): string {
+	const name = termName(t.name);
+	const def = oneLine(t.definition);
+	if (!def) throw new Error("A term needs a definition.");
+	const extra = TERM_FIELDS.filter((k) => t[k]?.trim()).map(
+		(k) => `${k}: ${oneLine(t[k] ?? "")}\n`,
+	);
+	const desc = def.length > 80 ? `${def.slice(0, 77)}...` : def;
+	const pdir = path.join(dir, PROPOSED_DIR);
+	fs.mkdirSync(pdir, { recursive: true });
+	const file = path.join(pdir, `${name}.md`);
+	writeRegular(
+		file,
+		`---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: term\n${extra.join("")}---\n${def}\n`,
+	);
+	return file;
+}
+
+export function listProposals(dir: string): MeFact[] {
+	return loadMe(path.join(dir, PROPOSED_DIR)).facts;
+}
+
+/** Founder's confirm: the proposal becomes `<name>.md`; the prior text goes to history. */
+export function confirmTerm(dir: string, name: string): boolean {
+	const n = termName(name);
+	const src = path.join(dir, PROPOSED_DIR, `${n}.md`);
+	const text = readIfFile(src);
+	if (text === null || parseFact(`${n}.md`, text)?.name !== n) return false;
+	const target = path.join(dir, `${n}.md`);
+	const hp = path.join(dir, HISTORY_FILE);
+	refuseLink(target);
+	refuseLink(hp);
+	const line = JSON.stringify({
+		term: n,
+		at: new Date().toISOString(),
+		before: readIfFile(target),
+	});
+	fs.appendFileSync(hp, `${line}\n`);
+	fs.writeFileSync(target, text);
+	fs.rmSync(src);
+	return true;
+}
+
+/** Restore the text a term had before its last confirm (none: the term goes). */
+export function undoTerm(dir: string, name: string): boolean {
+	const n = termName(name);
+	const hp = path.join(dir, HISTORY_FILE);
+	const lines = (readIfFile(hp) ?? "").split("\n").filter(Boolean);
+	let i = lines.length - 1;
+	while (i >= 0 && JSON.parse(lines[i]).term !== n) i--;
+	if (i < 0) return false;
+	const { before } = JSON.parse(lines[i]) as { before: string | null };
+	const target = path.join(dir, `${n}.md`);
+	if (before === null) fs.rmSync(target, { force: true });
+	else writeRegular(target, before);
+	lines.splice(i, 1);
+	writeRegular(hp, lines.map((l) => `${l}\n`).join(""));
+	return true;
 }

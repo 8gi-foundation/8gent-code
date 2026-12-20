@@ -7641,9 +7641,11 @@ export function App({
 						handleVisionCommand(args);
 					}
 					// Handle /me (#4708): list, add and forget facts in the owned profile folder.
+					// confirm / undo (8gi-ops#419): move a proposed term into the map, or restore its prior text.
 					else if ((command as string) === "me") {
 						import("../../../packages/memory/me.js")
-							.then(({ meEnabled, meDir, loadMe, addFact, forgetFact }) => {
+							.then((me) => {
+								const { meEnabled, meDir, loadMe, addFact, forgetFact } = me;
 								if (!meEnabled()) {
 									addSystemMessage(
 										"/me is off. Start 8gent with EIGHT_ME=1 to use your profile folder.",
@@ -7663,8 +7665,32 @@ export function App({
 									addSystemMessage(
 										forgetFact(dir, name) ? `Forgot ${name}.` : `No fact named ${name} in ${dir}.`,
 									);
+								} else if (sub === "confirm" || sub === "undo") {
+									const name = args[1];
+									if (!name) return addSystemMessage(`Usage: /me ${sub} <term>`);
+									if (sub === "confirm") {
+										addSystemMessage(
+											me.confirmTerm(dir, name)
+												? `Confirmed ${name}. Undo with /me undo ${name}.`
+												: `No proposal named ${name}.`,
+										);
+									} else {
+										addSystemMessage(
+											me.undoTerm(dir, name)
+												? `Restored the previous ${name}.`
+												: `Nothing to undo for ${name}.`,
+										);
+									}
 								} else {
 									const facts = loadMe(dir).facts;
+									const proposals = me.listProposals(dir);
+									if (proposals.length > 0) {
+										addSystemMessage(
+											`Proposed, waiting for /me confirm <term>:\n${proposals
+												.map((f) => `${f.name}: ${f.body}`)
+												.join("\n")}`,
+										);
+									}
 									addSystemMessage(
 										facts.length === 0
 											? `Nothing in ${dir} yet. Try /me add <text>, or 8gent me import <dir>.`

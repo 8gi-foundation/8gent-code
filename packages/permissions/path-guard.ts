@@ -250,6 +250,23 @@ export function isStartupCodePath(resolved: string, host: PathGuardHost = {}): b
 	return files.includes(target) || dirs.some((d) => isPathWithin(target, d, h.platform));
 }
 
+/** True when `resolved` lies in the founder's map folder but outside its proposed/ folder. */
+export function isFounderMapWrite(resolved: string, host: Required<PathGuardHost>): boolean {
+	const { platform, home } = host;
+	const flavor = pathFor(platform);
+	const fold = (s: string) => (foldsCase(platform) ? s.toLowerCase() : s);
+	const target = fold(resolved);
+	const roots = [flavor.join(home, ".8gent", "me")];
+	if (process.env.EIGHT_ME_DIR) roots.push(process.env.EIGHT_ME_DIR);
+	return roots.some((r) => {
+		const root = fold(resolveSafe(r, home, platform));
+		return (
+			isPathWithin(target, root, platform) &&
+			!isPathWithin(target, flavor.join(root, "proposed"), platform)
+		);
+	});
+}
+
 // ============================================
 // Public API
 // ============================================
@@ -387,6 +404,15 @@ export function validatePath(
 		isStartupCodePath(resolved, { platform, home: host.home ?? homeDir() })
 	) {
 		return { ok: false, reason: "protected 8gent startup code" };
+	}
+
+	// 5f. The founder's map (8gi-ops#419): ~/.8gent/me (or EIGHT_ME_DIR) is the person's own.
+	// A tool may write only under its proposed/ folder; the founder confirms with /me confirm.
+	if (
+		access === "write" &&
+		isFounderMapWrite(resolved, { platform, home: host.home ?? homeDir() })
+	) {
+		return { ok: false, reason: "protected founder map" };
 	}
 
 	// 6. Protected basenames anywhere (e.g. a .netrc dropped into the project).
