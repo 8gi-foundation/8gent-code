@@ -47,11 +47,7 @@ WSL and the compiled `.exe` are covered in [CONTRIBUTOR-WINDOWS.md](../CONTRIBUT
 
 ## From source on macOS and Linux
 
-Same clone steps. npm is an optional channel:
-
-```bash
-npm install -g @8gi-foundation/8gent-code
-```
+Same clone steps. The npm package is withdrawn and is not a supported install channel; use the one-line installer above for the released binary, or the source clone for development.
 
 ## A local model
 
