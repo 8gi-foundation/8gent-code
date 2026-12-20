@@ -172,8 +172,8 @@ export function deriveAgents(
 	agents: ReadonlyArray<OrchestrationAgentSnapshot>,
 ): ActivityRailAgentRow[] {
 	if (agents.length === 0) {
-		// No real agents wired - return a quiet idle row instead of stub names.
-		return [{ name: "main", state: "idle" }];
+		// No orchestrated agent is running. Return no row: a stand-in "main" row reads as a fake agent.
+		return [];
 	}
 	return agents.map((a) => {
 		const s = (a.status || "").toLowerCase();
