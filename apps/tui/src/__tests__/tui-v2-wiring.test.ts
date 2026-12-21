@@ -14,7 +14,10 @@ import {
 	registerTuiApprovalHandler,
 	requestTuiApproval,
 } from "../../../../packages/permissions/tui-approval-channel";
+import { renderToString } from "ink";
+import React from "react";
 import { ModelFailover } from "../../../../packages/providers/failover";
+import { ActivityRail } from "../components/ActivityRail";
 import { type GitRunner, computeGitSync, gitView } from "../hooks/useGitSync";
 import {
 	deriveActiveTasks,
@@ -284,8 +287,26 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents has no rows when no agent is wired", () => {
+		expect(deriveAgents([])).toEqual([]);
+	});
+
+	test("the 8GENTS section is hidden when no agent is wired, so no stub main row shows", () => {
+		const rendered = renderToString(
+			React.createElement(ActivityRail, {
+				tasks: [],
+				tools: [],
+				providers: [],
+				memory: {},
+				agents: deriveAgents([]),
+			}),
+			{ columns: 34 },
+		);
+		expect(rendered).not.toContain("8GENTS");
+		expect(rendered).not.toContain("main");
+	});
+
+	test("deriveAgents collapses statuses", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
