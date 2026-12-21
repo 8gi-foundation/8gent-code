@@ -151,6 +151,15 @@ describe("ActivityRail", () => {
 		}
 	});
 
+	test("the 8GENTS section leaves the rail when no sub-8gent is running", () => {
+		const headings = (props: ActivityRailProps) =>
+			flatten(expand(render(props)) as React.ReactNode).filter(
+				(el) => el.type === Text && el.props.children === "8GENTS",
+			).length;
+		expect(headings({ ...baseProps, agents: [] })).toBe(0);
+		expect(headings(baseProps)).toBe(1);
+	});
+
 	test("renders without crashing when bodyParts prop is omitted", () => {
 		const rendered = render(baseProps);
 		expect(rendered).toBeDefined();
