@@ -12,6 +12,7 @@
 import { Box, Text, useStdout } from "ink";
 import React, { useState, useSyncExternalStore } from "react";
 import type { TaskInfo, TaskOutput, TaskStatus } from "../../../../packages/tools/background.js";
+import { waitLineParts } from "../lib/first-output-wait.js";
 import { t } from "../theme.js";
 import { ThinkingVisualizer } from "./ThinkingVisualizer.js";
 
@@ -142,6 +143,8 @@ interface ActivityMonitorProps {
 	toolCount: number;
 	/** Processing stage */
 	processingStage: "planning" | "toolshed" | "executing" | "complete";
+	/** Live "waiting for model, N s" line while nothing has happened yet (#133) */
+	waitLine?: string | null;
 	/** Max visible entries */
 	maxEntries?: number;
 	/** When false, draw plain markers and no thinking visualiser (matches global ^A anim toggle) */
@@ -268,6 +271,7 @@ export function getAgentTaskOutput(taskId: string): TaskOutput | null {
 
 export function ActivityMonitor({
 	activeTool,
+	waitLine,
 	stepCount,
 	toolCount,
 	processingStage,
@@ -325,10 +329,25 @@ export function ActivityMonitor({
 				<Box flexGrow={1} flexDirection="column" overflow="hidden">
 					{visibleEntries.length === 0 ? (
 						<Box>
-							<Text color={t.orange} bold>
-								{stageLabel}
-							</Text>
-							{showAnimations && <Text color={t.textDim}>{dots}</Text>}
+							{/* The label never shrinks, and the seconds count never shrinks: on a
+							    narrow pane only the words between them are cut (#133). */}
+							<Box flexShrink={0}>
+								<Text color={t.orange} bold>
+									{waitLine ? `${stageLabel}${dots}` : stageLabel}
+								</Text>
+							</Box>
+							{waitLine ? (
+								<>
+									<Box flexShrink={1} overflow="hidden">
+										<Text color={t.textDim} wrap="truncate-end">{` ${waitLineParts(waitLine).words}`}</Text>
+									</Box>
+									<Box flexShrink={0}>
+										<Text color={t.textDim}>{waitLineParts(waitLine).count}</Text>
+									</Box>
+								</>
+							) : (
+								showAnimations && <Text color={t.textDim}>{dots}</Text>
+							)}
 						</Box>
 					) : (
 						visibleEntries.slice(-2).map((entry) => (

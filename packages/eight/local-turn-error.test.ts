@@ -210,3 +210,26 @@ describe("real path: slow local server -> timeout message", () => {
 		expect(out.kind).toBe("unreachable");
 	});
 });
+
+describe("first-output timeout (#133)", () => {
+	it("tells the person what to do in one line", () => {
+		const err = new TurnTimeoutError(90_000, "ollama/m", "first-output");
+		const f = describeLocalTurnFailure(err, { endpoint: "http://localhost:11434", timeoutMs: 1 });
+		expect(f.kind).toBe("timeout");
+		expect(f.message).toContain("Press Esc and send again, or pick a smaller model with /model.");
+		expect(f.message).toContain("so the turn was stopped.");
+		expect(f.message).toStartWith("The local model took too long to answer");
+		expect(isLocalTurnFailureReply(f.message)).toBe(true);
+	});
+
+	it("puts no setting name, endpoint address or milliseconds on screen (#138)", () => {
+		const err = new TurnTimeoutError(90_000, "ollama/m", "first-output");
+		const f = describeLocalTurnFailure(err, { endpoint: "http://localhost:11434", timeoutMs: 1 });
+		for (const text of [f.message, f.reason, err.message]) {
+			expect(text).not.toContain("EIGHT_");
+			expect(text).not.toMatch(/https?:\/\/|localhost|11434/);
+			expect(text).not.toMatch(/\d\s*ms\b|milliseconds|90000|90_000/);
+		}
+		expect(f.message).toContain("90 seconds");
+	});
+});

@@ -25,6 +25,8 @@ export interface ErrorRow {
 	cause: string;
 	retry?: { n: number; of: number };
 	next?: string;
+	/** When every provider failed: one line per provider tried, in order, with its reason. */
+	detail?: string[];
 }
 
 const LABEL: Record<ErrorKind, string> = {
@@ -182,6 +184,14 @@ export function classifyError(text: string): ErrorRow {
 	const t = clean(text);
 	const exhausted = /^\s*(?:\[Error\]\s*)?All providers exhausted \((\d+) attempted\)/.exec(t);
 	if (exhausted) {
+		// The turn's message lists each provider and a `next:` line built from the reasons (#179).
+		const lines = clean(text)
+			.split("\n")
+			.map((l) => l.trim());
+		const detail = lines
+			.filter((l) => l.startsWith("- ") || l.startsWith("Nothing was sent"))
+			.map((l) => clip(l.replace(/^-\s+/, ""), CAUSE_MAX * 2));
+		const built = lines.find((l) => l.startsWith("next: "))?.slice("next: ".length).trim();
 		const steps = t
 			.split("\n")
 			.map((l) => FAILED_STEP.exec(l))
@@ -189,14 +199,22 @@ export function classifyError(text: string): ErrorRow {
 		const n = Number(exhausted[1]);
 		// The first step is the provider the turn asked for: its failure is the one to fix.
 		const first = steps[0];
-		if (!first) {
-			return { kind: "provider", cause: `all providers failed (${n} tried)`, next: NEXT.provider };
+		// A message that carries its own `next:` line is the #179 form: each reason is a
+		// detail line already, so the count stays the cause and the built step is the fix.
+		if (!first || built) {
+			return {
+				kind: "provider",
+				cause: `all providers failed (${n} tried)`,
+				next: built || NEXT.provider,
+				...(detail.length ? { detail } : {}),
+			};
 		}
 		const d = describeProviderFailure(first[1], first[3]);
 		return {
 			kind: "provider",
 			cause: clip(n > 1 ? `${d.cause} (${n} tried)` : d.cause, CAUSE_MAX),
 			next: d.next,
+			...(detail.length ? { detail } : {}),
 		};
 	}
 	// Only agent.ts's pinned-provider error (failover-provider-config.ts pinnedProviderError).
@@ -268,6 +286,7 @@ export function errorLines(row: ErrorRow, width: number): string[] {
 		out.push(clip(`✗ ${LABEL[row.kind]}: ${cause}`, width));
 		if (row.retry) out.push(clip(`  retry ${row.retry.n}/${row.retry.of}`, width));
 	}
+	for (const d of row.detail ?? []) out.push(clip(`  ${clean(d)}`, width));
 	if (row.next) out.push(clip(`  next: ${clean(row.next)}`, width));
 	return out;
 }

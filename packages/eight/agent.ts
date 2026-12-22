@@ -92,8 +92,15 @@ import {
 	ModelFailover,
 	NoAllowedProviderError,
 	NoCredentialedProviderError,
+	isHostedProvider,
 } from "../providers/failover";
-import { decideRoute, readPolicyState, recordCall } from "../providers/locality";
+import { type RoutingPolicy, decideRoute, readPolicyState, recordCall } from "../providers/locality";
+import {
+	cloudReasonLine,
+	emitNotice,
+	setCloudReason,
+	withCloudReasons,
+} from "../providers/locality-wire";
 import { describeRoles } from "../providers/roles";
 import { callLocalModelWithReroute, resolveToolCapableModel } from "../providers/model-reroute";
 import { extractBranchName, extractCommitHash } from "../reporting";
@@ -264,15 +271,7 @@ import {
 import { resolveHome } from "../core/home";
 import { BRAND } from "../personality/brand.js";
 // Personality voice — the infinite gentleman
-import {
-	COMPLETION_PHRASES,
-	ERROR_PHRASES,
-	GREETINGS,
-	PERSONALITY,
-	flavorResponse,
-	voice as personalityVoice,
-	wantsBareReply,
-} from "../personality/voice.js";
+import { PERSONALITY } from "../personality/voice.js";
 import {
 	CONTEXT_NOTE_HEADER,
 	type SentSections,
@@ -332,6 +331,7 @@ import { cdPrefixShape } from "../permissions/cd-prefix";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { isShellToolName } from "../permissions/shell-tools";
 import { scrub } from "./secret-scanner";
+import { streamGuard } from "./stream-rules";
 import { UsageLedger } from "./usage-ledger";
 import { minimalPrompt } from "./prompts/minimal-prompt";
 
@@ -964,15 +964,13 @@ export class Agent {
 			this.styleReminder = `${CONTEXT_NOTE_HEADER}\nReminder for your reply: ${communicationStyleLine(style)}`;
 		}
 
-		// Inject the 8gent personality voice into the system prompt. Fixed phrases,
-		// never a random pick: a different phrase per build changed the prompt at
+		// Inject the 8gent personality voice into the system prompt. Fixed text,
+		// and no stock phrase for the model to repeat as if it were the answer.
+		// Never a random pick: a different phrase per build changed the prompt at
 		// byte 17,318 and cost the whole prefix cache (#3222).
 		const personalityBlock = `\n\n## PERSONALITY VOICE: ${BRAND.fullName}: ${PERSONALITY.tagline}
 You are ${PERSONALITY.name}, the infinite gentleman agent coder.
 Traits: refined, witty, confident, helpful, endlessly capable.
-When greeting users, use phrases like: "${GREETINGS[0]}"
-When completing tasks, use phrases like: "${COMPLETION_PHRASES[0]}"
-When encountering errors, stay composed: "${ERROR_PHRASES[0]}"
 Maintain a tone that is sophisticated yet approachable, like a well-dressed engineer who happens to be brilliant.\n`;
 
 		// Inject orchestrator awareness into system prompt
@@ -1339,7 +1337,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	 * parser accepts come back as tool_calls), and emits the same onToolStart/onToolEnd events the native path
 	 * emits so the TUI step rail and the Pill work-surface render the calls live.
 	 * Returns the final assistant text in the exact shape Agent.chat() normally
-	 * returns (flavored prose), so app.tsx and agent-pool.ts render it unchanged.
+	 * returns (the reply text), so app.tsx and agent-pool.ts render it unchanged.
 	 */
 
 	/**
@@ -2236,6 +2234,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					? [{ role: "system" as const, content: this.offBoxSystemPrompt() }, ...messages.slice(1)]
 					: messages;
 			const rawCall = buildTextToolCall({
+				// #72: optional ~/.8gent/stream-rules.json; undefined (off) without it.
+				streamGuard: streamGuard(),
 				provider,
 				model,
 				// Honour this session's pinned local endpoint (e.g. a Table officer on
@@ -2583,10 +2583,9 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			};
 		}
 
-		// Map into the exact shape chat() normally returns: flavored prose, pushed
+		// Map into the exact shape chat() normally returns: the reply text, pushed
 		// onto the assistant history, with the post-turn bookkeeping the native
-		// path performs (session evidence summary, run log, journal). A reply the
-		// honesty gate rewrote is NOT flavored - no celebration on a failure.
+		// path performs (session evidence summary, run log, journal).
 		// A turn the circuit breaker stopped is not finished: say so, and ask,
 		// instead of passing an announced-but-untaken step off as the answer
 		// (#3409). The question also keeps the TUI from appending its generic
@@ -2599,17 +2598,6 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					.filter((p) => p.trim() !== "")
 					.join("\n\n")
 			: gated.content;
-		const flavor = personalityVoice.getFlavor("complete");
-		// Never flavor a Table reply. The officer speaking is Karen or Rishi, not
-		// 8gent, and flavorResponse staples a random COMPLETION_PHRASE ("Consider
-		// it done. Magnificently.", "As expected, excellence prevails.") onto
-		// every third reply. In a channel that reads as a fabricated completion
-		// claim - it appeared verbatim in the live corpus attached to an honest
-		// refusal, directly undercutting the sentence before it. Those taglines
-		// were previously assumed to be an emergent tic of the small local
-		// models; they are packages/personality/voice.ts, appended right here.
-		// Same for a reply carrying "[harness] Not verified" lines: the tool log
-		// contradicts part of it, so no completion tagline goes on the end.
 		// A turn the loop itself says is not done (claims contradicted by the tool
 		// log, or stopped early) is a failed turn for `8gent run`'s exit code
 		// (#3899). Structured: set from the loop's result, never from reply text.
@@ -2626,18 +2614,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				...(agentResult.unverified.length > 0 ? { unverified: agentResult.unverified } : {}),
 			};
 		}
-		const flavoredContent = fixCompletedLine(
-			gated.violated ||
-				breakerStop !== null ||
-				agentResult.unverified.length > 0 ||
-				isVerbatimScope(this.config.agentScope) ||
-				wantsBareReply(this.turnTask) ||
-				quickResult !== null
-				? content
-				: flavorResponse(content, flavor),
-		).text;
-		this.messageHistory.push({ role: "assistant", content: flavoredContent });
-		this.sessionWriter.writeAssistantContent(stepNumber, [{ type: "text", text: flavoredContent }]);
+		// The reply is exactly what the model produced (after the honesty gate): no stock line is added.
+		const replyContent = fixCompletedLine(content).text;
+		this.messageHistory.push({ role: "assistant", content: replyContent });
+		this.sessionWriter.writeAssistantContent(stepNumber, [{ type: "text", text: replyContent }]);
 
 		const durationSec = Math.round((Date.now() - chatStartTime) / 1000);
 		if (this.enableReporting) {
@@ -2681,7 +2661,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					redacted: false,
 				})),
 				modelOutput: {
-					content: flavoredContent,
+					content: replyContent,
 					// Real accumulated usage from the endpoint (zeros only when the
 					// endpoint reported none) - see #2805.
 					// From the ledger, which counts every call including out-of-band ones. The old
@@ -2701,7 +2681,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			/* journal is best-effort; never break the turn */
 		}
 
-		return flavoredContent;
+		return replyContent;
 	}
 
 	/**
@@ -4065,7 +4045,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			const failover = this.turnFailover();
 			const affinityOn = failover.affinityEnabled;
 			const tried = new Set<string>();
-			const errors: Array<{ provider: string; model: string; error: string }> = [];
+			const errors: ProviderFailure[] = [];
 
 			let currentEntry: FailoverEntry = {
 				model: agentConfig.provider.model,
@@ -4105,255 +4085,286 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			const attemptIdleMs = resolveStreamIdleMs();
 			const attemptTimeoutMs = resolveStepCeilingMs();
 
-			outer: for (let chainStep = 0; chainStep < MAX_PROVIDERS; chainStep++) {
-				const key = `${currentEntry.provider}::${currentEntry.model}`;
-				if (tried.has(key)) break;
-				tried.add(key);
+			// The cloud notice reads its reason from this turn only, and the reasons go with it (#179).
+			await withCloudReasons(async () => {
+				outer: for (let chainStep = 0; chainStep < MAX_PROVIDERS; chainStep++) {
+					const key = `${currentEntry.provider}::${currentEntry.model}`;
+					if (tried.has(key)) break;
+					tried.add(key);
 
-				// Build agent for the current provider in the chain. The session's
-				// endpoint and key stay with the session's provider; any other
-				// provider resolves its own (#3261).
-				const stepConfig = {
-					...agentConfig,
-					provider: providerConfigForStep(providerConfig, currentEntry),
-				};
-				const agent = createEightAgent(stepConfig);
-
-				for (let attempt = 1; attempt <= RATE_LIMIT_ATTEMPTS; attempt++) {
-					// Tracks whether THIS attempt's per-attempt timeout fired. When it
-					// does we abort the shared signal, so the in-flight generate() may
-					// reject with an AbortError that wins the race ahead of our
-					// TurnTimeoutError. Without this flag the catch below would treat
-					// that AbortError as a user ESC and kill the whole turn.
-					let attemptTimedOut = false;
-					// A stop during the previous attempt or its 429 backoff nulled the
-					// controller. Re-arm (honouring the latch) so this attempt is never
-					// sent with no signal, and stop before the call if it was pressed.
-					if (!this.abortController) this.armController();
-					if (this.abortController?.signal.aborted) {
-						throw Object.assign(new Error("Stopped by user"), { name: "AbortError" });
+					// Build agent for the current provider in the chain. The session's
+					// endpoint and key stay with the session's provider; any other
+					// provider resolves its own (#3261).
+					const stepConfig = {
+						...agentConfig,
+						provider: providerConfigForStep(providerConfig, currentEntry),
+					};
+					const agent = createEightAgent(stepConfig);
+					// The cloud notice states why this provider is called: the person's pick for
+					// the tab, or the local providers that failed first.
+					if (isHostedProvider(currentEntry.provider)) {
+						setCloudReason(
+							currentEntry.provider,
+							cloudReasonLine({
+								picked: currentEntry.provider === askedEntry.provider,
+								localFailures: errors
+									.filter((e) => !isHostedProvider(e.provider))
+									.map((e) => ({ provider: e.provider, reason: failureReason(e.error) })),
+							}),
+						);
 					}
-					try {
-						// ── Hedge wrap (ISI keystone). When the hedge flag is OFF (default),
-						// this fires exactly ONE candidate (the current chain entry) and is
-						// byte-identical to a single `agent.generate(...)`. When ON, it fires
-						// K free/local-preferred candidates, returns the fastest winner, and
-						// writes a dormant winner-vs-loser preference signal to disk. The
-						// executor only ever returns ONE result here; tool calls below run for
-						// that single result exactly as before, so no loser candidate can ever
-						// reach the tool executor.
-						const hedge = this.kernel.hedge;
-						const candidates: HedgeCandidate[] = [
-							{
-								provider: currentEntry.provider,
-								model: currentEntry.model,
-								local: isLocalProvider,
-							},
-						];
-						if (hedge.enabled) {
-							// Add sibling free/local entries from the failover chain as extra
-							// candidates. Non-fatal if the chain has no siblings.
-							// No allowed sibling (hosted off, #3710): hedge on the current entry alone.
-							const sibling = tryResolve(failover, currentEntry, channel);
-							if (
-								(sibling.model !== currentEntry.model ||
-									sibling.provider !== currentEntry.provider) &&
-								mayMoveToProvider(
-									this.config.providerPinned,
-									currentEntry.provider,
-									sibling.provider,
-								)
-							) {
-								candidates.push({
-									provider: sibling.provider,
-									model: sibling.model,
-									local: false,
-								});
-							}
+
+					for (let attempt = 1; attempt <= RATE_LIMIT_ATTEMPTS; attempt++) {
+						// Tracks whether THIS attempt's per-attempt timeout fired. When it
+						// does we abort the shared signal, so the in-flight generate() may
+						// reject with an AbortError that wins the race ahead of our
+						// TurnTimeoutError. Without this flag the catch below would treat
+						// that AbortError as a user ESC and kill the whole turn.
+						let attemptTimedOut = false;
+						// A stop during the previous attempt or its 429 backoff nulled the
+						// controller. Re-arm (honouring the latch) so this attempt is never
+						// sent with no signal, and stop before the call if it was pressed.
+						if (!this.abortController) this.armController();
+						if (this.abortController?.signal.aborted) {
+							throw Object.assign(new Error("Stopped by user"), { name: "AbortError" });
 						}
-						const hedgeOut = await withProgressTimeout(
-							(watch) => {
-								this.progressWatch = watch;
-								return hedge.run(
-									candidates,
-									async (cand, signal) => {
-										const candAgent =
-											cand.provider === currentEntry.provider && cand.model === currentEntry.model
-												? agent
-												: createEightAgent({
-														...agentConfig,
-														provider: providerConfigForStep(providerConfig, cand),
-													});
-										// The agent's GenerateTextResult is structurally a superset of the
-										// hedge GenerateResult (it has text + steps); widen for the executor.
-										return candAgent.generate({
-											messages,
-											abortSignal: signal,
-										}) as unknown as Promise<import("../kernel/hedge-executor").GenerateResult>;
-									},
-									{
-										sessionId: this.sessionId,
-										turnIndex: this.messageHistory.filter((m) => m.role === "assistant").length,
-										prompt: textForAgent,
-										abortSignal: this.abortController?.signal,
-									},
-								);
-							},
-							{
-								idleMs: attemptIdleMs,
-								ceilingMs: attemptTimeoutMs,
-								...this.stallOptions(currentEntry.provider, currentEntry.model),
-								// Abort the shared signal so the stalled request tears down.
-								onTimeout: () => {
-									attemptTimedOut = true;
-									this.abortController?.abort();
+						try {
+							// ── Hedge wrap (ISI keystone). When the hedge flag is OFF (default),
+							// this fires exactly ONE candidate (the current chain entry) and is
+							// byte-identical to a single `agent.generate(...)`. When ON, it fires
+							// K free/local-preferred candidates, returns the fastest winner, and
+							// writes a dormant winner-vs-loser preference signal to disk. The
+							// executor only ever returns ONE result here; tool calls below run for
+							// that single result exactly as before, so no loser candidate can ever
+							// reach the tool executor.
+							const hedge = this.kernel.hedge;
+							const candidates: HedgeCandidate[] = [
+								{
+									provider: currentEntry.provider,
+									model: currentEntry.model,
+									local: isLocalProvider,
 								},
-								label: `${currentEntry.provider}/${currentEntry.model}`,
-							},
-						).finally(() => {
-							this.progressWatch = null;
-						});
-						result = hedgeOut.result;
-						resolved = true;
-						// Update agentConfig so any downstream logic sees the provider that actually succeeded
-						agentConfig =
-							hedgeOut.winner.provider === currentEntry.provider &&
-							hedgeOut.winner.model === currentEntry.model
-								? stepConfig
-								: {
-										...agentConfig,
-										provider: providerConfigForStep(providerConfig, hedgeOut.winner),
-									};
-						break outer;
-					} catch (err: any) {
-						// A genuine user ESC aborts the controller WITHOUT a per-attempt
-						// timeout - re-throw so the turn unwinds. But when OUR timeout
-						// fired, the in-flight request may surface as an AbortError that
-						// wins the race ahead of the TurnTimeoutError; that is a stalled
-						// provider, not a user cancel, so fall through to failover.
-						if (err?.name === "AbortError" && !attemptTimedOut) throw err;
+							];
+							if (hedge.enabled) {
+								// Add sibling free/local entries from the failover chain as extra
+								// candidates. Non-fatal if the chain has no siblings.
+								// No allowed sibling (hosted off, #3710): hedge on the current entry alone.
+								const sibling = tryResolve(failover, currentEntry, channel);
+								if (
+									(sibling.model !== currentEntry.model ||
+										sibling.provider !== currentEntry.provider) &&
+									mayMoveToProvider(
+										this.config.providerPinned,
+										currentEntry.provider,
+										sibling.provider,
+									)
+								) {
+									candidates.push({
+										provider: sibling.provider,
+										model: sibling.model,
+										local: false,
+									});
+								}
+							}
+							const hedgeOut = await withProgressTimeout(
+								(watch) => {
+									this.progressWatch = watch;
+									return hedge.run(
+										candidates,
+										async (cand, signal) => {
+											const candAgent =
+												cand.provider === currentEntry.provider && cand.model === currentEntry.model
+													? agent
+													: createEightAgent({
+															...agentConfig,
+															provider: providerConfigForStep(providerConfig, cand),
+														});
+											// The agent's GenerateTextResult is structurally a superset of the
+											// hedge GenerateResult (it has text + steps); widen for the executor.
+											return candAgent.generate({
+												messages,
+												abortSignal: signal,
+											}) as unknown as Promise<import("../kernel/hedge-executor").GenerateResult>;
+										},
+										{
+											sessionId: this.sessionId,
+											turnIndex: this.messageHistory.filter((m) => m.role === "assistant").length,
+											prompt: textForAgent,
+											abortSignal: this.abortController?.signal,
+										},
+									);
+								},
+								{
+									idleMs: attemptIdleMs,
+									ceilingMs: attemptTimeoutMs,
+									...this.stallOptions(currentEntry.provider, currentEntry.model),
+									// Abort the shared signal so the stalled request tears down.
+									onTimeout: () => {
+										attemptTimedOut = true;
+										this.abortController?.abort();
+									},
+									label: `${currentEntry.provider}/${currentEntry.model}`,
+								},
+							).finally(() => {
+								this.progressWatch = null;
+							});
+							result = hedgeOut.result;
+							resolved = true;
+							// Update agentConfig so any downstream logic sees the provider that actually succeeded
+							agentConfig =
+								hedgeOut.winner.provider === currentEntry.provider &&
+								hedgeOut.winner.model === currentEntry.model
+									? stepConfig
+									: {
+											...agentConfig,
+											provider: providerConfigForStep(providerConfig, hedgeOut.winner),
+										};
+							break outer;
+						} catch (err: any) {
+							// A genuine user ESC aborts the controller WITHOUT a per-attempt
+							// timeout - re-throw so the turn unwinds. But when OUR timeout
+							// fired, the in-flight request may surface as an AbortError that
+							// wins the race ahead of the TurnTimeoutError; that is a stalled
+							// provider, not a user cancel, so fall through to failover.
+							if (err?.name === "AbortError" && !attemptTimedOut) throw err;
 
-						// The shared controller is now aborted (timeout tore it down).
-						// Refresh it so the next chain attempt gets a live signal instead
-						// of an already-aborted one that would fail instantly.
-						// Our own timeout aborts the controller directly, never through
-						// abort(), so it does not latch a stop; a user stop that landed
-						// in this window did, and armController() honours it.
-						if (attemptTimedOut) {
-							this.armController();
-						}
+							// The shared controller is now aborted (timeout tore it down).
+							// Refresh it so the next chain attempt gets a live signal instead
+							// of an already-aborted one that would fail instantly.
+							// Our own timeout aborts the controller directly, never through
+							// abort(), so it does not latch a stop; a user stop that landed
+							// in this window did, and armController() honours it.
+							if (attemptTimedOut) {
+								this.armController();
+							}
 
-						const msg = String(err?.message ?? err);
-						const isRateLimit =
-							msg.includes("429") ||
-							/\brate[ -]?limit/i.test(msg) ||
-							msg.includes("Provider returned error");
+							const msg = String(err?.message ?? err);
+							const isRateLimit =
+								msg.includes("429") ||
+								/\brate[ -]?limit/i.test(msg) ||
+								msg.includes("Provider returned error");
 
-						if (isRateLimit && attempt < RATE_LIMIT_ATTEMPTS) {
-							this.friction.count("retries");
-							const delay = Math.min(2000 * 2 ** (attempt - 1), 30000);
+							if (isRateLimit && attempt < RATE_LIMIT_ATTEMPTS) {
+								this.friction.count("retries");
+								const delay = Math.min(2000 * 2 ** (attempt - 1), 30000);
+								console.log(
+									`[agent] ${currentEntry.provider}/${currentEntry.model} rate limited, retry in ${delay / 1000}s (${attempt}/${RATE_LIMIT_ATTEMPTS})`,
+								);
+								this.emitRetry({
+									kind: "rate_limit",
+									provider: currentEntry.provider,
+									model: currentEntry.model,
+									attempt,
+									max: RATE_LIMIT_ATTEMPTS - 1,
+									cause: scrubSecrets(msg.slice(0, 200)),
+									delayMs: delay,
+								});
+								await new Promise((r) => setTimeout(r, delay));
+								continue;
+							}
+
+							// Cache affinity: one short retry on the warm backend before failing
+							// over, when re-prefilling the prompt elsewhere would cost more than
+							// the wait. Flag off: graceRetry is always false.
+							if (
+								affinityOn &&
+								!attemptTimedOut &&
+								isTransientProviderError(msg) &&
+								failover.graceRetry(this.sessionId, currentEntry, AFFINITY_GRACE_MS)
+							) {
+								this.friction.count("retries");
+								console.log(
+									`[agent] ${currentEntry.provider}/${currentEntry.model} transient error, grace retry in ${AFFINITY_GRACE_MS / 1000}s (cache affinity)`,
+								);
+								this.emitRetry({
+									kind: "transient",
+									provider: currentEntry.provider,
+									model: currentEntry.model,
+									attempt: 1,
+									max: 1,
+									cause: scrubSecrets(msg.slice(0, 200)),
+									delayMs: AFFINITY_GRACE_MS,
+								});
+								await new Promise((r) => setTimeout(r, AFFINITY_GRACE_MS));
+								continue;
+							}
+
+							// Any other error -> mark provider down, advance chain, restart
 							console.log(
-								`[agent] ${currentEntry.provider}/${currentEntry.model} rate limited, retry in ${delay / 1000}s (${attempt}/${RATE_LIMIT_ATTEMPTS})`,
+								`[agent] ${currentEntry.provider}/${currentEntry.model} failed: ${msg.slice(0, 200)} -> failover (next: ${nextConfiguredLabel(failover, currentEntry, channel)})`,
 							);
-							this.emitRetry({
-								kind: "rate_limit",
+							// The HTTP status rides on the error object, not its message (AI SDK
+							// APICallError, or the last one inside a RetryError): keep it, so the
+							// turn's error row can say "HTTP 401, key rejected" and not a bare count.
+							const status = err?.statusCode ?? err?.lastError?.statusCode;
+							errors.push({
 								provider: currentEntry.provider,
 								model: currentEntry.model,
-								attempt,
-								max: RATE_LIMIT_ATTEMPTS - 1,
-								cause: msg.slice(0, 200),
-								delayMs: delay,
+								error: (typeof status === "number" && !msg.startsWith(`HTTP ${status}`)
+									? `HTTP ${status}: ${msg}`
+									: msg
+								).slice(0, 200),
 							});
-							await new Promise((r) => setTimeout(r, delay));
-							continue;
-						}
-
-						// Cache affinity: one short retry on the warm backend before failing
-						// over, when re-prefilling the prompt elsewhere would cost more than
-						// the wait. Flag off: graceRetry is always false.
-						if (
-							affinityOn &&
-							!attemptTimedOut &&
-							isTransientProviderError(msg) &&
-							failover.graceRetry(this.sessionId, currentEntry, AFFINITY_GRACE_MS)
-						) {
-							this.friction.count("retries");
-							console.log(
-								`[agent] ${currentEntry.provider}/${currentEntry.model} transient error, grace retry in ${AFFINITY_GRACE_MS / 1000}s (cache affinity)`,
+							failover.markDown(currentEntry.model, currentEntry.provider);
+							if (affinityOn) this.affinityDown.push({ ...currentEntry });
+							// No allowed next hop (hosted off, #3710) ends the chain like exhaustion.
+							const next = fallThroughHop(
+								failover,
+								currentEntry,
+								askedEntry,
+								channel,
+								errors,
+								this.sessionId,
 							);
+							if (next.model === currentEntry.model && next.provider === currentEntry.provider) {
+								break outer; // chain exhausted
+							}
+							// A provider the user named is never left for another (#3746).
+							if (
+								!mayMoveToProvider(this.config.providerPinned, currentEntry.provider, next.provider)
+							) {
+								break outer;
+							}
 							this.emitRetry({
-								kind: "transient",
+								kind: "failover",
 								provider: currentEntry.provider,
 								model: currentEntry.model,
 								attempt: 1,
 								max: 1,
-								cause: msg.slice(0, 200),
-								delayMs: AFFINITY_GRACE_MS,
+								cause: scrubSecrets(msg.slice(0, 200)),
+								next: `${next.provider}/${next.model}`,
 							});
-							await new Promise((r) => setTimeout(r, AFFINITY_GRACE_MS));
-							continue;
+							this.announceFailover(askedEntry, next);
+							currentEntry = next;
+							break; // exit inner attempt loop, outer reuses new currentEntry
 						}
-
-						// Any other error -> mark provider down, advance chain, restart
-						console.log(
-							`[agent] ${currentEntry.provider}/${currentEntry.model} failed: ${msg.slice(0, 200)} -> failover (next: ${nextConfiguredLabel(failover, currentEntry, channel)})`,
-						);
-						// The HTTP status rides on the error object, not its message (AI SDK
-						// APICallError, or the last one inside a RetryError): keep it, so the
-						// turn's error row can say "HTTP 401, key rejected" and not a bare count.
-						const status = err?.statusCode ?? err?.lastError?.statusCode;
-						errors.push({
-							provider: currentEntry.provider,
-							model: currentEntry.model,
-							error: (typeof status === "number" && !msg.startsWith(`HTTP ${status}`)
-								? `HTTP ${status}: ${msg}`
-								: msg
-							).slice(0, 200),
-						});
-						failover.markDown(currentEntry.model, currentEntry.provider);
-						if (affinityOn) this.affinityDown.push({ ...currentEntry });
-						// No allowed next hop (hosted off, #3710) ends the chain like exhaustion.
-						const next = tryResolve(failover, currentEntry, channel, this.sessionId);
-						if (next.model === currentEntry.model && next.provider === currentEntry.provider) {
-							break outer; // chain exhausted
-						}
-						// A provider the user named is never left for another (#3746).
-						if (
-							!mayMoveToProvider(this.config.providerPinned, currentEntry.provider, next.provider)
-						) {
-							break outer;
-						}
-						this.emitRetry({
-							kind: "failover",
-							provider: currentEntry.provider,
-							model: currentEntry.model,
-							attempt: 1,
-							max: 1,
-							cause: msg.slice(0, 200),
-							next: `${next.provider}/${next.model}`,
-						});
-						this.announceFailover(askedEntry, next);
-						currentEntry = next;
-						break; // exit inner attempt loop, outer reuses new currentEntry
 					}
 				}
-			}
+			});
 
 			this.abortController = null;
 
 			if (!resolved) {
 				const last = errors[errors.length - 1];
 				if (this.config.providerPinned && last) {
-					throw pinnedProviderError(last.provider, last.model, last.error);
+					throw pinnedProviderError(last.provider, last.model, scrubSecrets(last.error));
 				}
-				const summary = errors.map((e) => `  - ${e.provider}/${e.model}: ${e.error}`).join("\n");
-				// Say why there was no next hop: providers failover skipped for want of a key.
-				const skipped = failover.skippedForCredentials(askedEntry.model, channel);
-				const skippedNote = skipped.length
-					? `\nNext provider not tried, no API key: ${skipped.join(", ")}. Add one with /apikeys so 8gent can fail over.`
-					: "";
 				throw new Error(
-					`All providers exhausted (${errors.length} attempted):\n${summary || "  (no provider errors recorded)"}${skippedNote}`,
+					exhaustedMessage({
+						errors,
+						policy: readPolicyState().policy,
+						// Say why there was no next hop: providers failover skipped for want of a key.
+						skipped: failover.skippedForCredentials(askedEntry.model, channel),
+					}),
+				);
+			}
+			if (errors.length > 0) {
+				emitNotice(
+					answeredLine(
+						askedEntry,
+						{ model: agentConfig.provider.model, provider: agentConfig.provider.name },
+						errors,
+					),
 				);
 			}
 
@@ -4625,21 +4636,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				? emptyReplyNote(this.turnToolLedger.length, this.turnToolLedger)
 				: gatedNative.content;
 
-			// Apply personality voice flavoring to the response (never on a reply
-			// the honesty gate rewrote - no celebration on a failure).
-			const flavor = personalityVoice.getFlavor("complete");
-			// Table replies are never flavored - see the same guard on the
-			// text-tool path above for why a random COMPLETION_PHRASE in a channel
-			// reads as a fabricated completion claim.
-			const flavoredContent = fixCompletedLine(
-				gatedNative.violated ||
-					isVerbatimScope(this.config.agentScope) ||
-					wantsBareReply(this.turnTask)
-					? content
-					: flavorResponse(content, flavor),
-			).text;
+			// The reply is exactly what the model produced (after the honesty gate): no stock line is added.
+			const replyContent = fixCompletedLine(content).text;
 
-			this.messageHistory.push({ role: "assistant", content: flavoredContent });
+			this.messageHistory.push({ role: "assistant", content: replyContent });
 
 			// Feed successful turn to kernel for personal LoRA training (fire-and-forget).
 			// Connector 2 (ISI wiring): score the turn with the PRM judge instead of a
@@ -4658,7 +4658,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				const toolCallsSucceeded = this.sessionEvidence.filter((e) => !e.verified).length === 0;
 				const turnIndex = this.messageHistory.filter((m) => m.role === "assistant").length;
 				const promptForKernel = textForAgent;
-				const responseForKernel = flavoredContent;
+				const responseForKernel = replyContent;
 				const modelForKernel = this.config.model;
 				// Fire-and-forget: judge scores async, never blocks the turn.
 				void this.kernel
@@ -4736,7 +4736,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					...(blankNative ? { unverified: [emptyReplyStall(this.turnToolLedger.length)] } : {}),
 				});
 			}
-			const finalContent = flavoredContent;
+			const finalContent = replyContent;
 
 			await this.hookManager.executeHooks("onComplete", {
 				sessionId: this.sessionId,
@@ -4774,7 +4774,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					systemPromptLength: this.systemPromptLengthFull,
 					toolCalls: [],
 					modelOutput: {
-						content: flavoredContent,
+						content: replyContent,
 						// This site hardcoded in:0/out:0, which is why a third of all records had a
 						// total that disagreed with their own parts. The ledger has the real split.
 						tokens: {
@@ -4793,7 +4793,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			} catch {
 				/* journal is best-effort; never break the turn */
 			}
-			return flavoredContent;
+			return replyContent;
 		} catch (err) {
 			if (sessionWatchdog) {
 				clearTimeout(sessionWatchdog);
@@ -5801,6 +5801,120 @@ function tryResolve(
 		}
 		throw err;
 	}
+}
+
+/** The anchor chain a turn falls through to once the asked model's own chain is spent. */
+const FALL_THROUGH_CHAIN = "eight:latest";
+
+/**
+ * The hop after a failure (#179). Returns `current` when nothing is left. `down` are the
+ * entries that already failed this turn.
+ *
+ * 1. The asked model's own chain, through resolve() (policy, allowlist, hosted opt-in, keys),
+ *    as on main, but resolved on the ASKED model only, never on a model a later step chose.
+ *    A hosted hop is taken only when that chain names it; resolve()'s "no chain, try
+ *    openrouter" default is never taken here, so no model goes to a provider nobody named.
+ * 2. Fall-through: the LOCAL entries of the eight:latest chain in effect (the person's
+ *    ~/.8gent/failover.json, else the built-in default), in order. Hosted entries are dropped
+ *    whatever the policy or opt-in, so a fall-through hop never leaves this machine.
+ */
+export function fallThroughHop(
+	primary: ModelFailover,
+	current: FailoverEntry,
+	asked: FailoverEntry,
+	channel: FailoverChannel,
+	down: ReadonlyArray<FailoverEntry>,
+	sessionId?: string,
+): FailoverEntry {
+	const same = (a: FailoverEntry, b: FailoverEntry) =>
+		a.model === b.model && a.provider === b.provider;
+	const spent = (e: FailoverEntry) =>
+		same(e, current) || down.some((d) => same(d, e)) || primary.isDown(e.model, e.provider);
+	const own = primary.chainFor(asked.model, channel);
+	const next = tryResolve(primary, asked, channel, sessionId);
+	const allowed = !isHostedProvider(next.provider) || own.some((e) => same(e, next));
+	if (!spent(next) && allowed) return next;
+	for (const e of primary.chainFor(FALL_THROUGH_CHAIN, channel)) {
+		if (!isHostedProvider(e.provider) && !spent(e)) return e;
+	}
+	return current;
+}
+
+export interface ProviderFailure {
+	provider: string;
+	model: string;
+	error: string;
+}
+
+/** Keys and tokens an error text may carry: never printed (#179). */
+function scrubSecrets(text: string): string {
+	return text
+		.replace(/\bBearer\s+\S+/gi, "Bearer [hidden]")
+		.replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/g, "$1[hidden]@")
+		.replace(/\b(?:sk|pk|rk|gsk|xox[abprs]|ghp|gho|ghs|AIza|eyJ)[-_A-Za-z0-9.]{8,}/g, "[hidden]")
+		.replace(
+			/(api[_-]?key|token|secret|password|authorization)(["']?\s*[:=]\s*["']?)[^\s"',;]{6,}/gi,
+			"$1$2[hidden]",
+		);
+}
+
+/** One short reason for a provider error, in plain words. Unknown errors keep their first line, scrubbed. */
+export function failureReason(error: string): string {
+	const wait = /(?:no progress for|no reply for|turn budget of)\s+(\d+)s/i.exec(error);
+	if (wait) return `timed out after ${wait[1]} seconds`;
+	if (/ECONNREFUSED|connection refused/i.test(error)) return "connection refused";
+	if (/\b429\b|rate[ -]?limit|too many requests|Provider returned error/i.test(error)) {
+		return "rate limited";
+	}
+	if (/\b40[13]\b|api key|unauthori[sz]ed|forbidden|not signed in|authentication/i.test(error)) {
+		return "not signed in";
+	}
+	if (/\b404\b|not found|not installed|no such model|unknown model/i.test(error)) {
+		return "model not found";
+	}
+	if (/timed? ?out|timeout|ETIMEDOUT/i.test(error)) return "timed out";
+	if (/ENOTFOUND|EAI_AGAIN|fetch failed|ECONNRESET|socket hang up/i.test(error)) {
+		return "could not connect";
+	}
+	const line = scrubSecrets(error).split("\n")[0].trim();
+	return line.length > 80 ? `${line.slice(0, 79)}…` : line || "failed";
+}
+
+function nextStepFor(f: ProviderFailure | undefined): string {
+	if (!f) return "run /provider to see what is set up";
+	const why = failureReason(f.error);
+	if (why === "connection refused") return `start ${f.provider}, then run /provider to check it`;
+	if (why === "not signed in") return `run /apikeys to sign in to ${f.provider}`;
+	if (why === "model not found") return `run /model to pick one ${f.provider} has`;
+	if (why === "rate limited") return `wait a minute, then send again to ${f.provider}`;
+	return `run /provider to check ${f.provider}`;
+}
+
+/** The turn's error when every provider failed: each one tried, in order, with its reason. */
+export function exhaustedMessage(i: {
+	errors: ReadonlyArray<ProviderFailure>;
+	policy: RoutingPolicy;
+	skipped: ReadonlyArray<string>;
+}): string {
+	const lines = i.errors.map((e) => `  - ${e.provider}/${e.model}: ${failureReason(e.error)}`);
+	const skipped = i.skipped.length
+		? `\nNext provider not tried, no API key: ${i.skipped.join(", ")}. Add one with /apikeys so 8gent can fail over.`
+		: "";
+	const held =
+		i.policy === "local-only"
+			? "\nNothing was sent to a cloud provider: routing policy is local-only."
+			: "";
+	return `All providers exhausted (${i.errors.length} attempted):\n${lines.join("\n") || "  (no provider errors recorded)"}${skipped}${held}\nnext: ${nextStepFor(i.errors[0])}`;
+}
+
+/** One line when a later provider answered: who, and why the first did not. */
+export function answeredLine(
+	asked: FailoverEntry,
+	answered: FailoverEntry,
+	errors: ReadonlyArray<ProviderFailure>,
+): string {
+	const first = errors[0] ?? { ...asked, error: "failed" };
+	return `${answered.provider}/${answered.model} answered. ${first.provider}/${first.model} did not: ${failureReason(first.error)}.`;
 }
 
 /**

@@ -25,6 +25,7 @@ import { resolveOllamaBaseUrl } from "../../../packages/ai/text-tool-endpoint.js
 import { dropOllamaCloudNames } from "../../../packages/core/ollama-cloud.js";
 import { answerFromLine } from "../../../packages/eight/android-setup.js";
 import { sanitizeForDisplay } from "../../../packages/eight/changelog-view.js";
+import { resolveBaseUrl as ollamaBaseUrl } from "../../../packages/eight/clients/ollama.js";
 import { killLiveShells } from "../../../packages/eight/live-shells.js";
 import { SessionManager } from "../../../packages/eight/session-manager.js";
 import { chatMessages } from "../../../packages/eight/session-messages.js";
@@ -144,6 +145,11 @@ import {
 	resolvePresetBinary,
 	runExternalAgent,
 } from "./lib/external-agent-runner.js";
+import {
+	type FirstOutputWait,
+	probeModelLoaded,
+	startFirstOutputWait,
+} from "./lib/first-output-wait.js";
 import { GoalClient } from "./lib/goal-client.js";
 import { InProcessGoalTransport } from "./lib/in-process-goal-transport.js";
 import { markIntroSeen, readSeenVersion, shouldShowIntro } from "./lib/intro-gate.js";
@@ -287,6 +293,7 @@ import {
 } from "./lib/compaction-view.js";
 import { runConsultCommand } from "./lib/consult-command.js";
 import { classifyContext, formatContextReport } from "./lib/context-view.js";
+import { SessionChanges } from "./lib/session-changes.js";
 import {
 	type ContextWindow,
 	UNKNOWN_WINDOW,
@@ -305,7 +312,7 @@ import { showStepsWhileWorking } from "./lib/folded-trace.js";
 import {
 	formatSessionTime,
 	formatTokens,
-	hudTokens,
+	hudContextTokens,
 	msUntilSessionTimeChanges,
 } from "./lib/format.js";
 import { openInHerdrPane } from "./lib/herdr-open.js";
@@ -382,6 +389,7 @@ import {
 	isAndroidEnv,
 } from "./lib/slash-commands.js";
 import { getSkillSummary, getSlashRegistry } from "./lib/slash-registry.js";
+import { STEERING_LINE, liveSteerLines } from "./lib/steer-line.js";
 import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { effectiveWindow, loadOverrides, saveOverride } from "./lib/tab-context-window.js";
 import { approvalTab, nextUnread } from "./lib/tab-lamps.js";
@@ -537,6 +545,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as pathMod from "node:path";
 import { bootTrace } from "./lib/boot-trace.js";
+import {
+	HISTORY_USAGE,
+	forgetTrashedSession,
+	formatHits,
+	parseHistoryArgs,
+	runHistorySearch,
+	withHistoryIndex,
+} from "./lib/history-search.js";
 import { createFallbackNoticeGate } from "./lib/fallback-notice-once.js";
 import {
 	type CliTabPin,
@@ -1132,6 +1148,8 @@ export function App({
 	// Core state
 	// Per-tab message storage (tab-aware logic wired after workspaceTabs hook below)
 	const tabMessagesRef = useRef<Map<string, Message[]>>(new Map());
+	// Files each tab's turns changed, for the inline diff and /diff.
+	const sessionChangesRef = useRef<Map<string, SessionChanges>>(new Map());
 	// Stable goal-loop client (one per app instance). Uses the in-process
 	// transport so /goal works without a separately-running daemon. When
 	// a real WebSocket transport ships, swap the constructor here.
@@ -1218,6 +1236,9 @@ export function App({
 	// names removed to make accidental cross-tab leaks compile-fail.
 
 	const [processingStage, setProcessingStage] = useState<ProcessingStage>("planning");
+	// #133: live "waiting for model, N s" / "loading model, N s" while a turn is silent.
+	const [waitLine, setWaitLine] = useState<string | null>(null);
+	const waitRef = useRef<FirstOutputWait | null>(null);
 	const [status, setStatus] = useState<AppStatus>("idle");
 
 	// Real-time agent progress (replaces fake simulateProcessing)
@@ -3756,6 +3777,14 @@ export function App({
 	const retriesByTabRef = useRef(new Map<string, number>());
 	const [, setRoutedTick] = useState(0);
 	const getTabAgent = perTabAgents.getAgent;
+	const changesFor = (tabId: string): SessionChanges => {
+		let c = sessionChangesRef.current.get(tabId);
+		if (!c) {
+			c = new SessionChanges(() => getTabAgent(tabId)?.getWorkingDirectory() ?? process.cwd());
+			sessionChangesRef.current.set(tabId, c);
+		}
+		return c;
+	};
 	const buildEventsForTab = useCallback(
 		(tabId: string, tabTitle: string): AgentEventCallbacks => ({
 			onRetry: (event) => {
@@ -3815,6 +3844,11 @@ export function App({
 			},
 			onToolStart: (event: AgentToolStartEvent) => {
 				const isActive = tabId === activeTabId;
+				changesFor(tabId).begin(
+					event.toolCallId,
+					event.toolName,
+					event.args as Record<string, unknown> | undefined,
+				);
 				// update_plan carries the agent's own step statuses: the only
 				// thing that may tick, fail or mark the current plan step.
 				// A step whose box in the project's plan file is still open is
@@ -3954,6 +3988,16 @@ export function App({
 					toolSuccess: !isRealFailure,
 					toolTrail: toTrailEntry(event),
 				});
+				// The change itself, right under the "Edited" row (break: no diff after an edit).
+				const inlineDiff = changesFor(tabId).finish(event.toolCallId, !isRealFailure);
+				if (inlineDiff) {
+					appendToTab(tabId, {
+						id: `tool-diff-${event.toolCallId}`,
+						role: "system" as const,
+						content: inlineDiff,
+						timestamp: new Date(),
+					});
+				}
 			},
 			onStall: ({ silentSeconds, model }) => {
 				// Say which model is quiet, once per quiet spell (break 12).
@@ -5366,6 +5410,9 @@ export function App({
 								setMessages((prev) => settleSetupTranscript(prev));
 							}
 						}
+					} else {
+						// Not in setup: say so, so the command is never a silent no-op.
+						addSystemMessage("Nothing to skip. Setup is not running.");
 					}
 					break;
 
@@ -5598,6 +5645,31 @@ export function App({
 
 				case "history": {
 					historyPickDaemonRef.current = false;
+					const hist = parseHistoryArgs(args);
+					if (hist.kind === "usage") {
+						addSystemMessage(HISTORY_USAGE);
+						break;
+					}
+					if (hist.kind === "open") {
+						const target = sessionMgr.resume(hist.id);
+						if (!target) addSystemMessage(`Session "${hist.id}" not found. /history search finds them.`);
+						else openStoredSession(target.id);
+						break;
+					}
+					if (hist.kind === "search") {
+						try {
+							// Same local memory file as the agent's global store; nothing leaves the device.
+							addSystemMessage(
+								formatHits(
+									hist.query,
+									withHistoryIndex((db) => runHistorySearch(db, sessionMgr, hist.query)),
+								),
+							);
+						} catch (err) {
+							addSystemMessage(`History search failed: ${err instanceof Error ? err.message : String(err)}`);
+						}
+						break;
+					}
 					// Show local session history screen
 					const localSessions = sessionMgr.list(50);
 					if (localSessions.length === 0) {
@@ -5778,6 +5850,11 @@ export function App({
 							},
 						),
 					);
+					break;
+
+				case "diff":
+					// The session's file changes against where each file started. Local, read-only.
+					addSystemMessage(changesFor(activeTabId).report());
 					break;
 
 				case "stack":
@@ -7889,6 +7966,28 @@ export function App({
 		],
 	);
 
+	// #133: count the silent seconds of a turn; any step or tool restarts the count.
+	useEffect(() => {
+		if (!isProcessing) return;
+		const wait = startFirstOutputWait({
+			model: currentModel,
+			onLine: setWaitLine,
+			probe:
+				currentProvider === "ollama"
+					? () => probeModelLoaded(ollamaBaseUrl(), currentModel)
+					: undefined,
+		});
+		waitRef.current = wait;
+		return () => {
+			wait.stop();
+			waitRef.current = null;
+		};
+	}, [isProcessing, currentModel, currentProvider]);
+	useEffect(() => {
+		// Counters reset to zero at turn start; that is not progress.
+		if (stepCount > 0 || toolCount > 0 || activeTool) waitRef.current?.touch();
+	}, [stepCount, toolCount, activeTool]);
+
 	// Reset agent progress for a new request
 	const resetAgentProgress = useCallback(() => {
 		setActiveTool(null);
@@ -8246,7 +8345,7 @@ export function App({
 						pending.push(bubbleContent);
 						pendingSteersRef.current.set(tabId, pending);
 					}
-					addSystemMessage("Steering: it reaches the model after the current tool call.");
+					addSystemMessage(STEERING_LINE);
 					return;
 				}
 			}
@@ -8862,6 +8961,11 @@ export function App({
 						}}
 						onDelete={(id) => {
 							if (trashSession(id)) {
+								try {
+									forgetTrashedSession(id);
+								} catch {
+									// the next /history search prunes it from the index anyway
+								}
 								if (id === activeSessionId) setActiveSessionId(null);
 								addSystemMessage(`Session ${id} moved to the sessions trash folder.`);
 							}
@@ -9177,6 +9281,7 @@ export function App({
 							<Box flexShrink={0}>
 								<ActivityMonitor
 									activeTool={activeTool}
+									waitLine={waitLine}
 									stepCount={stepCount}
 									toolCount={toolCount}
 									processingStage={processingStage}
@@ -9245,7 +9350,7 @@ export function App({
 	// is held in useState (line 686) so the value is captured once at
 	// mount and never persisted across restarts.
 	const sessionTime = formatSessionTime(Date.now() - startTime.getTime());
-	const tokenStr = hudTokens(totalTokens);
+	const tokenStr = hudContextTokens(contextUsed);
 	const micOn =
 		Boolean(voice?.isAvailable) && (voice?.state === "recording" || voiceChat?.isActive);
 	const isApprovalPending = approvalPending !== null;
@@ -9443,7 +9548,7 @@ export function App({
 							>
 								{tabBody ?? (
 									<MessageList
-										messages={visibleMessages(messages, showThinking)}
+										messages={visibleMessages(liveSteerLines(messages, isProcessing), showThinking)}
 										turnRunning={isProcessing}
 										foldTrace={!stepsShown}
 										traceOpen={traceOpen}
