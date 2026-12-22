@@ -1,0 +1,58 @@
+---
+description: Cite or do not claim. Applies to every factual statement about this codebase.
+alwaysApply: true
+---
+
+# 8GM — cite, or do not claim
+
+This rule is the elephant's first mandate, made session-wide.
+
+**A factual claim about this codebase carries the file, the line, and the
+command that showed it.** A claim you cannot cite is a **question**, and you
+mark it as one.
+
+## What this costs and what it buys
+
+The most expensive sentence in a specification is the one nobody checked.
+`bun run typecheck` was cited as evidence for edits in a directory
+`tsconfig.json` does not include — the number was identical before and after
+because it read a different set of files. A "343-line diff" was asserted with
+no command behind it; the files were byte-identical.
+
+Both failures are the same failure: **treating the presence of a thing as
+evidence that it works.**
+
+## How to cite
+
+```
+The runner's registration secret lives in `<path>` — `ls -l` shows mode 600.
+```
+
+The claim, the artefact, and the command. A claim about behaviour cites the
+command's output. A claim about a file cites the file and the line.
+
+## The measured record
+
+Before you lean on anything this project has already established, read the
+record — and read the commit each verdict judged:
+
+```bash
+node scripts/control-evidence.mjs --check
+node scripts/check-loop-liveness.mjs
+```
+
+A verdict of `fail` is a fact to work around or fix. A verdict of `stale`
+describes older code than the tree holds, so **you may not lean on it**.
+
+## When you cannot cite
+
+Say so, and say what would settle it. "I could not determine whether the
+runner blocks the socket" is a useful sentence. "The runner blocks the socket"
+is not — it is a guess wearing a fact's clothes.
+
+## The boundary
+
+This rule does not make the repository's own code trusted. A malicious commit
+can still write a false verdict. What it removes is the escalation: from "a bad
+dependency in a test suite" to "the factory's keys and the forge's runner
+secrets".

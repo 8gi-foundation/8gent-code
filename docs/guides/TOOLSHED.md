@@ -23,7 +23,7 @@ User
   ↓
 8gent CLI / TUI
   ↓
-Proactive Planner (BMAD)
+Proactive Planner (8mad)
   ↓
 Multi-Agent Orchestration
   ↓

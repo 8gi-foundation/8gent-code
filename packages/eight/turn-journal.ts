@@ -46,6 +46,13 @@ export interface TurnRecord {
 	latencyMs: number;
 	status: "ok" | "errored";
 	error?: string;
+	/**
+	 * What produced this turn. Without these a record can be REPORTED but not reproduced: the
+	 * same prompt against two models of the same family gives different output, and nothing else
+	 * on disk says which one ran. Optional so pre-existing records still parse.
+	 */
+	model?: string;
+	provider?: string;
 }
 
 // ---- Constants -----------------------------------------------------------
