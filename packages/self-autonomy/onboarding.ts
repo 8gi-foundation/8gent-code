@@ -143,6 +143,7 @@ export type OnboardingStep =
 
 export type ProviderCheckId = "ollama" | "lmstudio" | "apfel";
 
+// local-first-gate: optin these are provider install hints, shown when a provider check fails and the person is setting that provider up
 const OLLAMA_PULL = `\`ollama pull ${OLLAMA_RECOMMENDED.pull}\` (${OLLAMA_RECOMMENDED.size})`;
 const LMSTUDIO_LOAD = `load \`${LMSTUDIO_RECOMMENDED.model}\` (${LMSTUDIO_RECOMMENDED.size})`;
 
@@ -154,6 +155,7 @@ export const PROVIDER_INSTALL_HINTS: Record<ProviderCheckId, string> = {
 	ollama: `Ollama is optional: /provider llama-server uses a local llama.cpp server instead. Already use Ollama (${OLLAMA_RECOMMENDED.site})? Start it yourself, then ${OLLAMA_PULL}.`,
 	lmstudio: `Install: ${LMSTUDIO_RECOMMENDED.site}. Open it, ${LMSTUDIO_LOAD}, click Start Server (port 1234).`,
 	// 11435: where the health probe and the settings default look (provider-health.ts).
+	// local-first-gate: optin a provider install hint, shown only when the person is setting that provider up
 	apfel: "Install: `brew install arthur-ficial/tap/apfel`. Run: `apfel --serve --port 11435`.",
 };
 
@@ -1343,68 +1345,6 @@ export class OnboardingManager {
 		this.user.preferences = { ...this.user.preferences, ...updates };
 		this.user.understanding.lastUpdated = new Date().toISOString();
 		this.saveUserConfig();
-	}
-
-	/**
-	 * Install KittenTTS - pip install + warm up the model.
-	 * Called after user opts in during onboarding.
-	 * Returns true if installation succeeded.
-	 */
-	async installKittenTTS(onProgress?: (message: string) => void): Promise<boolean> {
-		onProgress?.("Checking Python...");
-
-		// Verify python3 is available
-		try {
-			await execAsync("python3 --version 2>/dev/null");
-		} catch {
-			onProgress?.("Python 3 not found. Install Python first: https://python.org");
-			return false;
-		}
-
-		// Check if already installed
-		try {
-			await execAsync('python3 -c "import kittentts" 2>/dev/null');
-			onProgress?.("KittenTTS already installed.");
-		} catch {
-			// Install kittentts
-			onProgress?.("Installing KittenTTS (this may take a minute)...");
-			try {
-				await execAsync("python3 -m pip install --quiet kittentts 2>&1", {
-					timeout: 120_000,
-				});
-				onProgress?.("KittenTTS installed.");
-			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
-				onProgress?.(`Install failed: ${msg}`);
-				return false;
-			}
-		}
-
-		// Warm up the model (downloads on first use)
-		onProgress?.("Downloading voice model (first time only)...");
-		try {
-			await execAsync(
-				"python3 -c \"from kittentts import KittenTTS; m = KittenTTS('KittenML/kitten-tts-nano-0.8'); m.generate_to_file('Hello, I am ready.', '/tmp/kitten-warmup.wav', voice='Bruno')\" 2>&1",
-				{ timeout: 120_000 },
-			);
-			// Clean up warmup file
-			try {
-				await execAsync("rm /tmp/kitten-warmup.wav 2>/dev/null");
-			} catch {}
-			onProgress?.("Voice model ready.");
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			onProgress?.(`Model download failed: ${msg}. Voice will download on first use.`);
-			// Not a hard failure - model will download on first actual use
-		}
-
-		// Update config
-		this.user.preferences.voice.engine = "kitten" as any;
-		if (!this.user.preferences.voice.voiceId) {
-			this.user.preferences.voice.voiceId = "Bruno";
-		}
-		this.saveUserConfig();
-		return true;
 	}
 
 	/**

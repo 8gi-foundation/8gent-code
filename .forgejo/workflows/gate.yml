@@ -1,0 +1,76 @@
+name: gate
+
+# The PR gate for main, on the host that owns main.
+#
+# Why this file exists and not .github/workflows/ci.yml: this instance is
+# Forgejo 17.0.0+gitea-1.22.0 and schedules .forgejo/workflows. It does not
+# read .github/workflows, which is why no commit in this repository had ever
+# carried a status check (commit statuses on 8bf3531a and 1f7c8051: 0), and
+# why branch protection had nothing it could require.
+#
+# ci.yml still runs on GitHub. This is the same blocking check, run here:
+# the three type-check scopes and the four repo gates, which are the steps
+# ci.yml treats as fatal.
+#
+# Runner contract, taken from .forgejo/workflows/secstack.yml on 8gi-ops - the
+# only workflow this runner has actually executed (runs 965/969):
+#   - runs-on: ci-x64   (host executor, never the Mac)
+#   - run: steps only, no `uses:`
+#   - checkout is a token fetch, not actions/checkout
+# Bun is pinned to 1.4.3 to match .github/workflows/ci.yml.
+#
+# A push to main runs it too, so a red main is reported instead of waiting for
+# someone to run CI by hand.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ci-x64
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        run: |
+          set -eu
+          git init -q .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: token ${{ github.token }}" \
+            git fetch -q --no-tags origin "${{ github.sha }}"
+          git checkout -q --detach "${{ github.sha }}"
+          git log --oneline -1
+
+      - name: Type-check and gates
+        run: |
+          set -eu
+          need=1.4.3
+          have=""
+          if command -v bun >/dev/null 2>&1; then have=$(bun --version 2>/dev/null || true); fi
+          if [ "$have" != "$need" ]; then
+            curl -fsSL https://bun.sh/install | bash -s "bun-v${need}"
+            export PATH="$HOME/.bun/bin:$PATH"
+          fi
+          got=$(bun --version)
+          echo "bun ${got} (required ${need})"
+          [ "$got" = "$need" ] || { echo "FAIL: bun ${got}, the gate runs on ${need}"; exit 1; }
+
+          # --ignore-scripts: postinstall is a greeting plus a macOS-only bridge
+          # that skips in CI. It writes nothing the type-check reads.
+          bun install --frozen-lockfile --ignore-scripts
+
+          bun run typecheck
+          bun run typecheck:tui
+          bun run check:harness
+          bun run check:test-doctrine
+          bun run check:mock-teardown
+          bun run check:coupling
+          bun run check:refine-harness

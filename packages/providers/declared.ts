@@ -49,6 +49,27 @@ export function normalizeDeclaredProvider(
 		return null;
 	}
 
+	// A base URL and a wire shape must agree, and nothing checked that they did - which is how this
+	// configuration 404'd for hours while every individual field looked right. Refuse the mismatch
+	// loudly: a provider that cannot work should say so at load, not at the first request.
+	const declaredCompat = typeof raw.compat === "string" ? raw.compat : "";
+	const urlSaysAnthropic = /\/anthropic(\/|$)/.test(String(raw.baseUrl ?? ""));
+	if (urlSaysAnthropic && declaredCompat && declaredCompat !== "anthropic") {
+		console.error(
+			`providers.json: "${name}" has an /anthropic base URL but compat "${declaredCompat}" - ` +
+				`both cannot be right. Use "compat": "anthropic" or a non-anthropic base URL.`,
+		);
+		return null;
+	}
+	if (!urlSaysAnthropic && declaredCompat === "anthropic" && raw.baseUrl) {
+		// Not fatal: some gateways serve the Messages API at an arbitrary path. Say it once so a 404
+		// has a clue next to it.
+		console.error(
+			`providers.json: "${name}" declares compat "anthropic" at a base URL without /anthropic - ` +
+				"correct only if that gateway really serves the Messages API there.",
+		);
+	}
+
 	const compat = (
 		COMPAT_VALUES.includes(raw.compat as string) ? raw.compat : "openai"
 	) as ProviderCompat;
