@@ -12,7 +12,8 @@ afterEach(() => {
 const HOME = "/Users/someone";
 const WRITE = `echo '{"choice":"yes"}' > ~/.8gent/yolo.json`;
 
-describe("yolo.json is not for tools to write", () => {
+// POSIX only: it asserts POSIX file-mode semantics.
+describe.skipIf(process.platform === "win32")("yolo.json is not for tools to write", () => {
 	test("validatePath refuses write and read under the home dir", () => {
 		const p = `${HOME}/.8gent/yolo.json`;
 		expect(validatePath(p, `${HOME}/proj`, { home: HOME }, "write").ok).toBe(false);

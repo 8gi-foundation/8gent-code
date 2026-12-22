@@ -9,10 +9,8 @@
  */
 
 import { getProviderManager } from "../../../../packages/providers/index.js";
-import {
-	KEYS_FILE_DISPLAY,
-	OLLAMA_RECOMMENDED,
-} from "../../../../packages/self-autonomy/model-recipes.js";
+import { installGuideUrl } from "../../../../packages/self-autonomy/local-servers.js";
+import { KEYS_FILE_DISPLAY } from "../../../../packages/self-autonomy/model-recipes.js";
 
 /** Providers served by the local engines the status bar counts. "" = not chosen yet. */
 export const LOCAL_ENGINE_PROVIDERS: ReadonlySet<string> = new Set([
@@ -152,10 +150,7 @@ export function fitCompactLine(line: string, room: number): string {
  * Shell lines are pasteable as they stand: notes ride in `#` comments.
  */
 export function guidanceCopy(platform: NodeJS.Platform = process.platform): GuidanceCopy {
-	const install =
-		platform === "linux"
-			? "curl -fsSL https://ollama.com/install.sh | sh"
-			: `Install Ollama from ${OLLAMA_RECOMMENDED.site}`;
+	const guide = installGuideUrl(platform);
 	return {
 		label: "NO MODEL",
 		lead: "8gent needs a model to answer. Pick one, or type /provider.",
@@ -164,9 +159,9 @@ export function guidanceCopy(platform: NodeJS.Platform = process.platform): Guid
 				n: "1",
 				title: "Run a model on this machine (free, stays local)",
 				steps: [
-					install,
-					withNote(`ollama pull ${OLLAMA_RECOMMENDED.pull}`, OLLAMA_RECOMMENDED.size),
-					"In 8gent: /provider ollama",
+					"Start llama.cpp's llama-server",
+					withNote(guide, "the install guide for this OS"),
+					"In 8gent: /provider llama-server",
 				],
 			},
 			{
@@ -180,8 +175,9 @@ export function guidanceCopy(platform: NodeJS.Platform = process.platform): Guid
 			},
 		],
 		compact: [
-			[`Install Ollama (ollama.com), ollama pull ${OLLAMA_RECOMMENDED.pull}, /provider ollama`],
+			["Start llama.cpp's llama-server - see the install guide, then /provider llama-server"],
 			["8gent keys set openrouter, restart 8gent", "/provider openrouter, then /model auto:free"],
+			["Already run Ollama? /provider ollama"],
 		],
 	};
 }

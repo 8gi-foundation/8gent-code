@@ -118,6 +118,25 @@ export interface LockOptions {
 }
 
 /**
+ * Release a lock, but only if this process holds it.
+ *
+ * The pid check is the point: a lock whose owner is a different live process is
+ * left alone, and a lock file that has already been taken over is not deleted by
+ * whoever happens to be running now. Exported so more than one caller can take
+ * and release the same primitive - the work queue and the factory's claim lock
+ * both need it, and a second copy of this rule is a second thing to get wrong.
+ */
+export function releaseLock(lockPath: string, owner: number = process.pid): boolean {
+	try {
+		if (readFileSync(lockPath, "utf8").trim() === String(owner)) {
+			unlinkSync(lockPath);
+			return true;
+		}
+	} catch {}
+	return false;
+}
+
+/**
  * Take `lockPath` for one writer. Throws when a live process holds it.
  *
  * Stale takeover is a rename, not an unlink: a taker moves the lock to a name only
@@ -329,10 +348,6 @@ export class WorkQueue {
 	}
 
 	private releaseLock(): void {
-		try {
-			if (readFileSync(this.lockPath, "utf8").trim() === String(process.pid)) {
-				unlinkSync(this.lockPath);
-			}
-		} catch {}
+		releaseLock(this.lockPath);
 	}
 }
