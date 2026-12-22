@@ -205,7 +205,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(p.agents.length > 0 ? 2 + p.agents.length : 0) +
 		(p.bodyParts ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -337,12 +337,21 @@ function bar(percent: number, width = 12): string {
 	return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
+/**
+ * The only 8GENTS row a quiet session has is the idle main session. The
+ * header already names it, so the section leaves the panel until a
+ * sub-8gent exists or the main session is working.
+ */
+export function isQuietMainOnly(agents: ReadonlyArray<AgentRow>): boolean {
+	return agents.length === 1 && agents[0]?.name === "main" && agents[0]?.state === "idle";
+}
+
 export function ActivityRail({
 	tasks,
 	tools,
 	providers,
 	memory,
-	agents,
+	agents: allAgents,
 	isProcessing = false,
 	activeTool = null,
 	toolsCompleted,
@@ -350,6 +359,7 @@ export function ActivityRail({
 	height,
 	loopRows,
 }: ActivityRailProps) {
+	const agents = isQuietMainOnly(allAgents) ? [] : allAgents;
 	return (
 		<Box
 			width={34}
@@ -464,15 +474,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{agents.length > 0 ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyParts ? (
 				<RailSection title="BODY">

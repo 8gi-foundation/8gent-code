@@ -300,6 +300,28 @@ describe("ActivityRail", () => {
 		}
 	});
 
+	test("8GENTS leaves the panel while the only row is the idle main session, and shows once a sub-8gent runs", () => {
+		const titles = (props: ActivityRailProps) =>
+			flatten(expand(render(props)))
+				.filter((el) => el.type === Text)
+				.map((el) => React.Children.toArray(el.props.children as React.ReactNode).join(""));
+		const idleMain = titles({ ...baseProps, agents: [{ name: "main", state: "idle" }] });
+		expect(idleMain).not.toContain("8GENTS");
+		expect(idleMain.some((s) => s.includes("main"))).toBe(false);
+		const none = titles({ ...baseProps, agents: [] });
+		expect(none).not.toContain("8GENTS");
+		const busyMain = titles({ ...baseProps, agents: [{ name: "main", state: "active" }] });
+		expect(busyMain).toContain("8GENTS");
+		const sub = titles({
+			...baseProps,
+			agents: [
+				{ name: "main", state: "idle" },
+				{ name: "Research", state: "idle" },
+			],
+		});
+		expect(sub).toContain("8GENTS");
+	});
+
 	test("snapshot of full rail is stable", () => {
 		const rendered = render(baseProps);
 		const top = rendered.props as {
