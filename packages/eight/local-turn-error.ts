@@ -62,6 +62,7 @@ export function classifyLocalTurnError(err: unknown): LocalTurnFailureKind {
 export const LOCAL_TURN_FAILED_PREFIX = "The local model turn could not complete: ";
 export const LOCAL_TURN_ENDPOINT_PREFIX = "The local model endpoint (";
 export const LOCAL_TURN_MODEL_PREFIX = "The local model (";
+export const LOCAL_TURN_SLOW_PREFIX = "The local model took too long to answer";
 
 /** Why a headless turn failed, as `8gent run` reports it (#3899). */
 export type TurnFailureReason =
@@ -113,6 +114,14 @@ export function describeLocalTurnFailure(
 		// The no-progress gap fired (#3657): the model stopped sending bytes,
 		// which is a stall or a very long prefill, not a slow answer. Name the
 		// knob that moves THIS limit; raising the wall clock would not help.
+		if (err instanceof TurnTimeoutError && err.kind === "first-output") {
+			return {
+				kind,
+				// Plain words (#138): no setting name, endpoint address or milliseconds.
+				message: `${LOCAL_TURN_SLOW_PREFIX}: it sent nothing for ${seconds} seconds, so the turn was stopped. Press Esc and send again, or pick a smaller model with /model.`,
+				reason: `timeout: no first output for ${seconds} seconds`,
+			};
+		}
 		if (err instanceof TurnTimeoutError && err.kind === "idle") {
 			const hint =
 				"A model that is still thinking keeps sending tokens; silence this long usually means a stalled request or a very long prompt prefill. " +
@@ -160,7 +169,8 @@ export function isLocalTurnFailureReply(text: string): boolean {
 	return (
 		t.startsWith(LOCAL_TURN_FAILED_PREFIX) ||
 		t.startsWith(LOCAL_TURN_ENDPOINT_PREFIX) ||
-		(t.startsWith(LOCAL_TURN_MODEL_PREFIX) && t.includes("so the turn was stopped."))
+		((t.startsWith(LOCAL_TURN_MODEL_PREFIX) || t.startsWith(LOCAL_TURN_SLOW_PREFIX)) &&
+			t.includes("so the turn was stopped."))
 	);
 }
 
