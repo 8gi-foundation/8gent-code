@@ -465,13 +465,17 @@ export function ActivityRail({
 			) : null}
 
 			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
+				{agents.length === 0 ? (
+					<NamedRow name="no 8gents running" color={t.textTertiary} />
+				) : (
+					agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))
+				)}
 			</RailSection>
 
 			{bodyParts ? (
