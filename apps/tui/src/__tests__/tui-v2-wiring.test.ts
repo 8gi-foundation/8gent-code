@@ -193,11 +193,13 @@ describe("gitView (audit #10: header and rail must agree)", () => {
 		expect(r("no-repo")).toEqual({ branch: "", sync: "", noRepo: true });
 	});
 
-	test("in a repo: the branch and a short note that never repeats it", () => {
-		expect(r("up-to-date", "main")).toEqual({ branch: "main", sync: "in sync", noRepo: false });
+	test("in a repo: the branch, and a sync note only when a push or pull is due", () => {
+		// In sync is the quiet default: the branch alone, no "in sync" repeated on every frame.
+		expect(r("up-to-date", "main")).toEqual({ branch: "main", sync: "", noRepo: false });
 		expect(r("ahead", "feat/x", 3)).toMatchObject({ branch: "feat/x", sync: "3 ahead" });
 		expect(r("behind", "main", 0, 2)).toMatchObject({ sync: "2 behind" });
-		expect(r("no-upstream", "wip")).toMatchObject({ branch: "wip", sync: "no upstream" });
+		// A local-only branch is the normal state of work in progress: name the branch, say nothing more.
+		expect(r("no-upstream", "wip")).toEqual({ branch: "wip", sync: "", noRepo: false });
 		expect(r("detached", "HEAD")).toMatchObject({ branch: "HEAD", sync: "detached" });
 	});
 });

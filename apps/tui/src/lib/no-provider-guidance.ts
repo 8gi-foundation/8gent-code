@@ -9,9 +9,9 @@
  */
 
 import { getProviderManager } from "../../../../packages/providers/index.js";
+import { installGuideUrl } from "../../../../packages/self-autonomy/local-servers.js";
 import {
 	KEYS_FILE_DISPLAY,
-	OLLAMA_RECOMMENDED,
 	PHONE_LLAMA_RECOMMENDED,
 } from "../../../../packages/self-autonomy/model-recipes.js";
 import { isAndroidHost } from "../../../../packages/voice/termux.js";
@@ -158,10 +158,7 @@ export function guidanceCopy(
 	env: Record<string, string | undefined> = process.env,
 ): GuidanceCopy {
 	if (isAndroidHost(platform, env)) return phoneGuidanceCopy();
-	const install =
-		platform === "linux"
-			? "curl -fsSL https://ollama.com/install.sh | sh"
-			: `Install Ollama from ${OLLAMA_RECOMMENDED.site}`;
+	const guide = installGuideUrl(platform);
 	return {
 		label: "NO MODEL",
 		lead: "8gent needs a model to answer. Pick one, or type /provider.",
@@ -170,9 +167,9 @@ export function guidanceCopy(
 				n: "1",
 				title: "Run a model on this machine (free, stays local)",
 				steps: [
-					install,
-					withNote(`ollama pull ${OLLAMA_RECOMMENDED.pull}`, OLLAMA_RECOMMENDED.size),
-					"In 8gent: /provider ollama",
+					"Start llama.cpp's llama-server",
+					withNote(guide, "the install guide for this OS"),
+					"In 8gent: /provider llama-server",
 				],
 			},
 			{
@@ -186,8 +183,9 @@ export function guidanceCopy(
 			},
 		],
 		compact: [
-			[`Install Ollama (ollama.com), ollama pull ${OLLAMA_RECOMMENDED.pull}, /provider ollama`],
+			["Start llama.cpp's llama-server - see the install guide, then /provider llama-server"],
 			["8gent keys set openrouter, restart 8gent", "/provider openrouter, then /model auto:free"],
+			["Already run Ollama? /provider ollama"],
 		],
 	};
 }

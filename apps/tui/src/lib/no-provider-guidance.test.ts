@@ -104,7 +104,9 @@ describe("guidanceText at a narrow width", () => {
 			40,
 		);
 		for (const row of text.split("\n")) {
-			expect(row.length <= 40 || !row.includes(" ")).toBe(true);
+			// A row longer than the width must be a single unbreakable word - a URL -
+			// and not prose that failed to wrap. The indent is not part of the word.
+			expect(row.trim().length <= 40 || !row.trim().includes(" ")).toBe(true);
 		}
 		const flush = text.split("\n").filter((r) => !/^( |NO MODEL|Ollama at|\d\. )/.test(r));
 		expect(flush).toEqual([]);

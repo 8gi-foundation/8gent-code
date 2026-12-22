@@ -1,0 +1,28 @@
+{
+	"name": "@8gent/registry",
+	"version": "0.18.0",
+	"private": true,
+	"type": "module",
+	"description": "SQLite-backed registry for design primitives, components, and patterns",
+	"main": "index.ts",
+	"types": "index.ts",
+	"exports": {
+		".": {
+			"import": "./index.ts",
+			"types": "./index.ts"
+		},
+		"./installed-apps": {
+			"import": "./installed-apps.ts",
+			"types": "./installed-apps.ts"
+		}
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"better-sqlite3": "^12.8.0"
+	},
+	"devDependencies": {
+		"typescript": "^5.3.0"
+	}
+}

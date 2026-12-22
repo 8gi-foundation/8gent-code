@@ -11,12 +11,18 @@ import { resolveHome } from "../core/home";
 
 // ── Types ────────────────────────────────────────────────────────
 
+/** The two revisions 8gent speaks. Named as the specification names them. */
+export type MCPProtocol = "2024-11-05" | "2026-07-28";
+export const MCP_PROTOCOLS: readonly MCPProtocol[] = ["2024-11-05", "2026-07-28"];
+
 export interface StdioServerConfig {
 	type: "stdio";
 	name: string;
 	command: string;
 	args?: string[];
 	env?: Record<string, string>;
+	/** Pin the revision for this server instead of probing. Optional: absent means "decide". */
+	protocol?: MCPProtocol;
 }
 
 export interface SSEServerConfig {
@@ -24,6 +30,8 @@ export interface SSEServerConfig {
 	name: string;
 	url: string;
 	headers?: Record<string, string>;
+	/** Pin the revision for this server instead of probing. Optional: absent means "decide". */
+	protocol?: MCPProtocol;
 }
 
 export type ServerConfig = StdioServerConfig | SSEServerConfig;
@@ -37,6 +45,7 @@ export interface MCPConfigFile {
 			env?: Record<string, string>;
 			url?: string;
 			headers?: Record<string, string>;
+			protocol?: string;
 		}
 	>;
 	// Legacy format compat
@@ -46,6 +55,7 @@ export interface MCPConfigFile {
 			command?: string;
 			args?: string[];
 			env?: Record<string, string>;
+			protocol?: string;
 		}
 	>;
 }
@@ -86,16 +96,28 @@ function parseConfig(config: MCPConfigFile): ServerConfig[] {
 			env?: Record<string, string>;
 			url?: string;
 			headers?: Record<string, string>;
+			protocol?: string;
 		}
 	> = config.servers || config.mcpServers || {};
 
 	for (const [name, entry] of Object.entries(servers)) {
+		// A typo in "protocol" must not be ignored: silently speaking the wrong revision is
+		// how a server appears broken for a reason nobody can see.
+		if (entry.protocol !== undefined && !MCP_PROTOCOLS.includes(entry.protocol as MCPProtocol)) {
+			console.error(
+				`[mcp] Server "${name}" has protocol ${JSON.stringify(entry.protocol)}; 8gent speaks ${MCP_PROTOCOLS.join(" or ")}. Ignoring the field - the revision will be decided at connect`,
+			);
+		}
+		const protocol = MCP_PROTOCOLS.includes(entry.protocol as MCPProtocol)
+			? (entry.protocol as MCPProtocol)
+			: undefined;
 		if (entry.url) {
 			results.push({
 				type: "sse",
 				name,
 				url: entry.url,
 				headers: entry.headers,
+				...(protocol ? { protocol } : {}),
 			} as SSEServerConfig);
 		} else if (entry.command) {
 			results.push({
@@ -104,6 +126,7 @@ function parseConfig(config: MCPConfigFile): ServerConfig[] {
 				command: entry.command,
 				args: entry.args,
 				env: entry.env,
+				...(protocol ? { protocol } : {}),
 			});
 		} else {
 			console.error(`[mcp] Server "${name}" needs either "command" or "url"`);

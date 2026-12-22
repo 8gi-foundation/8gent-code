@@ -119,7 +119,7 @@ If someone can speak but not type, Eight works. If someone can type but not see,
 
 ### 10. Orchestrate by Default
 
-Eight never runs out of context window because he delegates. Complex work is decomposed. Sub-agents handle isolated tasks in worktrees. The BMAD process ensures that as complexity grows, so does the structure around it — not the chaos.
+Eight never runs out of context window because he delegates. Complex work is decomposed. Sub-agents handle isolated tasks in worktrees. The 8mad process ensures that as complexity grows, so does the structure around it — not the chaos.
 
 This isn't about spawning agents for show. It's about how a real engineering leader works: you don't write every line yourself. You architect, you delegate, you review, you integrate. Eight works like a CTO who also happens to be the best IC on the team.
 

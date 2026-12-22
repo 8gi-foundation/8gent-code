@@ -19,7 +19,7 @@
  * never touches them.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { LLMClient, LLMResponse, Message } from "../eight/types.js";
 import { evaluatePolicy } from "../permissions/policy-engine.js";
@@ -40,6 +40,94 @@ function resolveOnPath(binary: string): string | null {
 		}
 	}
 	return null;
+}
+
+/**
+ * How a file on PATH has to be started.
+ *
+ * A `.cmd` or `.bat` is a script the shell runs, not a program the OS runs, so
+ * it needs the shell. Everything else is direct.
+ */
+function viaFor(file: string): "direct" | "shell" {
+	if (process.platform !== "win32") return "direct";
+	const lower = file.toLowerCase();
+	return lower.endsWith(".cmd") || lower.endsWith(".bat") ? "shell" : "direct";
+}
+
+/**
+ * The names to look for on PATH, best first.
+ *
+ * On Windows `where` lists the extensionless `#!/bin/sh` file before the
+ * `.cmd` shim, and a first-hit scan hands back a file `spawnSync` cannot
+ * execute. So the names this platform can actually run come first, and PATH
+ * order only breaks the tie within one name.
+ */
+function candidateNames(binary: string): string[] {
+	if (process.platform !== "win32") return [binary];
+	return [`${binary}.exe`, `${binary}.cmd`, `${binary}.bat`, binary];
+}
+
+/**
+ * The file on PATH that this platform can actually run.
+ *
+ * Returns the path and how it has to be started. A file that exists but is
+ * not executable is reported as not executable rather than as a binary.
+ */
+export function pickRunnable(
+	binary: string,
+): { path: string; via: "direct" | "shell" } | null {
+	if (isAbsolute(binary)) {
+		if (!existsSync(binary)) return null;
+		return { path: binary, via: viaFor(binary) };
+	}
+	const dirs = (process.env.PATH || "").split(delimiter);
+	for (const name of candidateNames(binary)) {
+		for (const dir of dirs) {
+			if (!dir) continue;
+			const candidate = join(dir, name);
+			try {
+				if (!existsSync(candidate)) continue;
+				if (process.platform !== "win32" && !isExecutable(candidate)) continue;
+				return { path: candidate, via: viaFor(candidate) };
+			} catch {
+				/* ignore */
+			}
+		}
+	}
+	return null;
+}
+
+/** Whether the file carries an execute bit. Windows has no such thing. */
+function isExecutable(file: string): boolean {
+	try {
+		accessSync(file, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Run the binary once and see whether it starts.
+ *
+ * A path that resolves is not a binary that runs. On Windows the two diverge
+ * reliably: the npm shim outlives its package, and `where` finds it happily.
+ */
+export function runVersionProbe(
+	target: { path: string; via: "direct" | "shell" },
+	timeoutMs = 5000,
+): { ok: boolean; code: number | null; stderr: string } {
+	const result = spawnSync(target.path, ["--version"], {
+		encoding: "utf-8",
+		timeout: timeoutMs,
+		stdio: ["ignore", "pipe", "pipe"],
+		shell: target.via === "shell",
+	});
+	if (result.error) {
+		return { ok: false, code: null, stderr: (result.error as Error).message };
+	}
+	const code = result.status ?? -1;
+	return { ok: code === 0, code, stderr: (result.stderr || "").trim() };
 }
 
 /**
@@ -83,6 +171,16 @@ export interface HostCliAvailability {
 	available: boolean;
 	reason?: string;
 	binary?: string;
+	/**
+	 * Why the check said what it said.
+	 *
+	 * `flag` - the opt-in is not set. `unconfigured` - no binary named.
+	 * `not-on-path` - nothing on PATH. `not-executable` - the file is there and
+	 * cannot be run. `exited` - it started and failed.
+	 */
+	reasonCode?: "flag" | "unconfigured" | "not-on-path" | "not-executable" | "exited";
+	/** How the binary has to be started: directly, or through the shell. */
+	via?: "direct" | "shell";
 }
 
 export class HostCliUnavailableError extends Error {
@@ -103,31 +201,61 @@ export class HostCliRateLimitError extends Error {
 }
 
 /**
- * Opt-in check. Env-var gate first, then binary presence. Never throws:
- * returns `{available: false}` so callers can skip this provider in the
- * failover chain cleanly.
+ * Opt-in check. Env-var gate first, then the binary, then whether the binary
+ * runs. Never throws: returns `{available: false}` so callers can skip this
+ * provider in the failover chain cleanly.
+ *
+ * The last step is the one that matters. Confirming that a path resolves is
+ * not confirming that a process starts, and on Windows the two diverge
+ * reliably: the npm shim outlives its package, `where` finds it, and the
+ * delegation fails at the spawn with an opaque exit 1.
  */
 export function checkHostCliAvailability(binary: string): HostCliAvailability {
 	if (process.env.PROVIDERS_ALLOW_HOST_CLI !== "1") {
 		return {
 			available: false,
+			reasonCode: "flag",
 			reason: "PROVIDERS_ALLOW_HOST_CLI is not set to 1 (opt-in required).",
 		};
 	}
 	if (!binary) {
 		return {
 			available: false,
+			reasonCode: "unconfigured",
 			reason: "No host CLI binary configured for this slot.",
 		};
 	}
-	const resolved = resolveOnPath(binary);
-	if (!resolved) {
+	const picked = pickRunnable(binary);
+	if (!picked) {
+		const onPath = resolveOnPath(binary);
+		if (onPath) {
+			return {
+				available: false,
+				reasonCode: "not-executable",
+				binary: onPath,
+				reason: `\`${onPath}\` is on PATH but is not executable by this platform.`,
+			};
+		}
 		return {
 			available: false,
+			reasonCode: "not-on-path",
 			reason: `\`${binary}\` not found on PATH. Install the host CLI and authenticate it first.`,
 		};
 	}
-	return { available: true, binary: resolved };
+	const probe = runVersionProbe(picked);
+	if (!probe.ok) {
+		const firstLine = probe.stderr.split("\n")[0]?.trim();
+		return {
+			available: false,
+			reasonCode: "exited",
+			binary: picked.path,
+			via: picked.via,
+			reason:
+				`\`${picked.path}\` did not start: \`${binary} --version\` exited ${probe.code ?? "?"}` +
+				`${firstLine ? ` - ${firstLine}` : ""}. A path that resolves is not a binary that runs.`,
+		};
+	}
+	return { available: true, binary: picked.path, via: picked.via };
 }
 
 function flatten(content: Message["content"]): string {
@@ -205,6 +333,8 @@ export class HostCliClient implements LLMClient {
 			encoding: "utf-8",
 			timeout: this.timeoutMs,
 			stdio: ["ignore", "pipe", "pipe"],
+			// A `.cmd` is a script the shell runs; the OS cannot start it.
+			shell: avail.via === "shell",
 		});
 
 		if (result.error) {
