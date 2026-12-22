@@ -19,6 +19,7 @@ import {
 	type ProviderState,
 	type ToolState,
 	providerDisplay,
+	showAgentRows,
 	taskLabelLines,
 } from "../ActivityRail";
 
@@ -139,6 +140,28 @@ describe("ActivityRail", () => {
 			});
 			expect(rendered).toBeDefined();
 		}
+	});
+
+	test("the 8GENTS section is hidden when the only row is the idle default session", () => {
+		expect(showAgentRows([])).toBe(false);
+		expect(showAgentRows([{ name: "main", state: "idle" }])).toBe(false);
+		expect(showAgentRows([{ name: "main", state: "active" }])).toBe(true);
+		expect(showAgentRows([{ name: "main", state: "blocked" }])).toBe(true);
+		expect(showAgentRows([{ name: "Core", state: "idle" }])).toBe(true);
+		expect(showAgentRows([{ name: "main", state: "idle" }, { name: "Core", state: "idle" }])).toBe(
+			true,
+		);
+	});
+
+	test("the rail draws no 8GENTS heading for the idle default session alone", () => {
+		const texts = flatten(expand(render({ ...baseProps, agents: [{ name: "main", state: "idle" }] })))
+			.map((el) => el.props.children)
+			.filter((c): c is string => typeof c === "string");
+		expect(texts).not.toContain("8GENTS");
+		const withAgents = flatten(expand(render(baseProps)))
+			.map((el) => el.props.children)
+			.filter((c): c is string => typeof c === "string");
+		expect(withAgents).toContain("8GENTS");
 	});
 
 	test("each agent state renders without crashing", () => {

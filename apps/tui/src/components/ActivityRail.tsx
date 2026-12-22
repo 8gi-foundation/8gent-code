@@ -178,6 +178,18 @@ interface ActivityRailProps {
 	loopRows?: ReadonlyArray<LoopRow>;
 }
 
+/**
+ * Whether the 8GENTS section has anything to say. The idle default session
+ * ("main") is the fallback when nothing is running, so on its own it names
+ * no session and is left out, rather than reading as a git branch.
+ */
+export function showAgentRows(agents: ReadonlyArray<AgentRow>): boolean {
+	return !(
+		agents.length === 0 ||
+		(agents.length === 1 && agents[0].name === "main" && agents[0].state === "idle")
+	);
+}
+
 /** Rows of the screen the rail does not own: header, tab strip, shell frame, footer (measured at 100x32). */
 export const RAIL_CHROME_ROWS = 9;
 
@@ -205,7 +217,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(showAgentRows(p.agents) ? 2 + p.agents.length : 0) +
 		(p.bodyParts ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -464,15 +476,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{showAgentRows(agents) ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyParts ? (
 				<RailSection title="BODY">
