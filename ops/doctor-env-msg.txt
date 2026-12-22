@@ -1,0 +1,49 @@
+feat(doctor): the environment section - can this agent reach what it must act on
+
+`8gent doctor` asked whether providers answered, and never asked whether there was a
+workspace, a forge, or a tool on the path a run would use. Every wrong "the gate is fixed"
+round in this estate was a reachability failure, and not one was visible here.
+
+Four questions, each with the reason:
+
+  workspace  a git repository (or a bare one - which rev-parse reports as false)
+  forge      does the remote this workspace publishes to answer, and how
+  tools      bun, node and git on the PATH, with versions
+  optional   curl and gh - a workflow that needs one and lacks it fails silently, which
+             is how a comment step ran for weeks behind `|| true`
+
+The forge mapping is the part that took three reviews to get honest:
+
+  2xx/3xx  pass         reachable and serving, with the Forgejo version when it answers
+  401/403  unknown      reachable, NOT authorised - a token is a human decision
+  other    fail         reachable but not serving
+  no reply fail         no route at all, and the detail says "in a CI job, localhost is
+                        the container" - the sentence this estate needed four times
+
+Measured on this box: the Forgejo forge passes with its version, a GitHub origin passes
+(a non-Gitea forge must not be a red FAIL), a dead port fails with the routing sentence,
+and `gh` is reported absent without failing the doctor.
+
+Bounded everywhere: execSync 5 s per command, 3 s per fetch, so a wedged git or a
+credential helper cannot hold the doctor open.
+
+Independent review, three rounds, and all three returned VERDICT FAIL:
+
+- Round 1 found two real defects: `pass: res.ok` went green on a 200 from anything, and a
+  hardcoded `/api/v1/version` made any non-Gitea forge a red FAIL with a stop attached.
+  Both accepted and fixed. Its claim that the port was dropped was wrong - measured, the
+  port was kept - but its ssh:// case was real, and fixing that is what broke the port
+  (caught by the test written for it).
+- Round 2 found one real defect: any HTTP response counted as a pass, so a forge that
+  answers 401 and refuses the agent printed green. Accepted; that mapping is the table
+  above. Its point about unbounded execSync was also real.
+- Round 3 reported that a 401/403 was `pass: false` and would stop the doctor. That is
+  FALSE - the code says `pass: null`, it prints `?`, it does not raise the issue count,
+  and its claim about the test was wrong too. Recorded rather than argued, because a
+  review's false finding is as much a fact about the review as a real one is about the
+  code. Its other three findings were real and are fixed: an on-path binary that cannot
+  execute reported present, a bare repository reported "not a repository", and only
+  `origin` was read so a fork's `upstream` was silently skipped.
+
+15 properties, both directions, including the case round 2 said was missing: 401 and 403
+must never print green.

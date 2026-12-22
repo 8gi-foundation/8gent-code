@@ -148,7 +148,7 @@ describe("a command that outlives its leader (8SO follow-up)", () => {
 
 	test("a backgrounded grandchild with redirected output is gone after quit", async () => {
 		const file = pidFile();
-		const leader = spawnShell(`sh -c 'sleep 61 >/dev/null 2>&1 & echo $! > ${file}'`, {
+		const leader = spawnShell(`sh -c 'sleep 61 >/dev/null 2>&1 & echo $! > "${file}"'`, {
 			stdio: "ignore",
 			processGroup: true,
 		});
@@ -178,7 +178,7 @@ describe("a command that outlives its leader (8SO follow-up)", () => {
 
 	test("a double-fork daemon that stays in the group is reached", async () => {
 		const file = pidFile();
-		const leader = spawnShell(`sh -c '(sleep 62 >/dev/null 2>&1 & echo $! > ${file}) &'`, {
+		const leader = spawnShell(`sh -c '(sleep 62 >/dev/null 2>&1 & echo $! > "${file}") &'`, {
 			stdio: "ignore",
 			processGroup: true,
 		});

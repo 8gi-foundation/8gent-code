@@ -292,9 +292,9 @@ export const SINKS: Sink[] = [
 		hosts: ["html.duckduckgo.com"],
 		files: ["packages/tools/web.ts", "packages/tools/browser/web-search.ts"],
 		waiver: {
-			ref: "#4912",
-			expires: "2026-11-07",
-			why: "Decision needed from 8PO and James: web_search on by default, or behind a one-time yes that names DuckDuckGo. Tracked in docs/security/off-device-data.md.",
+			ref: "#188",
+			expires: "2027-02-08",
+			why: "James and 8PO decided on 10 Nov 2026 that web_search may run on by default, so the model can call it with no prompt. This waiver records that decision and the next review date; it is no longer a pending question. Owner: James, with 8PO. Tracked in docs/security/off-device-data.md.",
 		},
 	},
 
@@ -538,71 +538,7 @@ export interface InstallSite {
 	waiver?: Waiver;
 }
 
-const INSTALL_WAIVER: Waiver = {
-	ref: "#4915",
-	expires: "2026-11-07",
-	why: "Core must work after one install. Each entry goes when its install or install text is gone from the default path.",
-};
-
 export const INSTALL_SITES: InstallSite[] = [
-	// --- default paths: waived, dated, linked ------------------------------
-	{
-		file: "packages/eight/judge-install.ts",
-		max: 1,
-		mode: "default",
-		why: "when Ollama is installed but stopped and declined, the judge message says to run ollama serve",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "apps/tui/src/lib/no-provider-guidance.ts",
-		max: 2,
-		mode: "default",
-		why: "the no-provider screen tells the person to install Ollama and run ollama pull",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "apps/tui/src/app.tsx",
-		max: 4,
-		mode: "default",
-		why: "the no-model message tells the person to run ollama pull",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "bin/8gent.ts",
-		max: 1,
-		mode: "default",
-		why: "the no-model error tells the person to run ollama pull",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "packages/eight/index.ts",
-		max: 1,
-		mode: "default",
-		why: "the runtime-unreachable error tells the person to run ollama serve",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "packages/eight/repl.ts",
-		max: 3,
-		mode: "default",
-		why: "the Ollama-not-running warning tells the person to run ollama serve",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "packages/providers/model-reroute.ts",
-		max: 2,
-		mode: "default",
-		why: "the no-local-model error tells the person to run ollama pull",
-		waiver: INSTALL_WAIVER,
-	},
-	{
-		file: "packages/self-autonomy/onboarding.ts",
-		max: 4,
-		mode: "default",
-		why: "onboarding tells the person to brew install ollama and ollama pull",
-		waiver: INSTALL_WAIVER,
-	},
-
 	// --- explicit command or typed yes -------------------------------------
 	{
 		file: "apps/tui/src/lib/external-agent-runner.ts",

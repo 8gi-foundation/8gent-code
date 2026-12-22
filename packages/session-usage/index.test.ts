@@ -35,7 +35,12 @@ const base = (o: Partial<SessionUsageRecord> = {}): SessionUsageRecord => ({
 	...o,
 });
 
-describe("session usage", () => {
+// POSIX only: file modes 0o700 and 0o600 have no meaning on Windows.
+
+// POSIX only: file modes 0o700 and 0o600 have no meaning on Windows.
+
+// POSIX only: file modes 0o700 and 0o600 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("session usage", () => {
 	test("a record round-trips and leaves no temp file", () => {
 		const r = base();
 		const f = writeRecord(r, dir);

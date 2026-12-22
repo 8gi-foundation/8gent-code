@@ -67,7 +67,8 @@ async function gate(spec: Parameters<typeof fake>[0], timeoutMs = 1000) {
 	return judge(s.baseline, s.candidate, T);
 }
 
-describe("speed-gate verdicts", () => {
+// POSIX only: the report is written 0600, and file modes have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("speed-gate verdicts", () => {
 	test("faster and same is ACCEPT", async () => {
 		const r = await gate({
 			baseline: { ms: 100, out: yes() },
@@ -355,7 +356,7 @@ describe("speed-gate verdicts", () => {
 	});
 });
 
-describe("speed-gate CLI", () => {
+describe.skipIf(process.platform === "win32")("speed-gate CLI", () => {
 	const dirs: string[] = [];
 	afterAll(() => {
 		for (const d of dirs) rmSync(d, { recursive: true, force: true });

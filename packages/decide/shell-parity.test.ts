@@ -83,7 +83,8 @@ describe.skipIf(!hasSh)("shellWords matches sh -c (#3303)", () => {
 	test("cleanup", () => rmSync(dir, { recursive: true, force: true }));
 });
 
-describe("shellWords: comments start only at the beginning of a word (#3303)", () => {
+// POSIX only: it asserts sh -c behaviour.
+describe.skipIf(process.platform === "win32")("shellWords: comments start only at the beginning of a word (#3303)", () => {
 	test("mid-word # is an ordinary character; word-start # is a comment", () => {
 		expect(shellWords("find . -name a#b -delete")).toEqual([
 			"find",
@@ -97,7 +98,7 @@ describe("shellWords: comments start only at the beginning of a word (#3303)", (
 	});
 });
 
-describe("the #3303 bypasses are judged, not passed", () => {
+describe.skipIf(process.platform === "win32")("the #3303 bypasses are judged, not passed", () => {
 	test("find with a mid-word # before -delete: rule fires, allowlist refuses", () => {
 		const c = "find . -name a#b -delete";
 		expect(decideRules(c).rules).toContain("find_delete");
@@ -115,7 +116,7 @@ describe("the #3303 bypasses are judged, not passed", () => {
 	});
 });
 
-describe("allowlist: no-opinion on unquoted globs and brace expansion (#3303)", () => {
+describe.skipIf(process.platform === "win32")("allowlist: no-opinion on unquoted globs and brace expansion (#3303)", () => {
 	test("unquoted globs and braces go to the judge", () => {
 		for (const c of [
 			"ls *",
@@ -150,7 +151,7 @@ describe("allowlist: no-opinion on unquoted globs and brace expansion (#3303)", 
 // `>&2` duplicates an fd only when the digits end the word. `>&2foo` is a
 // redirect to the FILE `2foo` (#3299 re-review). Both parsers read `&2` and
 // left `foo` behind as an argument, so the write was invisible.
-describe("redirect: >&<digits> is an fd only at a word boundary (#3303)", () => {
+describe.skipIf(process.platform === "win32")("redirect: >&<digits> is an fd only at a word boundary (#3303)", () => {
 	const WRITES = ["ls >&2foo", "ls 2>&1foo", "echo x >&2-out.txt"];
 
 	test("the allowlist refuses a >& redirect that names a file", () => {
@@ -188,7 +189,7 @@ describe("redirect: >&<digits> is an fd only at a word boundary (#3303)", () => 
 // `# it's` opens a phantom quote that runs to the `'` in a trailing comment,
 // so line 2 vanished from the rules and the allowlist while sh ran it (#3303
 // review). The allowlist now refuses any comment, newline or CR.
-describe("comment desync: a quote inside a comment hides the next line (#3303)", () => {
+describe.skipIf(process.platform === "win32")("comment desync: a quote inside a comment hides the next line (#3303)", () => {
 	const PROBES = [
 		"ls # it's\nfind . -delete #'",
 		"ls # it's\ncat * #'",

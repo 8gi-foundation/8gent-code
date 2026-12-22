@@ -166,7 +166,12 @@ describe("record helpers", () => {
 	});
 });
 
-describe("gate writes one record per judge call", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("gate writes one record per judge call", () => {
 	test("shape, raw pYes, verdict, edges, backend/model, memo miss then hit", async () => {
 		install(256);
 		const cmd = "TODO_FILE=smoke.json bun src/cli.ts add 'UNSURE milk'";
@@ -315,7 +320,8 @@ describe("logging changes no verdict", () => {
 	});
 });
 
-describe("append path hardening", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("append path hardening", () => {
 	test("a symlink in place of the log is refused, the target is untouched, the verdict is unchanged", async () => {
 		const target = join(tempDir("sys1log-target-"), "victim.txt");
 		writeFileSync(target, "keep\n");
