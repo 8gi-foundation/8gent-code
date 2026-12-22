@@ -47,8 +47,10 @@ const PATTERNS: Array<[RegExp, string]> = [
 	[/(?<![A-Za-z0-9_])[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/g, "[REDACTED_STRIPE_KEY]"],
 	// Bearer tokens (an HTTP Authorization header pasted into text)
 	[/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi, "$1[REDACTED_BEARER_TOKEN]"],
-	// Telegram bot tokens: <digits>:<35-ish url-safe chars>, also inside a /bot<token>/ URL
-	[/\d+:[A-Za-z0-9_-]{30,}/g, "[REDACTED_BOT_TOKEN]"],
+	// Telegram bot tokens: <bot id>:<35-ish url-safe chars>, also inside a /bot<token>/ URL.
+	// The id run is anchored and capped (5 to 16 digits: ids are up to 52 bits) so a long
+	// digit run with no colon is scanned once, not once per start position (#248).
+	[/(?<!\d)\d{5,16}:[A-Za-z0-9_-]{30,}/g, "[REDACTED_BOT_TOKEN]"],
 	// .env style lines: a secret-like name (KEY, TOKEN, SECRET, PASSWORD...) with a value
 	[
 		/\b([A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)[A-Za-z0-9_]*)(\s*[=:]\s*)(?!\[REDACTED)[^\s'"]+/g,
@@ -59,8 +61,15 @@ const PATTERNS: Array<[RegExp, string]> = [
 	// so "passwordless: true" and prose like "the password field" are left alone.
 	// A quoted JSON key ("password":) is matched too, and a quoted value is redacted
 	// up to its closing quote, so "correct horse battery" does not leak its tail.
+	// Escaped JSON inside a string (\"password\":\"x\") is matched too: the value runs
+	// up to the escaped closing quote and that quote is kept (#247).
+	// Escapes are read as whole units before the closing quote is looked for, so an
+	// escaped quote inside the value never ends it early. Plain JSON: \" and \\ are units.
+	// Escaped JSON: \\ plus the next unit (\\\" is the value's own quote, \\\\ its own
+	// backslash) and \x are units, and \" is the close. Each step has one choice, so the
+	// rule stays linear.
 	[
-		/\b([A-Za-z0-9_]*pass(?:word|wd))(["']?\s*[=:]\s*)(["']?)(?!\[REDACTED)(?:(?<=")[^"\n]+|(?<=')[^'\n]+|[^\s'"]+)/gi,
+		/\b([A-Za-z0-9_]*pass(?:word|wd))((?:\\"|["'])?\s*[=:]\s*)(\\"|["']|)(?!\[REDACTED)(?:(?<=\\")(?=[^\\\n]|\\\\(?:\\[^\n]|[^\\\n])|\\[^"\\\n])[^\\\n]*(?:(?:\\\\(?:\\[^\n]|[^\\\n])|\\[^"\\\n])[^\\\n]*)*|(?<=(?<!\\)")(?=[^"\n])[^"\\\n]*(?:\\[^\n][^"\\\n]*)*|(?<=')[^'\n]+|(?!\\["'])[^\s'"]+)/gi,
 		"$1$2$3[REDACTED_SECRET]",
 	],
 	// Credentials inside a URL: scheme://user:pass@host keeps scheme and host
