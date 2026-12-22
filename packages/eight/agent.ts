@@ -271,15 +271,7 @@ import {
 import { resolveHome } from "../core/home";
 import { BRAND } from "../personality/brand.js";
 // Personality voice — the infinite gentleman
-import {
-	COMPLETION_PHRASES,
-	ERROR_PHRASES,
-	GREETINGS,
-	PERSONALITY,
-	flavorResponse,
-	voice as personalityVoice,
-	wantsBareReply,
-} from "../personality/voice.js";
+import { PERSONALITY } from "../personality/voice.js";
 import {
 	CONTEXT_NOTE_HEADER,
 	type SentSections,
@@ -972,15 +964,13 @@ export class Agent {
 			this.styleReminder = `${CONTEXT_NOTE_HEADER}\nReminder for your reply: ${communicationStyleLine(style)}`;
 		}
 
-		// Inject the 8gent personality voice into the system prompt. Fixed phrases,
-		// never a random pick: a different phrase per build changed the prompt at
+		// Inject the 8gent personality voice into the system prompt. Fixed text,
+		// and no stock phrase for the model to repeat as if it were the answer.
+		// Never a random pick: a different phrase per build changed the prompt at
 		// byte 17,318 and cost the whole prefix cache (#3222).
 		const personalityBlock = `\n\n## PERSONALITY VOICE: ${BRAND.fullName}: ${PERSONALITY.tagline}
 You are ${PERSONALITY.name}, the infinite gentleman agent coder.
 Traits: refined, witty, confident, helpful, endlessly capable.
-When greeting users, use phrases like: "${GREETINGS[0]}"
-When completing tasks, use phrases like: "${COMPLETION_PHRASES[0]}"
-When encountering errors, stay composed: "${ERROR_PHRASES[0]}"
 Maintain a tone that is sophisticated yet approachable, like a well-dressed engineer who happens to be brilliant.\n`;
 
 		// Inject orchestrator awareness into system prompt
@@ -1347,7 +1337,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	 * parser accepts come back as tool_calls), and emits the same onToolStart/onToolEnd events the native path
 	 * emits so the TUI step rail and the Pill work-surface render the calls live.
 	 * Returns the final assistant text in the exact shape Agent.chat() normally
-	 * returns (flavored prose), so app.tsx and agent-pool.ts render it unchanged.
+	 * returns (the reply text), so app.tsx and agent-pool.ts render it unchanged.
 	 */
 
 	/**
@@ -2593,10 +2583,9 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			};
 		}
 
-		// Map into the exact shape chat() normally returns: flavored prose, pushed
+		// Map into the exact shape chat() normally returns: the reply text, pushed
 		// onto the assistant history, with the post-turn bookkeeping the native
-		// path performs (session evidence summary, run log, journal). A reply the
-		// honesty gate rewrote is NOT flavored - no celebration on a failure.
+		// path performs (session evidence summary, run log, journal).
 		// A turn the circuit breaker stopped is not finished: say so, and ask,
 		// instead of passing an announced-but-untaken step off as the answer
 		// (#3409). The question also keeps the TUI from appending its generic
@@ -2609,17 +2598,6 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					.filter((p) => p.trim() !== "")
 					.join("\n\n")
 			: gated.content;
-		const flavor = personalityVoice.getFlavor("complete");
-		// Never flavor a Table reply. The officer speaking is Karen or Rishi, not
-		// 8gent, and flavorResponse staples a random COMPLETION_PHRASE ("Consider
-		// it done. Magnificently.", "As expected, excellence prevails.") onto
-		// every third reply. In a channel that reads as a fabricated completion
-		// claim - it appeared verbatim in the live corpus attached to an honest
-		// refusal, directly undercutting the sentence before it. Those taglines
-		// were previously assumed to be an emergent tic of the small local
-		// models; they are packages/personality/voice.ts, appended right here.
-		// Same for a reply carrying "[harness] Not verified" lines: the tool log
-		// contradicts part of it, so no completion tagline goes on the end.
 		// A turn the loop itself says is not done (claims contradicted by the tool
 		// log, or stopped early) is a failed turn for `8gent run`'s exit code
 		// (#3899). Structured: set from the loop's result, never from reply text.
@@ -2636,18 +2614,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				...(agentResult.unverified.length > 0 ? { unverified: agentResult.unverified } : {}),
 			};
 		}
-		const flavoredContent = fixCompletedLine(
-			gated.violated ||
-				breakerStop !== null ||
-				agentResult.unverified.length > 0 ||
-				isVerbatimScope(this.config.agentScope) ||
-				wantsBareReply(this.turnTask) ||
-				quickResult !== null
-				? content
-				: flavorResponse(content, flavor),
-		).text;
-		this.messageHistory.push({ role: "assistant", content: flavoredContent });
-		this.sessionWriter.writeAssistantContent(stepNumber, [{ type: "text", text: flavoredContent }]);
+		// The reply is exactly what the model produced (after the honesty gate): no stock line is added.
+		const replyContent = fixCompletedLine(content).text;
+		this.messageHistory.push({ role: "assistant", content: replyContent });
+		this.sessionWriter.writeAssistantContent(stepNumber, [{ type: "text", text: replyContent }]);
 
 		const durationSec = Math.round((Date.now() - chatStartTime) / 1000);
 		if (this.enableReporting) {
@@ -2691,7 +2661,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					redacted: false,
 				})),
 				modelOutput: {
-					content: flavoredContent,
+					content: replyContent,
 					// Real accumulated usage from the endpoint (zeros only when the
 					// endpoint reported none) - see #2805.
 					// From the ledger, which counts every call including out-of-band ones. The old
@@ -2711,7 +2681,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			/* journal is best-effort; never break the turn */
 		}
 
-		return flavoredContent;
+		return replyContent;
 	}
 
 	/**
@@ -4659,21 +4629,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				? emptyReplyNote(this.turnToolLedger.length, this.turnToolLedger)
 				: gatedNative.content;
 
-			// Apply personality voice flavoring to the response (never on a reply
-			// the honesty gate rewrote - no celebration on a failure).
-			const flavor = personalityVoice.getFlavor("complete");
-			// Table replies are never flavored - see the same guard on the
-			// text-tool path above for why a random COMPLETION_PHRASE in a channel
-			// reads as a fabricated completion claim.
-			const flavoredContent = fixCompletedLine(
-				gatedNative.violated ||
-					isVerbatimScope(this.config.agentScope) ||
-					wantsBareReply(this.turnTask)
-					? content
-					: flavorResponse(content, flavor),
-			).text;
+			// The reply is exactly what the model produced (after the honesty gate): no stock line is added.
+			const replyContent = fixCompletedLine(content).text;
 
-			this.messageHistory.push({ role: "assistant", content: flavoredContent });
+			this.messageHistory.push({ role: "assistant", content: replyContent });
 
 			// Feed successful turn to kernel for personal LoRA training (fire-and-forget).
 			// Connector 2 (ISI wiring): score the turn with the PRM judge instead of a
@@ -4692,7 +4651,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				const toolCallsSucceeded = this.sessionEvidence.filter((e) => !e.verified).length === 0;
 				const turnIndex = this.messageHistory.filter((m) => m.role === "assistant").length;
 				const promptForKernel = textForAgent;
-				const responseForKernel = flavoredContent;
+				const responseForKernel = replyContent;
 				const modelForKernel = this.config.model;
 				// Fire-and-forget: judge scores async, never blocks the turn.
 				void this.kernel
@@ -4770,7 +4729,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					...(blankNative ? { unverified: [emptyReplyStall(this.turnToolLedger.length)] } : {}),
 				});
 			}
-			const finalContent = flavoredContent;
+			const finalContent = replyContent;
 
 			await this.hookManager.executeHooks("onComplete", {
 				sessionId: this.sessionId,
@@ -4808,7 +4767,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					systemPromptLength: this.systemPromptLengthFull,
 					toolCalls: [],
 					modelOutput: {
-						content: flavoredContent,
+						content: replyContent,
 						// This site hardcoded in:0/out:0, which is why a third of all records had a
 						// total that disagreed with their own parts. The ledger has the real split.
 						tokens: {
@@ -4827,7 +4786,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			} catch {
 				/* journal is best-effort; never break the turn */
 			}
-			return flavoredContent;
+			return replyContent;
 		} catch (err) {
 			if (sessionWatchdog) {
 				clearTimeout(sessionWatchdog);
