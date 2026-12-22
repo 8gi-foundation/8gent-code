@@ -252,11 +252,13 @@ describe("modelFetch firstByteMs: prefill is not idle time", () => {
 		expect(err).toBeInstanceOf(TurnTimeoutError);
 		expect((err as TurnTimeoutError).kind).toBe("first-output");
 		expect((err as TurnTimeoutError).timeoutMs).toBe(600);
-		expect((err as Error).message).toContain("first output");
+		expect((err as Error).message).toContain("took too long to answer");
 		expect((err as Error).message).toContain(
 			"Press Esc and send again, or pick a smaller model with /model.",
 		);
-		expect((err as Error).message).toContain("EIGHT_FIRST_TOKEN_MS");
+		// Plain words on screen (#138): no setting name, address or milliseconds.
+		expect((err as Error).message).not.toContain("EIGHT_FIRST_TOKEN_MS");
+		expect((err as Error).message).not.toMatch(/\d\s*ms\b|https?:\/\//);
 		expect(elapsed).toBeGreaterThanOrEqual(550);
 		expect(elapsed).toBeLessThan(3_000);
 	});

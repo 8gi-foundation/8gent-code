@@ -12,6 +12,7 @@
 import { Box, Text, useStdout } from "ink";
 import React, { useState, useSyncExternalStore } from "react";
 import type { TaskInfo, TaskOutput, TaskStatus } from "../../../../packages/tools/background.js";
+import { waitLineParts } from "../lib/first-output-wait.js";
 import { t } from "../theme.js";
 import { ThinkingVisualizer } from "./ThinkingVisualizer.js";
 
@@ -328,11 +329,22 @@ export function ActivityMonitor({
 				<Box flexGrow={1} flexDirection="column" overflow="hidden">
 					{visibleEntries.length === 0 ? (
 						<Box>
-							<Text color={t.orange} bold>
-								{stageLabel}
-							</Text>
+							{/* The label never shrinks, and the seconds count never shrinks: on a
+							    narrow pane only the words between them are cut (#133). */}
+							<Box flexShrink={0}>
+								<Text color={t.orange} bold>
+									{waitLine ? `${stageLabel}${dots}` : stageLabel}
+								</Text>
+							</Box>
 							{waitLine ? (
-								<Text color={t.textDim} wrap="truncate-end">{` ${waitLine}`}</Text>
+								<>
+									<Box flexShrink={1} overflow="hidden">
+										<Text color={t.textDim} wrap="truncate-end">{` ${waitLineParts(waitLine).words}`}</Text>
+									</Box>
+									<Box flexShrink={0}>
+										<Text color={t.textDim}>{waitLineParts(waitLine).count}</Text>
+									</Box>
+								</>
 							) : (
 								showAnimations && <Text color={t.textDim}>{dots}</Text>
 							)}

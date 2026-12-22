@@ -60,9 +60,10 @@ export class TurnTimeoutError extends Error {
 	readonly kind: TurnTimeoutKind;
 	constructor(timeoutMs: number, label?: string, kind: TurnTimeoutKind = "ceiling") {
 		if (kind === "first-output") {
-			// #133: nothing at all came back. Say what to do in one line.
+			// #133: nothing at all came back. Say what happened and what to do, in plain
+			// words: no setting names, addresses or milliseconds on screen.
 			super(
-				`Provider attempt timed out after ${timeoutMs}ms${label ? ` (${label})` : ""}: no first output for ${Math.round(timeoutMs / 1000)}s. Press Esc and send again, or pick a smaller model with /model. To wait longer, set EIGHT_FIRST_TOKEN_MS (milliseconds).`,
+				`The model took too long to answer: nothing came back for ${Math.round(timeoutMs / 1000)} seconds, so the turn was stopped. Press Esc and send again, or pick a smaller model with /model.`,
 			);
 			this.name = "TurnTimeoutError";
 			this.timeoutMs = timeoutMs;

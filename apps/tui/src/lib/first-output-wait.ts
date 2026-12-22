@@ -16,6 +16,15 @@ export function waitStatusLine(model: string, seconds: number, loading: boolean 
 }
 
 /**
+ * The line in two parts for a narrow pane: the words, which may be cut, and the
+ * seconds count (", 12 s"), which must stay whole. A line with no count is all words.
+ */
+export function waitLineParts(line: string): { words: string; count: string } {
+	const m = /^(.*)(, \d+ s)$/.exec(line);
+	return m ? { words: m[1] as string, count: m[2] as string } : { words: line, count: "" };
+}
+
+/**
  * Ask a local Ollama server whether `model` is in memory (GET /api/ps, local
  * only). true = loaded, false = not loaded, null = could not tell.
  */

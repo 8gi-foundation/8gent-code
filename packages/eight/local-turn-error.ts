@@ -62,6 +62,7 @@ export function classifyLocalTurnError(err: unknown): LocalTurnFailureKind {
 export const LOCAL_TURN_FAILED_PREFIX = "The local model turn could not complete: ";
 export const LOCAL_TURN_ENDPOINT_PREFIX = "The local model endpoint (";
 export const LOCAL_TURN_MODEL_PREFIX = "The local model (";
+export const LOCAL_TURN_SLOW_PREFIX = "The local model took too long to answer";
 
 /** Why a headless turn failed, as `8gent run` reports it (#3899). */
 export type TurnFailureReason =
@@ -116,8 +117,9 @@ export function describeLocalTurnFailure(
 		if (err instanceof TurnTimeoutError && err.kind === "first-output") {
 			return {
 				kind,
-				message: `The local model (${ctx.endpoint}) sent nothing for ${seconds} seconds, so the turn was stopped. Press Esc and send again, or pick a smaller model with /model. To wait longer, set EIGHT_FIRST_TOKEN_MS (milliseconds).`,
-				reason: `timeout: no first output for ${seconds} seconds (${raw})`,
+				// Plain words (#138): no setting name, endpoint address or milliseconds.
+				message: `${LOCAL_TURN_SLOW_PREFIX}: it sent nothing for ${seconds} seconds, so the turn was stopped. Press Esc and send again, or pick a smaller model with /model.`,
+				reason: `timeout: no first output for ${seconds} seconds`,
 			};
 		}
 		if (err instanceof TurnTimeoutError && err.kind === "idle") {
@@ -167,7 +169,8 @@ export function isLocalTurnFailureReply(text: string): boolean {
 	return (
 		t.startsWith(LOCAL_TURN_FAILED_PREFIX) ||
 		t.startsWith(LOCAL_TURN_ENDPOINT_PREFIX) ||
-		(t.startsWith(LOCAL_TURN_MODEL_PREFIX) && t.includes("so the turn was stopped."))
+		((t.startsWith(LOCAL_TURN_MODEL_PREFIX) || t.startsWith(LOCAL_TURN_SLOW_PREFIX)) &&
+			t.includes("so the turn was stopped."))
 	);
 }
 
