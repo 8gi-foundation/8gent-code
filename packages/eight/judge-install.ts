@@ -165,6 +165,7 @@ const JUDGE_DECLINED_LINE =
 	"OK. Risky commands are checked by the built-in safety rules only. Run /judge install if you change your mind.";
 
 export const JUDGE_OLLAMA_DOWN_LINE =
+	// local-first-gate: fallback this line only says how to start a service the person already installed; nothing is installed by it
 	"Ollama is installed but not running, so the safety judge cannot be installed yet. Start it (ollama serve), then run /judge install. " +
 	"Until then risky commands are checked by the built-in safety rules only.";
 

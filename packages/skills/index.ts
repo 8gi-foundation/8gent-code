@@ -471,7 +471,12 @@ export class SkillManager {
 			// Create example skill
 			this.createExampleSkill();
 		}
-		const skillFiles = fs.readdirSync(this.skillsDirectory).filter((f) => f.endsWith(".md"));
+		// A README is documentation, not a skill. Loading it fails on the missing
+		// frontmatter and is reported as a broken skill, which is what CI caught:
+		// the bundled skills directory ships a README.md next to its SKILL.md files.
+		const skillFiles = fs
+			.readdirSync(this.skillsDirectory)
+			.filter((f) => f.endsWith(".md") && !/^readme\.md$/i.test(f));
 		// Once the owner has brought their setup home, ~/.claude and ~/.agents are no longer read live.
 		const imported = hasImported(home);
 		const importedFiles = imported ? this.importedSkillMdPaths(home) : [];

@@ -32,7 +32,11 @@ describe("termux handoff spawn patch", () => {
 		expect(calls).toEqual([["git status", { shell: true }]]);
 	});
 
-	test("sync spawn of a program on PATH under a non-system dir goes through sh", () => {
+	// POSIX-only: the promise is that a program under a non-system PATH goes through
+	// /bin/sh, and the Termux rewrite lands it on /system/bin/sh. Neither path exists on
+	// Windows (measured: this is the only Windows-only failure in this file), so the
+	// guard is at TEST level - the two other tests in this describe do run on Windows.
+	test.skipIf(process.platform === "win32")("sync spawn of a program on PATH under a non-system dir goes through sh", () => {
 		const calls: unknown[][] = [];
 		const wrapped = wrapSyncSpawn((...a: unknown[]) => calls.push(a));
 		// /bin/sh exists on every test host; under a fake PATH it reads as a non-system program.
