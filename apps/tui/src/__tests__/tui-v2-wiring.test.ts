@@ -15,6 +15,7 @@ import {
 	requestTuiApproval,
 } from "../../../../packages/permissions/tui-approval-channel";
 import { ModelFailover } from "../../../../packages/providers/failover";
+import { railSpareRows } from "../components/ActivityRail";
 import { type GitRunner, computeGitSync, gitView } from "../hooks/useGitSync";
 import {
 	deriveActiveTasks,
@@ -284,8 +285,22 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents with no live agents returns no rows, never a placeholder", () => {
+		// A stand-in "main" row read as a sub-8gent that existed. No agents means no rows,
+		// and the rail leaves the 8GENTS section out (see railSpareRows).
+		expect(deriveAgents([])).toEqual([]);
+		const bare = {
+			tasks: [],
+			providers: [],
+			agents: [],
+			memory: undefined,
+			bodyParts: undefined,
+		} as const;
+		const withOne = { ...bare, agents: [{ name: "Core", state: "idle" as const }] };
+		expect(railSpareRows(40, bare)).toBe(railSpareRows(40, withOne) + 3);
+	});
+
+	test("deriveAgents collapses statuses", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
