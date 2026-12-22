@@ -231,6 +231,16 @@ describe("ActivityRail", () => {
 		expect(partial).not.toContain("cache");
 	});
 
+	test("8GENTS appears only when there is an agent to list, never as an empty stub", () => {
+		const titles = (props: ActivityRailProps) =>
+			flatten(expand(render(props)))
+				.filter((el) => el.type === Text)
+				.map((el) => React.Children.toArray(el.props.children as React.ReactNode).join(""));
+		expect(titles({ ...baseProps, agents: [] })).not.toContain("8GENTS");
+		expect(titles({ ...baseProps, agents: [] })).not.toContain("main");
+		expect(titles(baseProps)).toContain("8GENTS");
+	});
+
 	test("a task's tone sets its colour: waiting is orange, a plan at rest is quiet (#3152)", () => {
 		const colourOf = (label: string, tone?: "waiting" | "quiet") =>
 			flatten(expand(render({ ...baseProps, tasks: [{ id: "x", label, tone }] })))
