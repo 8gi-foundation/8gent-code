@@ -927,12 +927,14 @@ function MessageItem({
 			{/* A turn that ended with calls and no words says so, quietly. Never while a
 			    turn still runs: a queued follow-up lands after the trail, which settles it
 			    to a reply-less item although its turn is mid-flight (#4756). */}
-			{!isUser && !turnRunning && !message.content.trim() && trail.length > 0 ? (
+			{!isUser &&
+			!message.content.trim() &&
+			((!turnRunning && trail.length > 0) || message.noReply) ? (
 				<MutedText>No reply.</MutedText>
 			) : null}
 
 			{/* Message body — left-bar carries the visual frame, strict width */}
-			{message.content.trim() || trail.length === 0 ? (
+			{message.content.trim() || (trail.length === 0 && !message.noReply) ? (
 				<Box width={maxBubbleWidth} flexShrink={1} flexDirection="column">
 					<MessageContent
 						content={message.content}
