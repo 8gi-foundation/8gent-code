@@ -65,7 +65,7 @@ Historical documents kept for reference.
 
 | Path | Topic |
 |------|--------|
-| [bmad/](bmad/) | BMAD v6 templates and workflows |
+| [8mad/](8mad/) | 8mad v6 templates and workflows |
 | [content/](content/) | Content assets |
 | [process/](process/) | Process docs (GitHub Projects, etc.) |
 | [research/](research/) | Deep dives and experiments |

@@ -11,11 +11,10 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(fileURLToPath(import.meta.url), "..", "..", "..");
 const SCAN = ["bin", "scripts", "packages", "apps/tui/src"];
 const PATTERN = /import\.meta\.url\)\.pathname/;
-// Allowed: macOS-only Swift bridge, and a call guarded by __filename in Bun.
-const ALLOW = new Set([
-	"packages/eyes/utils/ax-bridge.ts",
-	"packages/permissions/policy-engine.ts",
-]);
+// Allowed: a call guarded by __filename in Bun.
+// The macOS-only Swift bridge used to be here too; it now uses fileURLToPath,
+// so it needs no exception.
+const ALLOW = new Set(["packages/permissions/policy-engine.ts"]);
 
 function walk(dir: string, out: string[]): void {
 	for (const name of readdirSync(dir)) {

@@ -97,13 +97,63 @@ export interface GgufModel extends InstalledModel {
 }
 
 export type GgufResolution =
-	| { path: string; model: string; source: "env" | "local" | "ollama"; note?: undefined }
+	| { path: string; model: string; source: "env" | "local" | "judge" | "ollama"; note?: undefined }
 	/** `note` is null when there is nowhere to look (no EIGHT_DECIDE_GGUF, OLLAMA_MODELS or HOME). */
 	| { path: null; model: null; note: string | null };
 
 /** System One's own GGUF folder, $HOME/.8gent/models/decide, from the given env only. */
 export function decideModelsDir(env: Env): string | null {
 	return env.HOME?.trim() ? path.join(env.HOME.trim(), ".8gent", "models", "decide") : null;
+}
+
+/**
+ * The folder the one-yes installer writes the judge model into,
+ * $HOME/.8gent/models/judge, from the given env only.
+ *
+ * This is the folder that makes a fresh install able to decide: the installer
+ * fetches the calibrated GGUF here, and without this path the decide package
+ * would not see it.
+ */
+export function judgeModelsDir(env: Env): string | null {
+	// EIGHT_HOME first, then HOME: the same order `resolveHome` uses, so the
+	// folder the installer writes and the folder this reads are one folder.
+	const home = env.EIGHT_HOME?.trim() || env.HOME?.trim();
+	return home ? path.join(home, ".8gent", "models", "judge") : null;
+}
+
+/**
+ * The GGUF files in the judge folder, named by the manifest beside them.
+ *
+ * The file is named by its checksum, so its name says nothing about the model.
+ * The installer writes `manifest.json` next to it - file name to model name -
+ * and that is the join between the half that fetches and the half that
+ * decides. A file the manifest does not mention is named by its own file name,
+ * so an unrecorded download is still visible rather than silently dropped.
+ */
+export function listJudgeGgufs(dir: string): GgufModel[] {
+	let names: string[] = [];
+	try {
+		names = fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith(".gguf")).sort();
+	} catch {
+		return [];
+	}
+	let manifest: Record<string, string> = {};
+	try {
+		const parsed = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+		if (parsed && typeof parsed === "object") manifest = parsed as Record<string, string>;
+	} catch {}
+	return names.flatMap((n) => {
+		const file = path.join(dir, n);
+		if (!isGguf(file)) return [];
+		let size: number | undefined;
+		try {
+			size = fs.statSync(file).size;
+		} catch {}
+		const named = manifest[n];
+		const name =
+			typeof named === "string" && named.trim() ? named.trim() : n.replace(/\.gguf$/i, "");
+		return [{ name, size, path: file }];
+	});
 }
 
 /**
@@ -222,16 +272,27 @@ export function resolveGguf(env: Env, modelOverride?: string): GgufResolution {
 		if (!isGguf(explicit)) return { path: null, model: null, note: `EIGHT_DECIDE_GGUF is not a readable GGUF file: ${explicit}` };
 		return { path: explicit, model: requested || path.basename(explicit), source: "env" };
 	}
-	// The documented folder first, then the Ollama store. Reading the store is
-	// file access only; it never needs Ollama running.
+	// The documented folder first, then the judge folder the installer wrote,
+	// then the Ollama store. Reading the store is file access only; it never
+	// needs Ollama running.
 	const localDir = decideModelsDir(env);
 	const local = localDir ? listLocalGgufs(localDir) : [];
+	const judgeDir = judgeModelsDir(env);
+	const judged = judgeDir ? listJudgeGgufs(judgeDir) : [];
 	const dir = ollamaModelsDir(env);
-	if (!dir && local.length === 0) return { path: null, model: null, note: null };
+	if (!dir && local.length === 0 && judged.length === 0)
+		return { path: null, model: null, note: null };
 	const fromOllama = dir ? listOllamaGgufs(dir) : [];
-	const installed = [...local, ...fromOllama];
-	const where = [localDir, dir && `the Ollama store at ${dir}`].filter(Boolean).join(" or ");
-	const source = (m: GgufModel): "local" | "ollama" => (local.includes(m) ? "local" : "ollama");
+	const installed = [...local, ...judged, ...fromOllama];
+	const where = [
+		localDir,
+		judgeDir && `the judge folder at ${judgeDir}`,
+		dir && `the Ollama store at ${dir}`,
+	]
+		.filter(Boolean)
+		.join(" or ");
+	const source = (m: GgufModel): "local" | "judge" | "ollama" =>
+		local.includes(m) ? "local" : judged.includes(m) ? "judge" : "ollama";
 	if (requested) {
 		const name = pickModel(installed, requested);
 		const hit = installed.find((m) => m.name === name && (name === requested || name === `${requested}:latest`));

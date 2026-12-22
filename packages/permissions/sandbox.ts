@@ -33,9 +33,57 @@ export type {
 	SandboxResult,
 } from "./sandbox-types.js";
 
+/**
+ * The image the docker boundary runs, pinned by digest.
+ *
+ * A tag is mutable, so `oven/bun:latest` decides what executes untrusted code
+ * and the boundary can change underneath a caller with no diff in this repo.
+ * The digest is the image's identity: it names one manifest, and that manifest
+ * names one set of layers.
+ *
+ * **Updating it.** A pinned digest is its own outage when it goes stale, so
+ * this is not a one-off:
+ *
+ * ```
+ * docker buildx imagetools inspect oven/bun:latest --format '{{ .Manifest.Digest }}'
+ * ```
+ *
+ * Take the digest it prints, put it here, and say in the commit message which
+ * upstream tag it came from and what changed in it. The digest and the tag
+ * together are the record; the tag alone is not.
+ */
+export const SANDBOX_IMAGE =
+	"oven/bun@sha256:3f23864d3e8c923975c61971cabe67ee3d5a728f1e25a559256b95af719a3478";
+
 // ============================================
 // Detection
 // ============================================
+
+/**
+ * Write the sandbox's environment to a file the docker client reads.
+ *
+ * The file is the only place the values live: they never reach the command
+ * line, so they are not in the host process list. It is mode 600, in a
+ * directory of its own, and the caller removes it.
+ */
+function writeEnvFile(env: Record<string, string>): string | null {
+	const entries = Object.entries(env ?? {});
+	if (entries.length === 0) return null;
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "8gent-env-"));
+	const file = path.join(dir, "env");
+	fs.writeFileSync(file, entries.map(([k, v]) => `${k}=${v}`).join("\n") + "\n", { mode: 0o600 });
+	return file;
+}
+
+/** Remove the environment file and the directory it sits in. */
+function removeEnvFile(file: string | null): void {
+	if (!file) return;
+	try {
+		fs.rmSync(path.dirname(file), { recursive: true, force: true });
+	} catch {
+		// best-effort cleanup
+	}
+}
 
 /** Minimal safe env — strip everything, keep only shell essentials */
 function safeEnv(extra: Record<string, string> = {}): Record<string, string> {
@@ -224,21 +272,38 @@ async function runInSeatbelt(
 }
 
 /** Layer 3: Docker container isolation */
-async function runInDocker(
+/**
+ * The `docker run` arguments for a sandboxed command.
+ *
+ * Exported because the three things this decides - the image, the mounts, and
+ * where the environment goes - are properties of the boundary that a test can
+ * read without a daemon. The arguments are the boundary.
+ */
+export function buildDockerArgs(
 	command: string,
-	opts: Required<Pick<SandboxOptions, "timeout" | "allowNetwork" | "env">>,
-	workDir?: string,
-): Promise<SandboxResult> {
-	const useTmp = !workDir;
-	const tmpDir = useTmp ? fs.mkdtempSync(path.join(os.tmpdir(), "8gent-docker-")) : workDir!;
-
-	const start = Date.now();
-	let timedOut = false;
-
+	opts: {
+		allowNetwork: boolean;
+		env: Record<string, string>;
+		readPaths?: string[];
+	},
+	tmpDir: string,
+	envFile: string | null,
+): string[] {
 	const networkFlag = opts.allowNetwork ? [] : ["--network", "none"];
-	const envFlags = Object.entries(opts.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
 
-	const dockerArgs = [
+	// The caller's source tree, mounted read-only, at the same path it has on
+	// the host: a caller that needs a test file living elsewhere in the tree
+	// cannot express it otherwise, and the failure reads as a scoring failure
+	// rather than a mount failure.
+	const readMounts = (opts.readPaths ?? []).map((p) => ["-v", `${p}:${p}:ro`]).flat();
+
+	// Secrets do not go on the command line. `-e KEY=VALUE` puts the value in
+	// the host process list, where it stays for the life of the container and
+	// anything that can read the process table can read it. `--env-file` is
+	// read by the docker client, so the value never reaches argv.
+	const envFlags = envFile ? ["--env-file", envFile] : [];
+
+	return [
 		"docker",
 		"run",
 		"--rm",
@@ -252,14 +317,37 @@ async function runInDocker(
 		"/tmp",
 		"-v",
 		`${tmpDir}:/work`,
+		...readMounts,
 		"-w",
 		"/work",
 		...envFlags,
-		"oven/bun:latest",
+		SANDBOX_IMAGE,
 		"sh",
 		"-c",
 		command,
 	];
+}
+
+async function runInDocker(
+	command: string,
+	opts: Required<Pick<SandboxOptions, "timeout" | "allowNetwork" | "env">> &
+		Pick<SandboxOptions, "readPaths">,
+	workDir?: string,
+): Promise<SandboxResult> {
+	const useTmp = !workDir;
+	const tmpDir = useTmp ? fs.mkdtempSync(path.join(os.tmpdir(), "8gent-docker-")) : workDir!;
+
+	const start = Date.now();
+	let timedOut = false;
+
+	const envFile = writeEnvFile(opts.env);
+
+	const dockerArgs = buildDockerArgs(
+		command,
+		{ allowNetwork: opts.allowNetwork, env: opts.env, readPaths: opts.readPaths },
+		tmpDir,
+		envFile,
+	);
 
 	let stdout = "";
 	let stderr = "";
@@ -288,6 +376,7 @@ async function runInDocker(
 		stderr = err;
 		exitCode = timedOut ? 124 : (proc.exitCode ?? 1);
 	} finally {
+		removeEnvFile(envFile);
 		if (useTmp) {
 			try {
 				fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -346,7 +435,7 @@ export async function runSandboxed(
 	}
 
 	if (isolation === "docker") {
-		return runInDocker(command, resolved, workDir);
+		return runInDocker(command, { ...resolved, readPaths: opts.readPaths }, workDir);
 	}
 
 	// process = explicit process-only (no temp dir creation/cleanup)

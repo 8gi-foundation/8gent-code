@@ -827,6 +827,24 @@ export function evaluatePolicy(
 
 	if (!_loaded) loadPolicies();
 
+	// Policy integrity is part of the decision, not a diagnostic printed
+	// beside it. A policy file whose checksum does not match the stored one
+	// has been changed since it was trusted, so the rules read from it are not
+	// the rules that were signed off - and applying them is the whole point of
+	// checking.
+	//
+	// This gate was missing. The warning had exactly one reader
+	// (`verifyPolicies()`) and that had exactly one caller - a command that
+	// prints a line and bumps a counter. So a tampered policy file did not
+	// stop a delegation; it produced a red line in a command the user has to
+	// know to run. Fail closed instead.
+	if (_integrityWarning) {
+		return {
+			allowed: false,
+			reason: `Policy integrity check failed - ${_integrityWarning}. The policy file has changed since it was verified, so its rules are not applied.`,
+		};
+	}
+
 	const agentId = context.agentId as string | undefined;
 
 	const applicable = _policies.filter(

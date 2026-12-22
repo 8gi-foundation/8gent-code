@@ -43,13 +43,11 @@ permissions:
 jobs:
   fixture-windows:
     name: install.ps1 (fixture, Windows)
-    if: inputs.tag == '' || inputs.tag == null
+    if: (inputs.tag == '' || inputs.tag == null) && github.server_url == 'https://github.com'
     runs-on: windows-latest
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
       - name: Build, sign and serve the fake release site
         shell: pwsh
         run: |
@@ -144,17 +142,15 @@ jobs:
 
   fixture-unix:
     name: install.sh (fixture, ${{ matrix.os }})
-    if: inputs.tag == '' || inputs.tag == null
+    if: (inputs.tag == '' || inputs.tag == null) && github.server_url == 'https://github.com'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
       # The real minisign 0.12, pinned by SHA256 and kept off PATH: it signs the
       # fixture and runs the interop tests; the installer must fetch its own.
       - name: Pinned minisign (off PATH)
@@ -219,9 +215,10 @@ jobs:
 
   live-windows:
     name: install.ps1 (live ${{ inputs.tag }}, Windows)
-    if: inputs.tag != '' && inputs.tag != null
+    if: (inputs.tag != '' && inputs.tag != null) && github.server_url == 'https://github.com'
     runs-on: windows-latest
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.tag }}
@@ -244,13 +241,14 @@ jobs:
 
   live-unix:
     name: install.sh (live ${{ inputs.tag }}, ${{ matrix.os }})
-    if: inputs.tag != '' && inputs.tag != null
+    if: (inputs.tag != '' && inputs.tag != null) && github.server_url == 'https://github.com'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.tag }}

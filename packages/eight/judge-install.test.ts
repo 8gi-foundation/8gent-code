@@ -308,7 +308,12 @@ describe("config record", () => {
 	});
 });
 
-describe("config write safety", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("config write safety", () => {
 	const dirs: string[] = [];
 	const home = () => {
 		const d = mkdtempSync(join(tmpdir(), "judge-sym-"));

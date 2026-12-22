@@ -43,14 +43,14 @@ export {
 	classifyTaskSize,
 	generateAcceptanceCriteria,
 	decomposeTask,
-	type BMadTask,
-	type BMadTaskSize,
-	type BMadStatus,
-	type BMadStep,
-	type BMadBoard,
-	type BMadColumn,
+	type Mad8Task,
+	type Mad8TaskSize,
+	type Mad8Status,
+	type Mad8Step,
+	type Mad8Board,
+	type Mad8Column,
 	type AcceptanceCriterion,
-} from "./bmad-process";
+} from "./mad8-process";
 
 // Git Workflow Integration
 export {
