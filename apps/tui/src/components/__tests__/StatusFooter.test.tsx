@@ -9,6 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { render } from "ink";
+import { LIVE_VIEW_OPEN_NOTICE } from "../../lib/daemon-sessions.js";
+import { copiedNotice, notCopiedNotice } from "../../lib/text-selection.js";
 import { BottomBar } from "../BottomBar.js";
 import {
 	FOOTER_HINTS,
@@ -16,6 +18,7 @@ import {
 	type FooterSegment,
 	buildFooterSegments,
 	fitFooterHints,
+	fitFooterNotice,
 	fitFooterRow,
 	fitFooterSegments,
 	fmSegmentWidth,
@@ -63,7 +66,12 @@ async function frame(cols: number, rows: number, props: Partial<Props> = {}): Pr
 	});
 	await new Promise((r) => setTimeout(r, 30));
 	app.unmount();
-	const last = stdout.frames.filter((f) => f.includes("mode ") || f.includes("[^P]")).at(-1) ?? "";
+	// Below about 33 columns the row has neither the "mode" label nor the palette
+	// cap, so fall back to the last frame that drew anything.
+	const last =
+		stdout.frames.filter((f) => f.includes("mode ") || f.includes("[^P]")).at(-1) ??
+		stdout.frames.filter((f) => f.trim().length > 0).at(-1) ??
+		"";
 	return (
 		last
 			// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
@@ -738,9 +746,14 @@ describe("the unverified flag never pushes [^P] palette out at 48 columns and be
 		for (const f of forms) expect(["unverified", "unver.", "!"]).toContain(String(f));
 	});
 
-	test("at 40 columns the flag keeps a word beside the plan perm, and the cap holds", () => {
+	test("at 39 columns the plan perm keeps its word beside the flag, and the cap holds", () => {
+		// The perm outranks the flag's word (8SO on #264): the footer is the only
+		// place the mode shows, so at 39 the flag is "!" and the perm reads "Plan",
+		// its word without the key cap, which fits before the glyph is needed.
 		const row = fitFooterRow(build("tests_claimed_not_run", false, 40), 39);
-		expect(row.segments.find((s) => s.key === "verification")?.value).toBe("no tests");
+		expect(row.segments.find((s) => s.key === "perm")?.value).toBe("Plan");
+		expect(row.segments.find((s) => s.key === "perm")?.hint).toBeUndefined();
+		expect(row.segments.find((s) => s.key === "verification")?.value).toBe("!");
 		expect(row.hints[0]).toBe("^P palette");
 	});
 
@@ -857,5 +870,271 @@ describe("the sandbox reason reads in full at 100 columns (design pass)", () => 
 			expect(row.segments.some((s) => s.key === "sandbox")).toBe(true);
 			expect(row.segments.find((s) => s.key === "sandbox")?.note).toBeUndefined();
 		}
+	});
+});
+
+describe("the perm segment never leaves the row unless the mode is Ask (8SO on #264)", () => {
+	// The active tab carries no tag and the header no chip, so the footer is the
+	// only place the focused tab's mode shows. Below 60 columns it shortens to
+	// the mode's glyph; it never disappears.
+	const GLYPH = { plan: "P", guarded: "G", infinite: "∞" } as const;
+	const NAME = { plan: "Plan", guarded: "Guarded", infinite: "Infinite" } as const;
+	const PERMS = ["plan", "guarded", "infinite"] as const;
+	const WORK_MODES = ["Planning", "Researching", "Implementing", "Testing", "Debugging"] as const;
+	/** Every permission mode name and glyph, ASCII form included. */
+	const PERM_WORDS = ["Plan", "Ask", "Guarded", "Infinite", "P", "A", "G", "∞", "I"];
+	/** Flag and sandbox are set apart, not only together: each alone takes its own path through the fit. */
+	const STATES = [
+		{ flag: false, sandbox: false },
+		{ flag: true, sandbox: false },
+		{ flag: false, sandbox: true },
+		{ flag: true, sandbox: true },
+	];
+	const build = (
+		perm: keyof typeof GLYPH,
+		columns: number,
+		state: (typeof STATES)[number],
+		mode: (typeof WORK_MODES)[number] = "Planning",
+	) =>
+		buildFooterSegments({
+			mode,
+			permissions: perm,
+			sessionTime: "2s",
+			providersLive: 2,
+			providersTotal: 3,
+			columns,
+			...(state.flag ? { verification: "unverified" as const } : {}),
+			...(state.sandbox ? { sandboxOff: "nested" } : {}),
+		});
+
+	test("widths 20 to 220, all five work modes, flag on or off, sandbox on or off: the perm segment holds, whole", () => {
+		for (const perm of PERMS) {
+			for (const mode of WORK_MODES) {
+				for (const state of STATES) {
+					for (let w = 20; w <= 220; w++) {
+						const at = `perm ${perm} mode ${mode} at ${w} flag ${state.flag} sandbox off ${state.sandbox}`;
+						const row = fitFooterRow(build(perm, w, state, mode), w);
+						const index = row.segments.findIndex((s) => s.key === "perm");
+						const seg = row.segments[index];
+						expect(seg, at).toBeDefined();
+						// The perm segment ends inside the row, so Ink never cuts it: it is
+						// the full name or the glyph, nothing in between.
+						expect(segmentsWidth(row.segments.slice(0, index + 1)), at).toBeLessThanOrEqual(w);
+						expect<string[]>([NAME[perm], GLYPH[perm]], at).toContain(seg?.value as string);
+						if (w >= 60) expect(seg?.value, at).toBe(NAME[perm]);
+						// The whole row fits, so nothing is cut anywhere. The one stated floor:
+						// the flag and the sandbox state together need 23 columns.
+						if (!(state.flag && state.sandbox && w < 23))
+							expect(segmentsWidth(row.segments), at).toBeLessThanOrEqual(w);
+						// The flag and the sandbox state never leave.
+						expect(
+							row.segments.some((s) => s.key === "verification"),
+							at,
+						).toBe(state.flag);
+						expect(
+							row.segments.some((s) => s.key === "sandbox"),
+							at,
+						).toBe(state.sandbox);
+						// The work mode never leaves either, and a shortened word never reads
+						// as a permission mode (8SO on #264): "Plan" beside "∞" would name
+						// the wrong thing.
+						const word = row.segments.find((s) => s.key === "mode")?.value;
+						expect(word, at).toBeDefined();
+						expect(PERM_WORDS, `mode "${word}" ${at}`).not.toContain(word as string);
+						if (w < 38) continue;
+						expect(row.hints[0], at).toBe("^P palette");
+						expect(
+							segmentsWidth(row.segments) + hintWidth("^P palette") + 3,
+							at,
+						).toBeLessThanOrEqual(w);
+					}
+				}
+			}
+		}
+	});
+
+	// The fitted segments are not the proof: Ink cuts a row that overflows, so
+	// "perm Infi…" passed a segment check and still named nothing (8SO on #264).
+	// So the grid below draws the real BottomBar: every permission mode, held
+	// and not, every work mode, the sandbox on or off, the flag on or off, at
+	// every width from 20 to 59.
+	const ALL_PERMS = ["plan", "guarded", "infinite", "ask"] as const;
+	const ALL_NAME = { ...NAME, ask: "Ask" } as const;
+	const ALL_GLYPH = { ...GLYPH, ask: "A" } as const;
+	/** The row with the flag and the sandbox state both: it needs this many columns to draw whole. */
+	const FLAG_SANDBOX_FLOOR = 23;
+
+	/** The perm modes a drawn row names: each segment that is a mode's name or glyph, whole. */
+	const permsRead = (row: string): string[] => {
+		const found: string[] = [];
+		for (const piece of row.split(FOOTER_SEPARATOR.trim())) {
+			// A segment ends at the gap before the hints.
+			const text = (piece.trim().split(/\s{2,}/)[0] ?? "").replace(/^perm /, "");
+			for (const perm of ALL_PERMS) {
+				// A glyph stands alone; a name may carry its held note and key cap.
+				if (text === ALL_GLYPH[perm] || text.split(" ")[0] === ALL_NAME[perm]) found.push(perm);
+			}
+		}
+		return found;
+	};
+
+	for (const perm of ALL_PERMS) {
+		for (const permHeld of [false, true]) {
+			const shown = perm !== "ask" || permHeld;
+			const title = shown
+				? `names ${ALL_NAME[perm]}${permHeld ? " (held)" : ""}, whole`
+				: "names no mode for Ask, and never draws as Infinite does";
+			test(`the drawn row ${title}: 20 to 59 columns, five work modes, sandbox on or off, flag on or off`, async () => {
+				const jobs: Array<{
+					mode: (typeof WORK_MODES)[number];
+					sandbox: boolean;
+					flag: boolean;
+					cols: number;
+				}> = [];
+				for (const mode of WORK_MODES)
+					for (const sandbox of [false, true])
+						for (const flag of [false, true])
+							for (let cols = 20; cols < 60; cols++) jobs.push({ mode, sandbox, flag, cols });
+				const draw = (p: (typeof ALL_PERMS)[number], held: boolean, j: (typeof jobs)[number]) =>
+					frame(j.cols, 30, {
+						permissions: p,
+						permHeld: held,
+						mode: j.mode,
+						sessionTime: "2s",
+						...(j.sandbox ? { sandboxOff: "nested" } : {}),
+						...(j.flag ? { verification: "unverified" as const } : {}),
+					});
+				const wrong: string[] = [];
+				for (let i = 0; i < jobs.length; i += 100) {
+					await Promise.all(
+						jobs.slice(i, i + 100).map(async (j) => {
+							const lines = await draw(perm, permHeld, j);
+							const row = lines[0] ?? "";
+							const at = `${j.mode}, sandbox ${j.sandbox ? "off" : "on"}, flag ${j.flag ? "on" : "off"}, ${j.cols} columns: "${row}"`;
+							if (lines.length !== 1) wrong.push(`more than one row: ${at}`);
+							if (row.length > j.cols) wrong.push(`wider than the pane: ${at}`);
+							// The mode's own name or glyph is a whole segment, and no other
+							// mode's is. A glyph with an ellipsis stuck to it ("P…") is not whole.
+							const read = permsRead(row);
+							if (read.join() !== (shown ? perm : "")) wrong.push(`reads "${read.join()}": ${at}`);
+							// Nothing is cut, with one stated exception: the flag and the sandbox
+							// state together need 23 columns, so below that the tail of "sbx off"
+							// is what Ink cuts. The glyph and the flag stay whole even there.
+							const tight = j.sandbox && j.flag && j.cols < FLAG_SANDBOX_FLOOR;
+							if (!tight && row.includes("\u2026")) wrong.push(`cut: ${at}`);
+							if (tight && !/! │ sbx/.test(row)) wrong.push(`flag or sandbox gone: ${at}`);
+							if (j.sandbox && !tight && !/(sbx|sandbox) off/.test(row))
+								wrong.push(`sandbox state not whole: ${at}`);
+							if (j.flag && !/unverified|unver\.|!/.test(row)) wrong.push(`flag gone: ${at}`);
+							// Ask is the row with no perm segment, so no other mode may draw the same.
+							if (perm === "infinite" && !permHeld) {
+								const ask = (await draw("ask", false, j))[0] ?? "";
+								if (ask === row) wrong.push(`same as the Ask row: ${at}`);
+							}
+						}),
+					);
+				}
+				expect(wrong.slice(0, 12), `${wrong.length} of ${jobs.length} rows wrong`).toEqual([]);
+			}, 240_000);
+		}
+	}
+
+	test("Ask alone still shows no perm segment, even when crowded", () => {
+		const row = fitFooterRow(
+			buildFooterSegments({
+				mode: "Planning",
+				permissions: "ask",
+				verification: "unverified",
+				sandboxOff: "nested",
+				columns: 40,
+			}),
+			40,
+		);
+		expect(row.segments.some((s) => s.key === "perm")).toBe(false);
+	});
+
+	test("the real frame at 40 columns reads the mode word, Infinite, not the glyph", async () => {
+		// Below 60 columns the perm segment drops its key cap and keeps its word
+		// before it falls back to the glyph: at 40 columns "Infinite" fits.
+		const row = (await frame(40, 30, { permissions: "infinite" }))[0] ?? "";
+		expect(row, "row at 40").toContain("Infinite");
+		expect(row).not.toContain("\u221e");
+		expect(row).not.toContain("\u21e7Tab");
+		expect(row).toContain("[^P] palette");
+		expect(row.length).toBeLessThanOrEqual(40);
+	});
+
+	test("at 40 columns every permission mode reads its word, whole", () => {
+		for (const perm of PERMS) {
+			const row = fitFooterRow(build(perm, 40, { flag: false, sandbox: false }), 40);
+			const seg = row.segments.find((s) => s.key === "perm");
+			expect(seg?.value, perm).toBe(NAME[perm]);
+			expect(seg?.hint, perm).toBeUndefined();
+			expect(row.hints[0], perm).toBe("^P palette");
+		}
+	});
+
+	for (const cols of [40, 59]) {
+		test(`the real frame at ${cols} columns with the flag and sandbox off still names Infinite`, async () => {
+			const row =
+				(
+					await frame(cols, 30, {
+						permissions: "infinite",
+						verification: "unverified",
+						sandboxOff: "nested",
+					})
+				)[0] ?? "";
+			expect(row, `row at ${cols}`).toMatch(/∞|Infinite/);
+			expect(row).toMatch(/(sandbox|sbx) off/);
+			expect(row).toContain("[^P] palette");
+			expect(row.length).toBeLessThanOrEqual(cols);
+		});
+	}
+
+	/** The notices the app really shows, from the functions and constant it uses: never typed copies. */
+	const NOTICES = [copiedNotice(22), notCopiedNotice(80_000), LIVE_VIEW_OPEN_NOTICE];
+	/** True when the drawn row has the mode's word as a whole segment, not only inside "Planning". */
+	const namesWord = (row: string, perm: (typeof PERMS)[number]) =>
+		new RegExp(`(?:^|\\s)${NAME[perm]}(?:\\s|$)`).test(row);
+
+	test("at 40 columns the perm word stays beside the copy line (8DO on #264)", async () => {
+		// The header chip (#266) is not in, so with the copy line in the hint
+		// slot the footer is still the only place that names the mode.
+		const notice = copiedNotice(22);
+		for (const perm of PERMS) {
+			const row = (await frame(40, 30, { permissions: perm, notice }))[0] ?? "";
+			expect(row, perm).toContain(notice);
+			expect(permsRead(row), `${perm}: "${row}"`).toEqual([perm]);
+			expect(namesWord(row, perm), `${perm}: "${row}"`).toBe(true);
+			expect(row.length, perm).toBeLessThanOrEqual(40);
+		}
+	});
+
+	test("at 40 columns beside the live view line, Plan reads as its word, not P (8DO on #264)", async () => {
+		const row =
+			(await frame(40, 30, { permissions: "plan", notice: LIVE_VIEW_OPEN_NOTICE }))[0] ?? "";
+		expect(row).toContain(LIVE_VIEW_OPEN_NOTICE);
+		expect(permsRead(row), `"${row}"`).toEqual(["plan"]);
+		expect(namesWord(row, "plan"), `"${row}"`).toBe(true);
+	});
+
+	test("beside any notice, 24 to 160 columns: the perm stays, the row fits, and the word shows wherever it fits", () => {
+		const wrong: string[] = [];
+		for (const perm of PERMS)
+			for (const state of STATES)
+				for (const notice of NOTICES)
+					for (let w = 24; w <= 160; w++) {
+						const fit = fitFooterNotice(build(perm, w, state), w, notice);
+						const at = `${perm}, flag ${state.flag}, sandbox ${state.sandbox}, ${w} columns, "${fit.text}"`;
+						const seg = fit.segments.find((s) => s.key === "perm");
+						if (!seg) wrong.push(`no perm: ${at}`);
+						if (segmentsWidth(fit.segments) + fit.text.length + 1 > w)
+							wrong.push(`too wide: ${at}`);
+						// The word alone, with the hint gap (3), fits beside the notice as drawn:
+						// the glyph is the last resort, never the answer when the word fits.
+						if (NAME[perm].length + 3 + fit.text.length <= w && seg?.value !== NAME[perm])
+							wrong.push(`glyph where the word fits: ${at}, perm "${seg?.value}"`);
+					}
+		expect(wrong.slice(0, 12), `${wrong.length} wrong`).toEqual([]);
 	});
 });
