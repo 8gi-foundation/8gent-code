@@ -1,0 +1,35 @@
+feat(runs): the agent reads its own factory
+
+`8gent runs`: the newest CI runs, the newest failure's jobs, and the first fatal line of
+each failed job's log - read from the forge this workspace publishes to.
+
+It exists because the product contained no `actions/runs` anywhere. It could tail its own
+local logs and could not ask its forge what happened, and tonight that gap cost four wrong
+"the gate is fixed" rounds. The reader that ended them was a script outside the tool.
+
+Rules taken from the mistakes, each already made once here:
+
+- NEVER GUESS WHICH JOB. A picker that fell back to `jobs[0]` reported the semgrep log as
+  the review's. A job is named only when the forge named it.
+- FOUR STATES, FOUR SENTENCES: no route, not authorised, no such repository, no runs.
+- BOUNDED: 15 s a request (EIGHT_FORGE_TIMEOUT overrides), 200 KB of log.
+- A log with no `fatal:` is reported as "the last line", never as a cause.
+- THE TOKEN, CHEAPEST FIRST: EIGHT_FORGE_TOKEN, then ~/.8gi-repo-token, then git's
+  credential store bounded by `timeout 3`. git was first, and it HUNG: the command then
+  hung for 200 s with no output at all. A command that can hang is a command nobody runs.
+
+Measured on this box after the wiring: it lists 368 runs with their statuses, names the
+newest failing run's job, and where the forge has no log for that job it says "the log
+could not be read (404)" rather than inventing one.
+
+Two integration facts that cost time and are now written down:
+- a new subcommand is registered in FOUR places, not one: the dispatch case, the help
+  text, the depth-exempt set, and KNOWN_SUBCOMMANDS. Missing the last one made `runs` run
+  as a PROMPT - exit 0, no output, and with --cli a complaint about a model key for the
+  text "runs".
+- `process.exit()` straight after a `console.log` discards the buffered line, which is why
+  the first working version printed nothing. The command sets `process.exitCode` instead.
+
+The forge URL comes from `parseRemote`, already merged and already tested, so there is no
+second remote parser. 9 properties, both directions, including that a green run fetches no
+log and that a job list is never guessed.

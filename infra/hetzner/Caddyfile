@@ -1,0 +1,44 @@
+# downloads.8gi.org - the release channel, served from the box we already run.
+#
+# Why this file exists instead of an object store: the Hetzner cax21 box is already provisioned (daemon + two bridges,
+# /opt/8gent as the rsync target), and the compose file says "Localhost-only by default; expose externally via Caddy if
+# needed". The release channel needs exactly one thing - a folder served over HTTPS - so the cheapest correct answer is the
+# proxy that was already named, not a new vendor with new credentials.
+#
+# What it serves, and the two caching rules that matter:
+#
+#   /stable, /stable.json   NO-CACHE. These are the pointers; a cached pointer is a machine that cannot update.
+#   /releases/*             immutable. A version path never changes its bytes, so a year is safe and keeps the box idle.
+#
+# TLS is automatic (Let's Encrypt) once downloads.8gi.org resolves here. That is the one step no file in this repo can do.
+{
+	# no admin endpoint on a public box
+	admin off
+	email ops@8gi.org
+}
+
+downloads.8gi.org {
+	encode zstd gzip
+
+	# the pointer files: always revalidate, never a stale "latest"
+	@pointers path /stable /stable.json /beta /latest.json
+	header @pointers Cache-Control "no-cache, max-age=0, must-revalidate"
+
+	# versioned artefacts never change under the same path
+	@releases path /releases/*
+	header @releases Cache-Control "public, max-age=31536000, immutable"
+
+	# a hash on the wire is the only thing the updater trusts; say so
+	header X-Content-Type-Options nosniff
+
+	root * /opt/8gent/public
+	file_server {
+		# no directory listings: the channel is a known set of files, not a browse target
+		hide .git .env
+	}
+
+	log {
+		output file /var/log/caddy/downloads.log
+		format json
+	}
+}

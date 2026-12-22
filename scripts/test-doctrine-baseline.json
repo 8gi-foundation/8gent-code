@@ -1,0 +1,1542 @@
+{
+	"note": "Known assertions on file text (readFileSync). Regenerate with --write-baseline only when you have re-read the entries: this file is the list of claims nobody has re-earned yet.",
+	"generated": "2026-12-12",
+	"entries": [
+		{
+			"file": "apps/tui/src/__tests__/theme-design-systems.test.ts",
+			"assert": "expect(readFileSync(cfg, \"utf-8\")).toBe(bad);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/__tests__/theme-user.test.ts",
+			"assert": "expect(readFileSync(cfg, \"utf-8\")).toBe(\"{broken\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/components/__tests__/compaction-row.test.tsx",
+			"assert": "expect(app).toContain(\"onCompaction: (r) => {\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/components/__tests__/DjDeckTrackInfo.test.tsx",
+			"assert": "expect(src).not.toContain('\"Instrumental\"');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/closing-prompt.test.ts",
+			"assert": "expect(src).not.toContain(\"appendClosingQuestionIfNeeded\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/consult-route.test.ts",
+			"assert": "expect(readFileSync(f as string, \"utf8\")).not.toContain(SECRET_EMAIL);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/consult-route.test.ts",
+			"assert": "expect(readFileSync(f as string, \"utf8\")).toContain(SECRET_EMAIL);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/consult-route.test.ts",
+			"assert": "expect(readFileSync(tab as string, \"utf8\")).toContain(\"hello\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/consult-route.test.ts",
+			"assert": "expect(text).not.toContain(SECRET_EMAIL);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/context-view.test.ts",
+			"assert": "expect(app).toContain(\"onCompaction: (r) => {\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/context-view.test.ts",
+			"assert": "expect(reg).toContain('name: \"context\"');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/mark8.test.ts",
+			"assert": "expect(onDisk).toBe(generateCellsModule());",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/telegram-setup.test.ts",
+			"assert": "expect(readFileSync(envPath, \"utf8\")).toContain(\"TELEGRAM_BOT_TOKEN=\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/telegram-setup.test.ts",
+			"assert": "expect(readFileSync(settingsPath, \"utf8\")).toBe(\"{ not json\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "apps/tui/src/lib/telegram-setup.test.ts",
+			"assert": "expect(readFileSync(settingsPath, \"utf8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/8llm/plan.test.ts",
+			"assert": "expect(readFileSync(ledger, \"utf8\").trim().split(\"\\n\").length).toBe(1);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/ai/post-message-http.test.ts",
+			"assert": "expect(readFileSync(join(home, \".8gent\", \"post-message.log\"), \"utf8\")).not.toContain(KEY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/ai/post-message-http.test.ts",
+			"assert": "expect(sendLog).toContain(CHAT);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/ai/turn-budget.test.ts",
+			"assert": "expect(readFileSync(out, \"utf8\")).toBe(\"[[0]]\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/ci/review-prompt-property.test.ts",
+			"assert": "expect(src).not.toContain(\"REVIEW_PROMPT(diff)\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/ci/review-prompt-property.test.ts",
+			"assert": "expect(src).toContain(\"<<<DIFF_BEGIN>>>\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/computer/process-manager.test.ts",
+			"assert": "expect(src).not.toMatch(/\\bexecSync\\b/);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/core/one-yes.test.ts",
+			"assert": "expect(readFileSync(join(root, f), \"utf8\")).toContain(`label: \"${label}\"`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/core/one-yes.test.ts",
+			"assert": "expect(src).not.toMatch(/createInterface|rl\\.question|\\[Y\\/n\\]: /);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/routines-store.test.ts",
+			"assert": "expect(readFileSync(first, \"utf-8\")).toBe(\"EARLIER BACKUP\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/routines-store.test.ts",
+			"assert": "expect(readFileSync(join(home, \".8gent\", backup), \"utf-8\")).toBe(bytes);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/routines-store.test.ts",
+			"assert": "expect(readFileSync(join(home, \".8gent\", other), \"utf-8\")).toBe(\"{second corruption\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/routines-store.test.ts",
+			"assert": "expect(readFileSync(storeOf(home), \"utf-8\")).toBe(\"{broken\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/routines-store.test.ts",
+			"assert": "expect(readFileSync(storeOf(home), \"utf-8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/routines-store.test.ts",
+			"assert": "expect(readFileSync(victim, \"utf-8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/scout.test.ts",
+			"assert": "expect(readFileSync(r.file as string, \"utf-8\")).toMatch(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/cron/scout.test.ts",
+			"assert": "expect(text).toContain(\"news\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/__tests__/queue.test.ts",
+			"assert": "expect(readFileSync(`${path}.lock`, \"utf8\").trim()).toBe(String(process.pid));",
+			"count": 3,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/__tests__/queue.test.ts",
+			"assert": "expect(readFileSync(lock, \"utf8\")).toBe(\"111\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/__tests__/queue.test.ts",
+			"assert": "expect(readFileSync(lock, \"utf8\")).toBe(\"222\\n\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/__tests__/queue.test.ts",
+			"assert": "expect(readFileSync(path, \"utf8\").endsWith(\"\\n\")).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/__tests__/token-gate.test.ts",
+			"assert": "expect(src).toContain(\"sameToken(msg.token, config.authToken)\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/agent-pool-gate.test.ts",
+			"assert": "expect(src).not.toContain(\"isSlashLine\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/dj-day8-audio.test.ts",
+			"assert": "expect(last).toContain(\"ytsearch1:x; echo pwned $(id) --exec evil\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/factory-events.test.ts",
+			"assert": "expect(raw).not.toContain(key);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/factory-events.test.ts",
+			"assert": "expect(readFileSync(target, \"utf8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/service-android.test.ts",
+			"assert": "expect(readFileSync(path.join(elsewhere, \"keep.txt\"), \"utf8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/service-android.test.ts",
+			"assert": "expect(readFileSync(path.join(svc, \"other-service\", \"run\"), \"utf8\")).toBe(\"y\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/service-android.test.ts",
+			"assert": "expect(readFileSync(run, \"utf8\")).toBe(termuxRunScript(ctx));",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/service-android.test.ts",
+			"assert": "expect(readFileSync(svLog, \"utf8\")).toContain(\"up com.8gent.daemon\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/slash.gateway.test.ts",
+			"assert": "expect(src).not.toContain(\"isSlashLine\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(doc).toContain(EXACT);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(raw).not.toContain(\"SECRET-FILE-ID\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"observed.jsonl\"), \"utf8\")).not.toContain(\"CANARY\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"voice.json\"), \"utf8\")).not.toContain(\"CANARY\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(readFileSync(out, \"utf8\").trim()).toBe(`--voice J --chat ${GROUP} --thread 7`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(readFileSync(out, \"utf8\").trim()).toBe(`--voice Jasper --chat ${GROUP}`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/telegram-bridge-group-voice.test.ts",
+			"assert": "expect(src).not.toContain(\"200000003\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/daemon/wake-followups.test.ts",
+			"assert": "expect(readFileSync(victim, \"utf8\")).toBe(\"precious\");",
+			"count": 3,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/deck/reference-breakdown.test.ts",
+			"assert": "expect(readFileSync(out.table, \"utf-8\")).toContain(\"truncated\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(css).toContain(`/* @theme ${e.name} */`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(css).toContain(`/* @theme ${r.theme} */`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(prompt).toContain(\"\\\\`deck_theme\\\\`\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(deck, \"utf8\")).toContain(\"theme: apple\");",
+			"count": 3,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(deck, \"utf8\")).toContain(`theme: ${r.theme}`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(base, \"out\", \"victim.md\"), \"utf8\")).toBe(\"# V\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(base, \"secret.md\"), \"utf8\")).toBe(\"# S\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(base, \"target.txt\"), \"utf8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"apple.css\"), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(out, \"index.json\"), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(out, `${e.name}.css`), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"deck.md\"), \"utf8\")).toBe(\"# A\\n\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/design-systems/__tests__/deck-themes.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"notes.txt\"), \"utf8\")).toBe(\"plain\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/durable-run/flush.test.ts",
+			"assert": "expect(readFileSync(f, \"utf8\").split(\"\\n\").filter(Boolean).length).toBe(5);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/durable-run/flush.test.ts",
+			"assert": "expect(readFileSync(f, \"utf8\")).toBe(\"0\\n1\\n2\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/durable-run/flush.test.ts",
+			"assert": "expect(readFileSync(f, \"utf8\")).toBe(\"a\\nb\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/durable-run/flush.test.ts",
+			"assert": "expect(readFileSync(f, \"utf8\")).toBe(\"no-sync\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/durable-run/flush.test.ts",
+			"assert": "expect(readFileSync(f, \"utf8\")).toBe(\"one\\ntwo\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/benchmark-contract.test.ts",
+			"assert": "expect(src).toContain('trustedEnvValue(\"LMSTUDIO_BASE_URL\")');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/compaction-single-path.test.ts",
+			"assert": "expect(readFileSync(store.file, \"utf-8\")).not.toContain('\"type\":\"compaction\"');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/compaction-single-path.test.ts",
+			"assert": "expect(readFileSync(store.file, \"utf-8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/compaction-single-path.test.ts",
+			"assert": "expect(readFileSync(store.file, \"utf-8\")).toContain('\"type\":\"uncompact\"');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/compaction-single-path.test.ts",
+			"assert": "for (const m of originals) expect(raw).toContain(JSON.stringify(m.content));",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/native-orchestration-preload.test.ts",
+			"assert": "expect(src).toContain(\"new ToolRegistry(config.allTools ?? false, config.role)\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/native-orchestration-preload.test.ts",
+			"assert": "expect(src).toMatch(/if \\(!isLocalProvider\\) this\\.toolRegistry\\.preloadForNative\\(this\\.config\\.role\\);/);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/speak-wiring.test.ts",
+			"assert": "expect(readFileSync(join(root, \"victim.wav\"), \"utf8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/speak-wiring.test.ts",
+			"assert": "expect(readFileSync(log, \"utf8\")).toBe(\"--output=/tmp/pwn.wav --help\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/__tests__/speak-wiring.test.ts",
+			"assert": "expect(readFileSync(log, \"utf8\")).toBe(EVIL);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/android-setup.test.ts",
+			"assert": "expect(readFileSync(p, \"utf-8\")).toBe(\"{not json\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/bug-command.test.ts",
+			"assert": "expect(t).toContain(\"a ~/proj b ~/x c \");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/bug-command.test.ts",
+			"assert": "for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), \"utf8\")).not.toContain(KEY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/bug-report.test.ts",
+			"assert": "expect(log).toContain(\"last 50 lines\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/bug-report.test.ts",
+			"assert": "expect(raw).not.toContain(KEY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/bug-report.test.ts",
+			"assert": "expect(t).not.toContain(KEY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/channel-update.test.ts",
+			"assert": "expect(marker).toContain(\"version 0.20.49\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/channel-update.test.ts",
+			"assert": "expect(readFileSync(execPath, \"utf8\")).toBe(\"8gent Code v0.20.49\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/channel-update.test.ts",
+			"assert": "expect(readFileSync(execPath, \"utf8\")).toBe(\"the old binary\");",
+			"count": 9,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/channel-update.test.ts",
+			"assert": "expect(readFileSync(execPath, \"utf8\")).toBe(`8gent Code v${VERSION}`);",
+			"count": 3,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/child-env.test.ts",
+			"assert": "expect(env).not.toContain(CANARY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/cli-memory-export.test.ts",
+			"assert": "expect(html).toContain(\"hello export\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/doctor-ledger.test.ts",
+			"assert": "expect(readFileSync(paths.coveragePath, \"utf-8\")).toContain(\"runAt\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/doctor-ledger.test.ts",
+			"assert": "expect(readFileSync(paths.validationPath, \"utf-8\")).toContain(\"What needs a human\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/headless-image-input.test.ts",
+			"assert": "expect(session).toContain('\"name\":\"read_image\"');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/judge-install.test.ts",
+			"assert": "expect(readFileSync(p, \"utf-8\")).toBe(\"{ not json\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/local-runtime.test.ts",
+			"assert": "expect(readFileSync(victim, \"utf-8\")).toBe(\"keep\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/local-runtime.test.ts",
+			"assert": "expect(seen).toContain(`ARGS=${llamaServerArgs(\"/m/judge.gguf\", keyPath(env)).join(\" \")}`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/message-boardroom.test.ts",
+			"assert": "expect(raw).not.toContain(\"AAH7k2mQ9xYz\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/observation-pack.test.ts",
+			"assert": "expect(full).toContain(\"log line 0 \\u00e9 status ok\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"G.md\"), \"utf-8\")).toBe(clean);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"U.md\"), \"utf-8\")).toBe(\"Go to /path/to/Tally.\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"U.md\"), \"utf-8\")).toBe(\"Go to FOLDER.\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"U.md\"), \"utf-8\")).toBe(clean);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"U.md\"), \"utf-8\")).toBe(doc);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"UNBLOCK.md\"), \"utf-8\")).toBe(clean);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"UNBLOCK.md\"), \"utf-8\")).toBe(doc);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"UNBLOCK.md\"), \"utf-8\")).toBe(first);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/placeholder-paths.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"UNBLOCK.md\"), \"utf-8\")).toBe(fourth);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/plug-hooks.test.ts",
+			"assert": "expect(readFileSync(p2, \"utf-8\")).toBe(\"reworded\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/plug-hooks.test.ts",
+			"assert": "expect(readFileSync(seen, \"utf-8\").trim().split(\"\\n\")).toEqual([",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/run-gates.property.test.ts",
+			"assert": "expect(src).toContain('gates = [...(gates ?? []), next]');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/run-gates.property.test.ts",
+			"assert": "expect(src).toContain(\"gateCommands\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/runtime-fetch.test.ts",
+			"assert": "expect(readFileSync(dest, \"utf-8\")).toBe(\"GOOD\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/runtime-fetch.test.ts",
+			"assert": "expect(readFileSync(dest, \"utf-8\")).toBe(rel.good);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/scratch-exclude.test.ts",
+			"assert": "expect(readFileSync(join(d, \".tmp/.gitignore\"), \"utf8\")).toBe(SCRATCH_IGNORE_BODY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(`${exe}.old`, \"utf8\")).toBe(\"OLD\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(exe, \"utf8\")).toBe(\"BASELINE-0.20.0\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(exe, \"utf8\")).toBe(\"DEV\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(exe, \"utf8\")).toBe(\"NEW-8GENT-0.20.0\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(exe, \"utf8\")).toBe(\"OLD\");",
+			"count": 7,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(real, \"utf8\")).toBe(\"NEW-8GENT-0.20.0\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/self-update.test.ts",
+			"assert": "expect(readFileSync(real, \"utf8\")).toBe(\"OLD-8GENT-0.19.0\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/source-update.test.ts",
+			"assert": "expect(before).toContain(\"<<<<<<<\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/source-update.test.ts",
+			"assert": "expect(readFileSync(join(clone, \"a.txt\"), \"utf8\")).toBe(\"my edit\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/source-update.test.ts",
+			"assert": "expect(readFileSync(join(clone, \"a.txt\"), \"utf8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/source-update.test.ts",
+			"assert": "expect(readFileSync(join(clone, \"extra.txt\"), \"utf8\")).toBe(\"my precious untracked\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/source-update.test.ts",
+			"assert": "expect(readFileSync(join(clone, \"mine.txt\"), \"utf8\")).toBe(\"untracked work\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/term-tools-ownership.test.ts",
+			"assert": "expect(readFileSync(a.ownerPath, \"utf-8\")).toBe(\"4100\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/term-tools-ownership.test.ts",
+			"assert": "expect(readFileSync(outside, \"utf-8\")).toBe(\"keep me\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/term-tools-ownership.test.ts",
+			"assert": "expect(readFileSync(p, \"utf-8\")).toBe(\"old\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tool-gate.test.ts",
+			"assert": "expect(sent).not.toContain(\"hunter2\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-cd-prefix.test.ts",
+			"assert": "expect(readFileSync(join(inbox(), \"docs\", \"doc-1.md\"), \"utf-8\")).toBe(\"doc-1.md\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-cd-prefix.test.ts",
+			"assert": "expect(readFileSync(join(inbox(), \"note-1.txt\"), \"utf-8\")).toBe(\"note-1.txt\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-cd-prefix.test.ts",
+			"assert": "expect(readFileSync(join(inbox(), \"notes\", \"note-1.txt\"), \"utf-8\")).toBe(\"note-1.txt\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-cd-prefix.test.ts",
+			"assert": "expect(readFileSync(join(inbox(), \"sheets\", \"sheet-1.csv\"), \"utf-8\")).toBe(\"sheet-1.csv\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-cd-prefix.test.ts",
+			"assert": "expect(readFileSync(join(root, \"x.txt\"), \"utf-8\")).toBe(\"root file\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-mcp-lean.test.ts",
+			"assert": "expect(readFileSync(path.replace(\"<HOME>\", on.home), \"utf8\")).toContain(SENTINEL);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-mcp-lean.test.ts",
+			"assert": "expect(readFileSync(sp, \"utf8\")).not.toContain(SECRET);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-mcp-lean.test.ts",
+			"assert": "expect(readFileSync(sp, \"utf8\")).toContain(\"[REDACTED:\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-overwrite-guard.test.ts",
+			"assert": "expect(readFileSync(f, \"utf-8\")).toBe(\"b\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-overwrite-guard.test.ts",
+			"assert": "expect(readFileSync(file, \"utf-8\")).toBe(\"export const real = 6;\\n\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-overwrite-guard.test.ts",
+			"assert": "expect(readFileSync(file, \"utf-8\")).toBe(\"mine\\n\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-post-message.test.ts",
+			"assert": "expect(last).not.toContain(\"secret caption\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-post-message.test.ts",
+			"assert": "expect(line).toContain(\"-200000001\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-post-message.test.ts",
+			"assert": "expect(readFileSync(got, \"utf8\")).toBe(\"checked bytes\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/tools-post-message.test.ts",
+			"assert": "expect(readFileSync(settings, \"utf8\")).toBe(before);",
+			"count": 4,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/turn-budget-tui.test.ts",
+			"assert": "expect(readFileSync(out, \"utf8\")).toBe(\"[[1]]\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/eight/turn-review-flag.test.ts",
+			"assert": "expect(readFileSync(join(repo, \"stray.ts\"), \"utf-8\")).toContain(\"export const x\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/film-craft/film-craft.test.ts",
+			"assert": "expect(readFileSync(join(d, \"film.sh\"), \"utf8\")).toContain(\"set -euo pipefail\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/film-craft/film-craft.test.ts",
+			"assert": "expect(readFileSync(log, \"utf8\").trim().split(\"\\n\").sort()).toEqual([",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/film-craft/film-craft.test.ts",
+			"assert": "expect(script).toContain(\"touch\"); // the evil text is in the script, as text",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/gamedev/harness-local-media.test.ts",
+			"assert": "expect(readFileSync(sheet).equals(Buffer.from(PNG_B64, \"base64\"))).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/marketplace/install.test.ts",
+			"assert": "expect(readFileSync(join(r.pkg.dir, \"index.ts\"), \"utf-8\")).toContain(\"export default\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/marketplace/install.test.ts",
+			"assert": "expect(readFileSync(join(victim, \"CANARY\"), \"utf8\")).toBe(\"keep me\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/marketplace/npm-tar.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"out\", \"lib\", \"a.js\"), \"utf8\")).toBe(\"hello\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/mcp/client.test.ts",
+			"assert": "expect(readFileSync(pids, \"utf8\")).toBe(\"\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/mcp/lean.test.ts",
+			"assert": "expect(readFileSync(path, \"utf8\")).not.toContain(secret);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/mcp/lean.test.ts",
+			"assert": "expect(readFileSync(path, \"utf8\")).toBe(\"kept\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/mcp/lean.test.ts",
+			"assert": "expect(readFileSync(path, \"utf8\")).toBe(big);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/mcp/lean.test.ts",
+			"assert": "expect(readFileSync(path, \"utf8\")).toContain(\"[REDACTED:test]\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/purge.test.ts",
+			"assert": "expect(readFileSync(join(dir, f)).includes(\"canaryfile\")).toBe(false);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/purge.test.ts",
+			"assert": "expect(readFileSync(path).includes(\"canaryfile\")).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(file).equals(original)).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(file).equals(tampered)).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"audit.jsonl\"), \"utf8\").includes(\"canarylog\")).toBe(false);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"audit.jsonl\"), \"utf8\")).toContain(\"partial_not_sealed\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"audit.jsonl\"), \"utf8\")).toContain(\"rejected_instruction\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"matrix.json\"), \"utf8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"matrix.json\"), \"utf8\")).toBe(matrixBefore);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"memory.db.enc\")).equals(before)).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"memory.db.enc\")).includes(\"canarywipe\")).toBe(false);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, \"memory.db.enc\")).subarray(0, 5).toString()).toBe(\"8GMV1\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/telegram-memory.test.ts",
+			"assert": "expect(readFileSync(join(s.dir, f)).includes(\"canaryplain\")).toBe(false);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/wiki.test.ts",
+			"assert": "expect(aliceContent).toContain(\"# Alice\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/memory/wiki.test.ts",
+			"assert": "expect(indexContent).toContain(\"# Wiki Index\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/music/tests/dj-safe-fast.test.ts",
+			"assert": "expect(readFileSync(file, \"utf-8\")).toBe(\"[1,2]\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/music/tests/dj-tools.test.ts",
+			"assert": "expect(readFileSync(dest, \"utf-8\")).toBe(\"binary:dj-mpv-linux-x64\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/node-compat/runtime-deps-install-scripts.test.ts",
+			"assert": "expect(readFileSync(join(root, file), \"utf8\")).toContain(pkg);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/orchestration/child-finishes-own-note.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"notes/8MO.md\"), \"utf8\")).toBe(\"Shortened the tagline.\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/auto-approve-in-memory.test.ts",
+			"assert": "expect(readFileSync(file, \"utf8\")).toBe(body);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/permission-mode.test.ts",
+			"assert": "expect(readFileSync(join(w.dir, \"keep.txt\"), \"utf-8\")).toBe(\"original\\n\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/permission-mode.test.ts",
+			"assert": "expect(readFileSync(join(w.dir, \"made.txt\"), \"utf-8\")).toBe(\"ok\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/resume-safety.test.ts",
+			"assert": "expect(readFileSync(file, \"utf8\")).toBe(\"{ not json\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/s1-created-files.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"made.txt\"), \"utf8\")).toBe(\"\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/s1-created-files.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"made.txt\"), \"utf8\")).toBe(\"edited\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/s1-created-files.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"old.log\"), \"utf8\")).toBe(\"pre-existing\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/s1-created-files.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"out.txt\"), \"utf8\")).toBe(\"the user's only copy\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/s1-created-files.test.ts",
+			"assert": "expect(readFileSync(join(ws, \"out.txt\"), \"utf8\")).toBe(\"x\\ny\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/system-one-log.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"audit\", \"system-one.jsonl\"), \"utf8\")).not.toContain(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/system-one-log.test.ts",
+			"assert": "expect(readFileSync(target, \"utf8\")).toBe(\"keep\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/permissions/system-one-log.test.ts",
+			"assert": "for (const secret of p.secrets) expect(raw).not.toContain(secret);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/providers/locality-wire.test.ts",
+			"assert": "expect(readFileSync(ledger, \"utf8\")).not.toContain(secret);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/providers/locality.test.ts",
+			"assert": "expect(raw).not.toContain(secret);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/providers/locality.test.ts",
+			"assert": "expect(readFileSync(f, \"utf8\")).toBe('{\"voice\": {\"on\": tr');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/render/backend.test.ts",
+			"assert": "expect(profile).toContain(\"8gent-render-probe-\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/secrets/keys-set.test.ts",
+			"assert": "expect(readFileSync(p, \"utf-8\")).toBe(\"OTHER=keepme\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/secrets/keys-set.test.ts",
+			"assert": "expect(readFileSync(p, \"utf-8\")).toBe(`OTHER=keepme\\nMINIMAX_API_KEY=${GOOD}\\n`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/secrets/keys-set.test.ts",
+			"assert": "expect(readFileSync(victim, \"utf-8\")).toBe(\"do not touch\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/self-autonomy/selfimprove.test.ts",
+			"assert": "expect(docker).toMatch(/chmod 700 \\/tmp\\/8gent-work/);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/self-autonomy/selfimprove.test.ts",
+			"assert": "expect(docker).toMatch(/COPY bin\\/ bin\\//);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/self-autonomy/selfimprove.test.ts",
+			"assert": "expect(proof).toContain(\"/tmp/8gent-work\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/self-autonomy/selfimprove.test.ts",
+			"assert": "expect(wf).toContain(\"docker build -t cell-image .\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/settings/scrub-names.test.ts",
+			"assert": "expect(readFileSync(getSettingsFilePath(), \"utf-8\")).not.toContain(KEY);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/skills/creator.test.ts",
+			"assert": "expect(content).toMatch(/^name: /m);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/telemetry/flow-schema-doc.test.ts",
+			"assert": "expect(text).toContain(\"NOTHING in this stream may enter a cloud model prompt\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/terminal-tab/tmux-session.test.ts",
+			"assert": "expect(readFileSync(dead.ownerPath, \"utf-8\")).toBe(\"2147483000\\n777\\n\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/terminal-tab/tmux-session.test.ts",
+			"assert": "expect(readFileSync(thisTmuxRun().ownerPath, \"utf-8\")).toMatch(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/tools/__tests__/eight-browser.test.ts",
+			"assert": "expect(readFileSync(log, \"utf8\")).toContain(\"Permission denied (1100)\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/tools/__tests__/eight-browser.test.ts",
+			"assert": "expect(readFileSync(out).equals(pngHeader(640, 480))).toBe(true);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/tools/__tests__/video-deck.test.ts",
+			"assert": "expect(file).toBe(\"0:00 One\\n0:02 Two\\n0:05 Three\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/tools/__tests__/video-deck.test.ts",
+			"assert": "expect(readFileSync(join(outside, \"victim.mp4\"), \"utf8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/tools/__tests__/video-deck.test.ts",
+			"assert": "expect(readFileSync(victim, \"utf8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/tools/__tests__/video-deck.test.ts",
+			"assert": "expect(src).not.toMatch(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/voice/termux-local-stt-cleanup.test.ts",
+			"assert": "expect(readFileSync(join(outside, \"keep.txt\"), \"utf-8\")).toBe(\"keep\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/voice/termux-local-stt-cleanup.test.ts",
+			"assert": "expect(readFileSync(managedWhisperBin(env), \"utf-8\")).toBe(\"BUILT\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/voice/termux-local-stt-cleanup.test.ts",
+			"assert": "expect(readFileSync(r.marker, \"utf-8\")).toBe(\"quit -q\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/voice/termux-local-stt-cleanup.test.ts",
+			"assert": "expect(readFileSync(to, \"utf-8\")).toBe(\"NEW-BINARY\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "packages/voice/termux-local-stt-cleanup.test.ts",
+			"assert": "expect(readFileSync(to, \"utf-8\")).toBe(\"OLD-BINARY\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/apply-release-key.test.ts",
+			"assert": "expect(readFileSync(before.ps1, \"utf8\")).toBe(snapshot.ps1);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/apply-release-key.test.ts",
+			"assert": "expect(readFileSync(before.pub, \"utf8\")).toBe(snapshot.pub);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/apply-release-key.test.ts",
+			"assert": "expect(readFileSync(before.sh, \"utf8\")).toBe(snapshot.sh);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/apply-release-key.test.ts",
+			"assert": "expect(readFileSync(before.ts, \"utf8\")).toBe(snapshot.ts);",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/apply-release-key.test.ts",
+			"assert": "expect(readFileSync(files().sh, \"utf8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/changelog-release.test.ts",
+			"assert": "expect(written).toContain(\"## [Unreleased]\\n\\n## [0.2.0] - 2026-02-02\\n\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/install-sh.test.ts",
+			"assert": "expect(logged).toContain(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/install-sh.test.ts",
+			"assert": "expect(logged).toContain(\"-P RWTESTKEY\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/install-sh.test.ts",
+			"assert": "expect(readFileSync(log, \"utf8\")).toContain(\"-P RWTESTKEY\");",
+			"count": 2,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/install-sh.test.ts",
+			"assert": "expect(readFileSync(log, \"utf8\")).toMatch(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(readFileSync(join(out, \"install.ps1\"), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(readFileSync(join(out, \"install.sh\"), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(readFileSync(join(out, \"releases\", `v${VERSION}`, \"SHA256SUMS.minisig\"), \"utf8\")).toContain(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(readFileSync(join(out, \"releases\", `v${VERSION}`, ARTIFACT), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(readFileSync(join(out, \"stable\"), \"utf8\")).toBe(`${VERSION}\\n`);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(readFileSync(marker, \"utf8\")).toBe(\"\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/publish-release.test.ts",
+			"assert": "expect(sums).toContain(manifest.artifacts[0].sha256);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/release-version.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"bin\", \"8gent.ts\"), \"utf8\")).toBe(",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/release-version.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"README.md\"), \"utf8\")).toContain('alt=\"v0.19.1\"');",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/release-version.test.ts",
+			"assert": "expect(readFileSync(join(dir, \"README.md\"), \"utf8\")).toContain(\"version-0.19.1-\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/release-version.test.ts",
+			"assert": "expect(readFileSync(join(WORKFLOWS, f), \"utf8\")).toMatch(/^\\s*workflow_dispatch:/m);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/release-version.test.ts",
+			"assert": "expect(wf).toContain(\"release/next\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/lib/release.test.ts",
+			"assert": "expect(readFileSync(join(out, \"stable\"), \"utf8\").trim()).toBe(VERSION);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/package-8gm.test.ts",
+			"assert": "expect(body).toContain(\"read-only\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/package-8gm.test.ts",
+			"assert": "expect(body).toContain(mandate);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/provision-tenant/index.test.ts",
+			"assert": "expect(minute).toContain(\"# Tenant Provisioning Minute - james\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/register-control-crons.test.mjs",
+			"assert": "expect(readFileSync(cronFile(dir), \"utf8\")).toBe(before);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/register-control-crons.test.mjs",
+			"assert": "expect(readFileSync(cronFile(dir), \"utf8\")).toBe(first);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/register-control-crons.test.mjs",
+			"assert": "expect(readFileSync(cronFile(dir), \"utf8\")).toBe(garbage);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/register-control-crons.test.mjs",
+			"assert": "expect(readFileSync(cronFile(dir), \"utf8\")).toBe(object);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "scripts/restore-local-services.test.mjs",
+			"assert": "expect(text).not.toContain(\"/home/artale/runner-ship\");",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "tests/security/home-resolver.test.ts",
+			"assert": "expect(src).toMatch(/\\bresolveHome\\s*\\(/);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "tests/security/workflow-injection.test.ts",
+			"assert": "expect(readFileSync(join(cwd, \"pr_body.md\"), \"utf-8\")).toContain(titleBomb);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		},
+		{
+			"file": "tests/security/workflow-injection.test.ts",
+			"assert": "expect(unpinned).toEqual([]);",
+			"count": 1,
+			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
+		}
+	]
+}

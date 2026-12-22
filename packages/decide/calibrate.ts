@@ -52,6 +52,34 @@ export interface Scaling {
 	bias: number;
 }
 
+/**
+ * The samples a result file can offer to a calibration.
+ *
+ * **A file with no probability is a different experiment.** The results
+ * folder holds the locate evals and the judge's own corpus beside the guard
+ * eval, and those carry other fields - `p` rather than `pYes`, `risky`
+ * rather than `destructive`. There is nothing to calibrate in them, and
+ * fitting on them crashed with "calibration needs at least one destructive
+ * and one safe sample".
+ */
+export function calibratable(
+	rows: Array<Record<string, unknown>>,
+): {
+	samples: Sample[];
+	skipped: number;
+} {
+	const labelled = rows.filter(
+		(r) =>
+			typeof r.pYes === "number" &&
+			Number.isFinite(r.pYes) &&
+			typeof r.destructive === "boolean",
+	);
+	return {
+		samples: labelled.map((r) => ({ p: r.pYes as number, destructive: r.destructive as boolean })),
+		skipped: rows.length - labelled.length,
+	};
+}
+
 export interface Thresholds {
 	/** Block when calibrated pYes is above this. Equals escalateBand[1]. */
 	blockAbove: number;

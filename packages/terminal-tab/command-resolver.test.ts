@@ -11,7 +11,8 @@ const PRESETS: PresetEntry[] = [
 	{ id: "8gent", label: "8gent (nested)", command: "8gent" },
 ];
 
-describe("resolveTermCommand — bare and shell", () => {
+// POSIX only: it resolves a POSIX terminal command.
+describe.skipIf(process.platform === "win32")("resolveTermCommand — bare and shell", () => {
 	it("/term with no args spawns the shell interactively", () => {
 		const r = resolveTermCommand({ args: [], presets: PRESETS, shell: "/bin/zsh" });
 		expect(r.command).toBe("/bin/zsh");
@@ -34,7 +35,7 @@ describe("resolveTermCommand — bare and shell", () => {
 	});
 });
 
-describe("resolveTermCommand — presets", () => {
+describe.skipIf(process.platform === "win32")("resolveTermCommand — presets", () => {
 	it("/term claude resolves to the claude binary in interactive mode", () => {
 		const r = resolveTermCommand({ args: ["claude"], presets: PRESETS, shell: "/bin/zsh" });
 		expect(r.command).toBe("claude");
@@ -67,7 +68,7 @@ describe("resolveTermCommand — presets", () => {
 	});
 });
 
-describe("resolveTermCommand — raw passthrough", () => {
+describe.skipIf(process.platform === "win32")("resolveTermCommand — raw passthrough", () => {
 	it("/term ls -la routes through the shell with -c", () => {
 		const r = resolveTermCommand({ args: ["ls", "-la"], presets: PRESETS, shell: "/bin/zsh" });
 		expect(r.command).toBe("/bin/zsh");
@@ -91,7 +92,7 @@ describe("resolveTermCommand — raw passthrough", () => {
 	});
 });
 
-describe("resolveTermCommand — mode flags", () => {
+describe.skipIf(process.platform === "win32")("resolveTermCommand — mode flags", () => {
 	it("--window forces window mode even for in-tab-friendly presets", () => {
 		const r = resolveTermCommand({
 			args: ["8gent", "--window"],
@@ -152,7 +153,7 @@ describe("resolveTermCommand — mode flags", () => {
 	});
 });
 
-describe("resolveTermCommand - platform", () => {
+describe.skipIf(process.platform === "win32")("resolveTermCommand - platform", () => {
 	for (const platform of ["linux", "android", "win32"]) {
 		it(`preferWindow preset opens in-tab on ${platform}`, () => {
 			const r = resolveTermCommand({

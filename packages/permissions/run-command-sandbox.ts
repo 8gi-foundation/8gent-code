@@ -899,13 +899,24 @@ function notifyReadRuleOff(reason: string, required: boolean): void {
  * dirs (keys/): those are created (0700) first so they are always bound, and
  * then covered by an empty tmpfs so the command cannot read the key (#4132).
  */
-export function buildBwrapArgs(p: ProtectedPaths = protectedRunCommandPaths()): string[] {
+export function buildBwrapArgs(
+	p: ProtectedPaths = protectedRunCommandPaths(),
+	/** False only on a host that gives bwrap a mount namespace but not a PID one. */
+	pidNamespace = true,
+): string[] {
 	for (const d of p.dirs.filter(isReadDenied)) {
 		try {
 			fs.mkdirSync(d, { recursive: true, mode: 0o700 });
 		} catch {}
 	}
-	const args = ["--dev-bind", "/", "/"];
+	// Its own PID namespace and a fresh /proc (8SO on PR 71, #72): without them a command
+	// running as the daemon's user opens /proc/<daemon pid>/root/<data>/keys/ and reads
+	// past the tmpfs below, and a setsid double fork outlives the command. With them,
+	// no outside process is visible, and every process the command started dies when
+	// it exits (the namespace's init goes, the kernel ends the rest).
+	const args = pidNamespace
+		? ["--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc"]
+		: ["--dev-bind", "/", "/"];
 	for (const target of [...p.files, ...p.dirs]) {
 		if (fs.existsSync(target)) args.push("--ro-bind", target, target);
 	}
@@ -957,8 +968,38 @@ function findBwrap(): string | undefined {
 }
 
 export type RunCommandSandbox =
-	| { applied: true; mechanism: "seatbelt" | "bwrap" }
+	/**
+	 * `withoutPidNamespace`: bwrap applies, but this host refuses it a PID namespace, so
+	 * commands run with the mount-only args (the protected paths still hold; /proc of
+	 * the daemon and survivors of a command do not). Vessel work refuses such a host.
+	 */
+	| { applied: true; mechanism: "seatbelt" | "bwrap"; withoutPidNamespace?: true }
 	| { applied: false; reason: string; required: boolean };
+
+/**
+ * bwrap on this host, from a probe of argument sets (8SO after PR 71): the full args with
+ * a PID namespace and a fresh /proc first; where only a mount namespace is allowed, the
+ * mount-only args, so ordinary commands keep their boundary instead of losing bwrap.
+ */
+export function linuxBwrapStatus(
+	works: (args: string[]) => boolean,
+):
+	| { applied: true; mechanism: "bwrap"; withoutPidNamespace?: true }
+	| { applied: false; reason: string } {
+	if (works(buildBwrapArgs({ roots: [], files: [], dirs: [] }, true)))
+		return { applied: true, mechanism: "bwrap" };
+	if (works(buildBwrapArgs({ roots: [], files: [], dirs: [] }, false)))
+		return { applied: true, mechanism: "bwrap", withoutPidNamespace: true };
+	return { applied: false, reason: "bwrap cannot create a namespace here" };
+}
+
+/** The bwrap args for a status: the mount-only set where the host has no PID namespace for bwrap. */
+export function bwrapArgsForStatus(
+	status: { withoutPidNamespace?: true },
+	p: ProtectedPaths = protectedRunCommandPaths(),
+): string[] {
+	return buildBwrapArgs(p, status.withoutPidNamespace !== true);
+}
 
 /** Which OS boundary run_command gets on this host, and why not when none. */
 export function runCommandSandboxStatus(): RunCommandSandbox {
@@ -982,9 +1023,7 @@ function sandboxStatusInner(): RunCommandSandbox | { applied: false; reason: str
 	if (process.platform === "linux") {
 		const bwrap = findBwrap();
 		if (!bwrap) return { applied: false, reason: "bwrap not installed" };
-		if (!probe(bwrap, ["--dev-bind", "/", "/", "/bin/true"]))
-			return { applied: false, reason: "bwrap cannot create a namespace here" };
-		return { applied: true, mechanism: "bwrap" };
+		return linuxBwrapStatus((args) => probe(bwrap, [...args, "/bin/true"]));
 	}
 	return { applied: false, reason: `no OS sandbox on ${process.platform}` };
 }
@@ -1119,7 +1158,7 @@ export function wrapRunCommand(command: string, read?: OsReadSpec): string {
 	}
 	const bwrap = findBwrap() as string;
 	const readRule = linuxReadPrefix(read) ?? [];
-	return [bwrap, ...buildBwrapArgs(), ...readRule, "/bin/sh", "-c", command]
+	return [bwrap, ...bwrapArgsForStatus(status), ...readRule, "/bin/sh", "-c", command]
 		.map(shellQuote)
 		.join(" ");
 }
@@ -1142,5 +1181,5 @@ export function wrapRunCommandArgv(bin: string, args: readonly string[]): string
 	}
 	if (status.mechanism === "seatbelt")
 		return [SANDBOX_EXEC, "-p", buildRunCommandProfile(), bin, ...args];
-	return [findBwrap() as string, ...buildBwrapArgs(), bin, ...args];
+	return [findBwrap() as string, ...bwrapArgsForStatus(status), bin, ...args];
 }

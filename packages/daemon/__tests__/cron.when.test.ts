@@ -124,10 +124,18 @@ async function expectNoSurvivor(check: (pidFile: string) => string, wantQueued: 
 const queued = { prompt: "review the open issues", queued: true };
 
 describe("cron when gate", () => {
-	it("flag off: a job with `when` queues exactly as today and gains no new fields", async () => {
+	it("flag off: a job with `when` queues exactly as today and the gate adds no state", async () => {
 		const { results, saved } = await run([job({ when: "exit 1" })]);
 		expect(results).toEqual([queued]);
-		expect(Object.keys(saved[0]).sort()).toEqual(Object.keys(job({ when: "exit 1" })).sort());
+		// The property is that the gate adds no state of its own when it is
+		// off. Comparing the whole key set would pin every field the daemon
+		// records about a run - including the outcome of the run, which the
+		// daemon is supposed to record (a983ab8a). The saved job must keep
+		// every field it was given, and the gate must add none.
+		expect(saved[0].skips).toBeUndefined();
+		for (const key of Object.keys(job({ when: "exit 1" }))) {
+			expect(saved[0]).toHaveProperty(key);
+		}
 	});
 
 	it("flag on, exit 0: the prompt is queued", async () => {

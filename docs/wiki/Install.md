@@ -8,8 +8,9 @@ Pick one route. All of them give you the `8gent` command.
 |---|---|---|
 | Standalone binary, macOS and Linux (x64, arm64) | `curl -fsSL https://raw.githubusercontent.com/8gi-foundation/8gent-code/main/scripts/install.sh \| sh` | nothing else |
 | Standalone binary, Windows | `irm https://raw.githubusercontent.com/8gi-foundation/8gent-code/main/scripts/install.ps1 \| iex` (PowerShell 5.1 or 7) | no admin rights, no Bun or Node |
-| npm | `npm install -g @8gi-foundation/8gent-code` | Node 22.5 or newer (`engines` in `package.json`) |
 | From source | `git clone`, then `bun install`, then `bun run tui` | [Bun](https://bun.sh) |
+
+The npm package `@8gi-foundation/8gent-code` is withdrawn and is not a supported install route.
 
 The one-line scripts install the newest published release, not the code on `main`. If no release has a binary for your machine, the script says so and stops with nothing changed. Both scripts check the download against the release `SHA256SUMS` and check the new binary reports the release version before replacing anything. Optional settings: `EIGHT_VERSION`, `EIGHT_INSTALL_DIR`, and on Windows `EIGHT_NO_MODIFY_PATH=1`. To update a binary install, run the same line again. Details: [Install and first run](../user/install.md).
 
@@ -23,14 +24,9 @@ The binary goes to `~/.local/bin` on macOS and Linux (make sure it is on your PA
 - Android (Termux, kali and arch proots): [../install/android-termux.md](../install/android-termux.md)
 - Every provider and setting: [../install/providers.md](../install/providers.md)
 
-## What the npm launcher does
-
-`bin/8gent-run.js` runs the built CLI with Bun when Bun is on your PATH. If Bun is missing it falls back to the Node build in `dist/node/` (Node 22.5 or newer). If Bun is missing and there is no Node build, it prints the Bun install command for you to run; it does not run it. It also refuses to start inside another 8gent tool shell.
-
 ## What install does
 
-- Puts the `8gent` command (also `8` and `8gent-code` for npm installs, per `bin` in `package.json`) on your machine.
-- npm only: runs `scripts/postinstall.js`, which prints a welcome line and makes no network requests. On macOS only (and not in CI) it also tries to compile a small bundled helper with `packages/eyes/native/build.sh`; a failure is non-fatal. Set `EIGHT_SKIP_BRIDGE_BUILD=1` to skip it.
+- Puts the `8gent` command on your machine.
 
 ## What install does not do
 

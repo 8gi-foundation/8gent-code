@@ -350,7 +350,14 @@ describe("third review: an empty or unrun loop, and a cd that lands on -", () =>
 	});
 });
 
-describe("symlinks on a real filesystem", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("symlinks on a real filesystem", () => {
 	const ws = fs.mkdtempSync(path.join(os.tmpdir(), "wb-inline-ws-"));
 	const outside = fs.mkdtempSync(path.join(os.tmpdir(), "wb-inline-out-"));
 	fs.writeFileSync(path.join(outside, "secret.txt"), "secret");

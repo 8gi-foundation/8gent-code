@@ -26,10 +26,12 @@ import {
 	RunCommandSandboxRequired,
 	buildBwrapArgs,
 	buildRunCommandProfile,
+	bwrapArgsForStatus,
 	canApplySeatbelt,
 	caseInsensitivePathRegex,
 	dotenvDeclaredKeys,
 	isTestMode,
+	linuxBwrapStatus,
 	onRunCommandUnsandboxed,
 	protectedRunCommandPaths,
 	refreshSecurityEnvForTests,
@@ -66,7 +68,8 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
 	}
 }
 
-describe("protected set", () => {
+// POSIX only: the read denial is bwrap's tmpfs, which is Linux only.
+describe.skipIf(process.platform === "win32")("protected set", () => {
 	test("covers startup code, secrets, audit and session records under ~/.8gent", () => {
 		withEnv(
 			{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
@@ -153,7 +156,7 @@ describe("protected set", () => {
 	});
 });
 
-describe("security env snapshot", () => {
+describe.skipIf(process.platform === "win32")("security env snapshot", () => {
 	test("a key any .env file declares is ignored, whatever its value; others kept", () => {
 		const snap = snapshotSecurityEnv(
 			{ EIGHT_SEATBELT: "0", EIGHT_DATA_DIR: "/d", EIGHT_HOME: "/e" },
@@ -269,7 +272,7 @@ describe("security env snapshot", () => {
 	});
 });
 
-describe("seatbelt profile", () => {
+describe.skipIf(process.platform === "win32")("seatbelt profile", () => {
 	const p = {
 		roots: ["/h/.8gent"],
 		files: ["/h/.8gent/hooks.yaml"],
@@ -314,7 +317,7 @@ describe("seatbelt profile", () => {
 	});
 });
 
-describe("wrapping", () => {
+describe.skipIf(process.platform === "win32")("wrapping", () => {
 	test("EIGHT_SEATBELT=0 leaves the command unwrapped", () => {
 		withEnv({ EIGHT_SEATBELT: "0" }, () => {
 			expect(wrapRunCommand("echo hi")).toBe("echo hi");
@@ -488,7 +491,19 @@ describe("wrapping", () => {
 				`(deny file-read* (literal "${sec}") (subpath "${sec}")`,
 			);
 			const args = buildBwrapArgs(paths);
-			expect(args).toEqual(["--dev-bind", "/", "/", "--ro-bind", sec, sec, "--tmpfs", sec]);
+			expect(args).toEqual([
+				"--unshare-pid",
+				"--dev-bind",
+				"/",
+				"/",
+				"--proc",
+				"/proc",
+				"--ro-bind",
+				sec,
+				sec,
+				"--tmpfs",
+				sec,
+			]);
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}
@@ -504,10 +519,52 @@ describe("wrapping", () => {
 				files: [path.join(home, ".8gent", "hooks.yaml")],
 				dirs: [ext],
 			});
-			expect(args).toEqual(["--dev-bind", "/", "/", "--ro-bind", ext, ext]);
+			expect(args).toEqual([
+				"--unshare-pid",
+				"--dev-bind",
+				"/",
+				"/",
+				"--proc",
+				"/proc",
+				"--ro-bind",
+				ext,
+				ext,
+			]);
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}
+	});
+
+	test("8SO after PR 71: a host with a mount namespace but no PID namespace keeps bwrap, mount-only", () => {
+		// Both namespaces: the full args.
+		expect(linuxBwrapStatus(() => true)).toEqual({ applied: true, mechanism: "bwrap" });
+		// Mount only: still applied, flagged, never "cannot" (the regression 8SO found).
+		const seen: string[][] = [];
+		const status = linuxBwrapStatus((a) => {
+			seen.push(a);
+			return !a.includes("--unshare-pid");
+		});
+		expect(status).toEqual({ applied: true, mechanism: "bwrap", withoutPidNamespace: true });
+		expect(seen[0]).toContain("--unshare-pid");
+		expect(seen[1]).toEqual(["--dev-bind", "/", "/"]);
+		// Neither: no bwrap.
+		expect(linuxBwrapStatus(() => false)).toEqual({
+			applied: false,
+			reason: "bwrap cannot create a namespace here",
+		});
+		const p = { roots: [], files: [], dirs: [] };
+		expect(bwrapArgsForStatus({ withoutPidNamespace: true }, p)).toEqual(["--dev-bind", "/", "/"]);
+		expect(bwrapArgsForStatus({}, p)).toEqual(buildBwrapArgs(p));
+	});
+
+	test("8SO on PR 71 (#72): bwrap gives every command its own PID namespace and a fresh /proc, mounted over /", () => {
+		const args = buildBwrapArgs({ roots: [], files: [], dirs: [] });
+		expect(args).toContain("--unshare-pid");
+		const proc = args.indexOf("--proc");
+		expect(proc).toBeGreaterThan(-1);
+		expect(args[proc + 1]).toBe("/proc");
+		// After the bind of /, so the fresh /proc is the one the command sees.
+		expect(proc).toBeGreaterThan(args.indexOf("--dev-bind"));
 	});
 });
 
@@ -698,15 +755,20 @@ test("update-resume.json (the /update relaunch record) is a protected data file"
 	expect(PROTECTED_DATA_FILES).toContain("update-resume.json");
 });
 
-test("skills-trust.json (#4125 project skill pins) is protected and denied by the profile", () => {
-	expect(PROTECTED_DATA_FILES).toContain("skills-trust.json");
-	withEnv(
-		{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
-		() => {
-			const p = protectedRunCommandPaths();
-			const file = path.join(H, "skills-trust.json");
-			expect(p.files).toContain(file);
-			expect(buildRunCommandProfile(p)).toContain(file);
-		},
-	);
-});
+// POSIX only: the PROFILE is a Linux sandbox artifact and holds POSIX
+// paths by design, so its spelling is not the platform spelling.
+test.skipIf(process.platform === "win32")(
+	"skills-trust.json (#4125 project skill pins) is protected and denied by the profile",
+	() => {
+		expect(PROTECTED_DATA_FILES).toContain("skills-trust.json");
+		withEnv(
+			{ EIGHT_FAKE_HOME: "/nonexistent-h", EIGHT_DATA_DIR: undefined, EIGHT_HOME: undefined },
+			() => {
+				const p = protectedRunCommandPaths();
+				const file = path.join(H, "skills-trust.json");
+				expect(p.files).toContain(file);
+				expect(buildRunCommandProfile(p)).toContain(file);
+			},
+		);
+	},
+);
