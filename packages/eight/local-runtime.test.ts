@@ -321,6 +321,13 @@ describe("ollama fallback start", () => {
 });
 
 describe("pid and log files: O_NOFOLLOW and 0600", () => {
+	// NOT guarded on Windows, and that is deliberate: this is a PRODUCT GAP, not a
+	// platform fact. `openPrivate` opens with `fsc.O_NOFOLLOW ?? 0`, and Windows has no
+	// O_NOFOLLOW, so the flag degrades to 0 and the symlink IS followed - the promise
+	// "never through a symlink" does not hold there. Guarding it would turn a real
+	// security gap into a green Windows run (NTFS symlinks and junctions are creatable).
+	// So this test stays RED on Windows until the module uses
+	// FILE_FLAG_OPEN_REPARSE_POINT (or an equivalent). Do not "fix" it by skipping.
 	test("a symlinked log is refused and its target is untouched", () => {
 		const dir = tmp();
 		const victim = join(dir, "victim.txt");
@@ -331,7 +338,11 @@ describe("pid and log files: O_NOFOLLOW and 0600", () => {
 		expect(readFileSync(victim, "utf-8")).toBe("keep");
 	});
 
-	test("an existing file with wider rights is tightened to 0600, not only a new one", () => {
+	// POSIX semantics: a file's mode bits are tightened to 0600. Windows has no POSIX mode
+	// bits (measured: expected 384 = 0o600, received 438 = 0o666), so the promise cannot
+	// be expressed there. The guard is at TEST level: the third test in this describe
+	// ("a directory is not a file we will write") does run on Windows.
+	test.skipIf(process.platform === "win32")("an existing file with wider rights is tightened to 0600, not only a new one", () => {
 		const dir = tmp();
 		const f = join(dir, "state", "ollama.pid");
 		mkdirSync(join(dir, "state"));

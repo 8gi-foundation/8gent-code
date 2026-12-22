@@ -32,6 +32,9 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 
 import * as realEmbeddings from "../../packages/memory/embeddings.js";
+// A plain copy taken before any mock: the namespace is live, so at teardown its
+// properties are already the stub and re-mocking with it would restore the stub.
+const realEmbeddingsCopy = { ...realEmbeddings };
 import type { SemanticRecall } from "../../packages/memory/recall.js";
 import type { MemoryStore } from "../../packages/memory/store.js";
 import type { Memory, SearchResult } from "../../packages/memory/types.js";
@@ -200,7 +203,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  mock.restore();
+  mock.module("../../packages/memory/embeddings.js", () => realEmbeddingsCopy);
   for (const handle of [store, gapStore]) {
     try {
       handle?.close();

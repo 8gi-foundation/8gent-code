@@ -35,9 +35,10 @@
  *
  * Run: bun run preflight:parse
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Codes meaning "this file is not valid TypeScript", not "this file has type errors". */
@@ -111,9 +112,96 @@ function walk(dir, acc = []) {
 	return acc;
 }
 
-function runChecker(files) {
+/**
+ * Every bun this machine might offer, best first.
+ *
+ * `bun check` did not exist before 1.4.3. This box has more than one bun -
+ * a 1.4.3 under /home/artale/bun143 and a 1.4.2 npm shim on PATH - and a
+ * package.json script is resolved through PATH, so which bun runs this gate
+ * depends on the machine rather than on the bun you invoked. When the older one
+ * wins, the gate dies with `Script not found "check"` and reports that as a
+ * parse failure of the excluded files, which is a lie.
+ */
+export function bunCandidates(env = process.env, execPath = process.execPath) {
+	const list = [];
+	if (env.BUN_BIN) list.push(env.BUN_BIN);
+	if (execPath) list.push(execPath);
+	for (const dir of (env.PATH || "").split(delimiter)) {
+		if (!dir) continue;
+		list.push(join(dir, "bun"));
+		list.push(join(dir, "bun.exe"));
+	}
+	try {
+		list.push(join(homedir(), ".bun", "bin", "bun"));
+	} catch {
+		// no home directory: PATH candidates are all there is
+	}
+	return [...new Set(list)];
+}
+
+/** Does this bun have the `check` subcommand? Probed, never assumed. */
+export function bunSupportsCheck(bin) {
+	try {
+		const r = spawnSync(bin, ["check", "--help"], { encoding: "utf8", timeout: 15000 });
+		if (r.error || r.status !== 0) return false;
+		return /bun check/i.test(String(r.stdout || ""));
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Can this bun actually SEE the files it is going to be asked about?
+ *
+ * `bun check` reports TS6053 "File not found" for a path it cannot reach. That
+ * is not a syntax error, but to a gate that parses diagnostics it looks like
+ * "the checker did not run" - and it happened here: under WSL, `homedir()`
+ * returns the *Windows* home, so the candidate list reached
+ * `/mnt/c/Users/Artale/.bun/bin/bun.exe`, a Windows binary that has `check` and
+ * cannot open `/home/artale/wide/...`. Every file came back "not found" and the
+ * gate failed on six files that were perfectly fine.
+ *
+ * So a candidate must not merely have `check`; it must be able to reach the
+ * tree. One cheap check on one real file decides that.
+ */
+export function bunCanSee(bin, file) {
+	if (!file) return true;
+	try {
+		const r = spawnSync(bin, ["check", file], { encoding: "utf8", timeout: 30000 });
+		const text = `${r.stdout || ""}${r.stderr || ""}`;
+		// It must have spoken like `bun check`, not merely exited.
+		if (!/type errors|error TS\d+/i.test(text)) return false;
+		// And it must not be reporting that it cannot reach the file.
+		return !/TS6053|not found/i.test(text);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A bun that can actually run the check, or null.
+ *
+ * Probing beats guessing: the version that has `check` is not the version on
+ * PATH, and a gate that dies with `Script not found` is indistinguishable from
+ * a gate that found syntax errors.
+ */
+export function resolveBun(env = process.env, execPath = process.execPath, canary = null) {
+	const tried = [];
+	for (const candidate of bunCandidates(env, execPath)) {
+		tried.push(candidate);
+		if (!bunSupportsCheck(candidate)) continue;
+		if (!bunCanSee(candidate, canary)) continue;
+		return { bin: candidate, tried };
+	}
+	return { bin: null, tried };
+}
+
+function runChecker(files, bun) {
 	return new Promise((done) => {
-		const child = spawn("bun", ["check", ...files], { encoding: "utf8" });
+		// The bun this script resolved, not a bare "bun" from PATH: the interpreter
+		// that has `bun check` is not necessarily the one on PATH, and this gate
+		// must not depend on that.
+		const child = spawn(bun, ["check", ...files], { encoding: "utf8" });
 		let out = "";
 		let err = "";
 		child.stdout.on("data", (d) => {
@@ -181,9 +269,17 @@ async function main() {
 
 	const diagnostics = [];
 	const BATCH = 40;
+	// The canary is a real target: the chosen bun must be able to open it.
+	const bun = resolveBun(process.env, process.execPath, targets[0]);
+	if (!bun.bin) {
+		console.error("Could not find a bun with the `check` subcommand.");
+		console.error("`bun check` needs bun >= 1.4.3, and this gate must run, not be skipped.");
+		console.error(`Tried: ${bun.tried.join(", ")}`);
+		process.exit(2);
+	}
 	for (let i = 0; i < targets.length; i += BATCH) {
 		const batch = targets.slice(i, i + BATCH);
-		const res = await runChecker(batch);
+		const res = await runChecker(batch, bun.bin);
 
 		if (!res.spawned) {
 			console.error(`Could not run \`bun check\`: ${res.err}`);

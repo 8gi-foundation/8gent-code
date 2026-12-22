@@ -19,30 +19,36 @@ describe("node version gate", () => {
 		expect(rest.join("\n")).toContain("pacman -Syu --noconfirm nodejs npm");
 		expect(rest.join("\n")).toContain("nvm install 22");
 	});
-	test("a runtime killed by a signal exits 1 and names the signal and the escape", () => {
-		const root = mkdtempSync(join(tmpdir(), "8gent-sig-"));
-		try {
-			mkdirSync(join(root, "bin"));
-			mkdirSync(join(root, "dist"));
-			mkdirSync(join(root, "fakebin"));
-			for (const f of ["8gent-run.js", "node-version.js", "termux-exec.js", "bunfig.empty.toml"])
-				copyFileSync(join(import.meta.dir, f), join(root, "bin", f));
-			writeFileSync(join(root, "dist", "cli.js"), "");
-			writeFileSync(join(root, "fakebin", "bun"), "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
-			const r = spawnSync(process.execPath, [join(root, "bin", "8gent-run.js")], {
-				env: {
-					PATH: `${join(root, "fakebin")}:/usr/bin:/bin`,
-					EIGHT_BOOT_TRACE: "0",
-					HOME: root,
-				},
-			});
-			expect(r.status).toBe(1);
-			expect(r.stderr.toString()).toContain("killed by SIGKILL");
-			expect(r.stderr.toString()).toContain("EIGHT_RUNTIME=node");
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
+	// POSIX only: it asserts the name of the signal that killed a runtime, which Windows
+	// does not report the same way. The other tests in this block are not POSIX-only, so
+	// they run everywhere.
+	test.skipIf(process.platform === "win32")(
+		"a runtime killed by a signal exits 1 and names the signal and the escape",
+		() => {
+			const root = mkdtempSync(join(tmpdir(), "8gent-sig-"));
+			try {
+				mkdirSync(join(root, "bin"));
+				mkdirSync(join(root, "dist"));
+				mkdirSync(join(root, "fakebin"));
+				for (const f of ["8gent-run.js", "node-version.js", "termux-exec.js", "bunfig.empty.toml"])
+					copyFileSync(join(import.meta.dir, f), join(root, "bin", f));
+				writeFileSync(join(root, "dist", "cli.js"), "");
+				writeFileSync(join(root, "fakebin", "bun"), "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
+				const r = spawnSync(process.execPath, [join(root, "bin", "8gent-run.js")], {
+					env: {
+						PATH: `${join(root, "fakebin")}:/usr/bin:/bin`,
+						EIGHT_BOOT_TRACE: "0",
+						HOME: root,
+					},
+				});
+				expect(r.status).toBe(1);
+				expect(r.stderr.toString()).toContain("killed by SIGKILL");
+				expect(r.stderr.toString()).toContain("EIGHT_RUNTIME=node");
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
 	const oldNode = "/usr/local/bin/node";
 	test.skipIf(
 		!existsSync(oldNode) ||

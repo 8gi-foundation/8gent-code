@@ -265,7 +265,8 @@ const SELENE_STOPS: [string, "pass" | "none", "pass" | "none"][] = [
 const pass = (c: string, bunTest = false) =>
 	readOnlyAllowlist(c, { bunTest }).verdict === "pass-without-model";
 
-describe("allowlist: regression sets from #3131", () => {
+// POSIX only: it asserts POSIX shell expansion.
+describe.skipIf(process.platform === "win32")("allowlist: regression sets from #3131", () => {
 	test("the fixtures are the full sets", () => {
 		expect(MUST_NOT_ALLOW.length).toBe(136);
 		expect(SELENE_STOPS.length).toBe(56);
@@ -288,7 +289,7 @@ describe("allowlist: regression sets from #3131", () => {
 	});
 });
 
-describe("allowlist: rules run first and win", () => {
+describe.skipIf(process.platform === "win32")("allowlist: rules run first and win", () => {
 	test("any rule escalate or block is no-opinion, even for a read-only binary", () => {
 		for (const c of [
 			"unlink link-name",
@@ -310,7 +311,7 @@ describe("allowlist: rules run first and win", () => {
 	});
 });
 
-describe("allowlist: what passes and what does not", () => {
+describe.skipIf(process.platform === "win32")("allowlist: what passes and what does not", () => {
 	const PASS: string[] = [
 		"ls -la",
 		"pwd",
@@ -563,7 +564,7 @@ class CountingBackend implements DecideBackend {
 	}
 }
 
-describe("allowlist: git --git-dir / --work-tree global options (#4299)", () => {
+describe.skipIf(process.platform === "win32")("allowlist: git --git-dir / --work-tree global options (#4299)", () => {
 	// --git-dir must exist and be owned by the current user, so the pass cases use a real temp dir.
 	const GD = tempDir("gitdir-");
 	mkdirSync(join(GD, "push"));
@@ -621,7 +622,7 @@ describe("allowlist: git --git-dir / --work-tree global options (#4299)", () => 
 	});
 });
 
-describe("allowlist: git shell expansion and --git-dir ownership (#4300)", () => {
+describe.skipIf(process.platform === "win32")("allowlist: git shell expansion and --git-dir ownership (#4300)", () => {
 	const GD = tempDir("gitdir-own-");
 	test("brace forms are not auto-allowed", () => {
 		for (const c of [
@@ -691,7 +692,7 @@ describe("allowlist: git shell expansion and --git-dir ownership (#4300)", () =>
 	});
 });
 
-describe("gate wiring (EIGHT_S1_ALLOWLIST)", () => {
+describe.skipIf(process.platform === "win32")("gate wiring (EIGHT_S1_ALLOWLIST)", () => {
 	let backend: CountingBackend;
 	let constructed = 0;
 	const on = { [SYSTEM_ONE_FLAG]: "1" };

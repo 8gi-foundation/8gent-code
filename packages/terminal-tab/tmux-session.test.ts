@@ -85,7 +85,8 @@ const tmuxServes = (() => {
 
 const live = tmuxServes && process.env.TMUX_INTEGRATION === "1";
 
-describe("buildTmuxNewSessionArgs", () => {
+// POSIX only: there is no tmux on Windows.
+describe.skipIf(process.platform === "win32")("buildTmuxNewSessionArgs", () => {
 	it("builds detached new-session with size and command", () => {
 		const args = buildTmuxNewSessionArgs({
 			sessionId: "term-abc",
@@ -124,7 +125,7 @@ describe("buildTmuxNewSessionArgs", () => {
 	});
 });
 
-describe("buildSendKeysArgs", () => {
+describe.skipIf(process.platform === "win32")("buildSendKeysArgs", () => {
 	it("types the text literally with -l and a -- guard", () => {
 		expect(buildSendKeysArgs("term-x", "hello world")).toEqual([
 			"send-keys",
@@ -162,13 +163,13 @@ describe("buildSendKeysArgs", () => {
 	});
 });
 
-describe("buildEnterKeyArgs", () => {
+describe.skipIf(process.platform === "win32")("buildEnterKeyArgs", () => {
 	it("presses Enter as a key, in its own call", () => {
 		expect(buildEnterKeyArgs("term-x")).toEqual(["send-keys", "-t", "=term-x:", "Enter"]);
 	});
 });
 
-describe("buildPipePaneArgs", () => {
+describe.skipIf(process.platform === "win32")("buildPipePaneArgs", () => {
 	it("builds pipe-pane to a log file with -o so the pipe is open", () => {
 		const args = buildPipePaneArgs("term-x", "/tmp/x.log");
 		expect(args[0]).toBe("pipe-pane");
@@ -182,7 +183,7 @@ describe("buildPipePaneArgs", () => {
 	});
 });
 
-describe("parseLogTail", () => {
+describe.skipIf(process.platform === "win32")("parseLogTail", () => {
 	it("returns all lines + the new byte offset on first read", () => {
 		const log = "a\nb\nc\n";
 		expect(parseLogTail(log, 0)).toEqual({ lines: ["a", "b", "c"], nextOffset: 6 });
@@ -239,7 +240,7 @@ afterAll(() => {
 	rmSync(TMP, { recursive: true, force: true });
 });
 
-describe("spawnTmuxSession — live", () => {
+describe.skipIf(process.platform === "win32")("spawnTmuxSession — live", () => {
 	it.if(live)(
 		"text spelling a key name is typed literally, not pressed",
 		async () => {
@@ -310,7 +311,7 @@ describe("spawnTmuxSession — live", () => {
 // #146: every call goes to the app's own tmux server
 // -------------------------------------------------------
 
-describe("private tmux socket", () => {
+describe.skipIf(process.platform === "win32")("private tmux socket", () => {
 	it("every tmux argv carries -S and this run's own socket path first", () => {
 		const run = thisTmuxRun();
 		expect(run.socketPath.endsWith(`${process.pid}-${run.id.split("-")[1]}.sock`)).toBe(true);
@@ -420,7 +421,7 @@ describe("private tmux socket", () => {
 	);
 });
 
-describe("composeShellCommand", () => {
+describe.skipIf(process.platform === "win32")("composeShellCommand", () => {
 	it("no args passes the command line through as written", () => {
 		expect(composeShellCommand("echo hi; ls")).toBe("echo hi; ls");
 		expect(composeShellCommand("ls", [])).toBe("ls");
@@ -452,7 +453,7 @@ describe("composeShellCommand", () => {
 const SHELL_OWN = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
 const ALLOWED = new Set<string>([...SESSION_ENV_ALLOW, "TERM", "EIGHT_UNATTENDED", ...SHELL_OWN]);
 
-describe("session environment", () => {
+describe.skipIf(process.platform === "win32")("session environment", () => {
 	const run = thisTmuxRun();
 	/** The app's own environment as it might be inside the person's tmux, with secrets. */
 	const appEnv = {
@@ -516,7 +517,7 @@ describe("session environment", () => {
 // S0: an 8gent in a session has nobody present (issue 180)
 // -------------------------------------------------------
 
-describe("EIGHT_UNATTENDED in every session", () => {
+describe.skipIf(process.platform === "win32")("EIGHT_UNATTENDED in every session", () => {
 	const run = thisTmuxRun();
 	const out = (env: Record<string, string>) =>
 		execFileSync(
@@ -572,7 +573,7 @@ describe("EIGHT_UNATTENDED in every session", () => {
 
 // The child is a real bun process inside a real tmux server. It prints what core/one-yes.ts
 // and the permission manager say about it, found by its own parents (ps), nothing injected.
-describe("a child 8gent in an owned tmux session (live)", () => {
+describe.skipIf(process.platform === "win32")("a child 8gent in an owned tmux session (live)", () => {
 	const HOME = join(TMP, "h");
 	const probe = join(TMP, "probe.ts");
 	const root = join(dirname(new URL(import.meta.url).pathname), "..");

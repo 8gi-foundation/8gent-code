@@ -49,7 +49,22 @@ function modernMeta(): Record<string, unknown> {
 	};
 }
 
-/** Add modern `_meta` to request params; legacy params are untouched. */
+/**
+	 * Did the server refuse the handshake in a way that suggests it can answer the stateless
+	 * revision? A modern server rejects `initialize` outright (-32601 method not found) or
+	 * with one of the -3202x codes. Anything else - an auth error, a crash - is not a reason
+	 * to switch revisions, and is reported unchanged.
+	 */
+	function looksLikeModernRefusal(err: unknown): boolean {
+		if (err instanceof MCPRPCError) {
+			if (MODERN_ERRORS.has(err.code)) return true;
+			if (err.code === -32601) return true;
+		}
+		const message = err instanceof Error ? err.message : String(err);
+		return /initialize/i.test(message) && /(method not found|not supported|unknown method|-32601)/i.test(message);
+	}
+
+	/** Add modern `_meta` to request params; legacy params are untouched. */
 function withMeta(
 	era: Era,
 	params: Record<string, unknown> = {},
@@ -148,19 +163,32 @@ export class MCPClient {
 		}
 
 		let tools: MCPToolSchema[];
-		let era: Era = "legacy";
-		try {
-			if (process.env.EIGHT_MCP_MODERN === "1") era = await this._probe(transport);
+		// Three ways to arrive at a revision, in order of authority: the server's own pin
+		// (configuration), then the probe (an opt-in), then the handshake. A refused
+		// handshake is retried as modern rather than dropping the server - that is exactly
+		// the server pi 1.8.0 learned to speak to.
+		let era: Era = config.protocol === MODERN_VERSION ? "modern" : "legacy";
+		if (!config.protocol && process.env.EIGHT_MCP_MODERN === "1") era = await this._probe(transport);
 
+		try {
 			if (era === "legacy") {
 				// MCP handshake
-				await transport.send("initialize", {
-					protocolVersion: LEGACY_VERSION,
-					capabilities: { roots: { listChanged: true } },
-					clientInfo: CLIENT_INFO,
-				});
-
-				transport.notify("notifications/initialized");
+				try {
+					await transport.send("initialize", {
+						protocolVersion: LEGACY_VERSION,
+						capabilities: { roots: { listChanged: true } },
+						clientInfo: CLIENT_INFO,
+					});
+				} catch (err) {
+					// A server that refuses the handshake may be a stateless one. Before
+					// giving up, ask it in the revision it can answer; the failure is only
+					// reported if that also fails. A PIN is authoritative: someone wrote down
+					// the revision, so a refusal is reported rather than worked around.
+					if (config.protocol || !looksLikeModernRefusal(err)) throw err;
+					era = await this._probe(transport);
+					if (era === "legacy") throw err;
+				}
+				if (era === "legacy") transport.notify("notifications/initialized");
 			}
 
 			// Discover tools

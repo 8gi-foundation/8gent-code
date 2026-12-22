@@ -17,7 +17,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // No network: SemanticRecall warms embeddings against a local Ollama on construction.
-const realEmbeddings = await import("../../packages/memory/embeddings.ts");
+// A plain copy taken before the mock, so the teardown hook can put the real exports back:
+// a module mock is process-wide and outlives the file that set it (#294), and the live
+// namespace's own bindings are the stub once the mock is in place.
+const realEmbeddings = { ...(await import("../../packages/memory/embeddings.ts")) };
 mock.module("../../packages/memory/embeddings.ts", () => ({
 	...realEmbeddings,
 	getEmbeddingProvider: async () => new realEmbeddings.NullEmbeddingProvider(),
@@ -41,6 +44,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+	mock.module("../../packages/memory/embeddings.ts", () => realEmbeddings);
 	rmSync(dir, { recursive: true, force: true });
 });
 
