@@ -16,7 +16,8 @@ FROM oven/bun:1-slim AS base
 WORKDIR /app
 
 # git applies the patches a cell's /selfimprove round proposes (packages/self-autonomy/selfimprove.ts).
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+# bubblewrap is run_command's OS sandbox on Linux; a founder cell refuses to start without it (cell-mode.ts bootCell).
+RUN apt-get update && apt-get install -y --no-install-recommends git bubblewrap && rm -rf /var/lib/apt/lists/*
 
 # Copy deps
 COPY --from=deps /app/node_modules ./node_modules
@@ -47,6 +48,12 @@ RUN useradd --uid 1002 --no-create-home --shell /usr/sbin/nologin cellrun \
  && chmod -R go-w /app
 
 EXPOSE 8080
+
+# Founder cell (8gi-ops#95): set CELL_MODE=founder (with CELL_TENANT, CELL_MODEL_URL,
+# CELL_DAILY_TOKEN_CAP) and the same CMD runs packages/daemon/cell.ts instead of the
+# board vessel. Its memory goes to CELL_DATA_DIR (default /data, mount a volume there).
+# With CELL_MODE unset nothing changes. See CELLMODE-REPORT.md.
+RUN mkdir -p /data && chmod 700 /data
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD bun -e "fetch('http://localhost:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

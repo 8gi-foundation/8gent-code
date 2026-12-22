@@ -51,6 +51,10 @@ describe("redirect targets (#3306)", () => {
 	});
 });
 
+// POSIX only: it asserts a POSIX path escape.
+
+// POSIX only: it asserts a POSIX path escape.
+
 describe("writing flags, attached and abbreviated (#3306)", () => {
 	test("each form is refused", () => {
 		for (const c of [

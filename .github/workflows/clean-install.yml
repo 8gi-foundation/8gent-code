@@ -48,7 +48,7 @@ jobs:
     # Hosted, ephemeral VM, read-only token, no secrets: fork pull requests may run it.
     # workflow_run: only a Release run on a v* tag, and not one that was cancelled.
     if: >-
-      (github.event_name != 'workflow_run' || (startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped'))
+      (github.event_name != 'workflow_run' || (startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped')) && github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

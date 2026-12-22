@@ -1,0 +1,27 @@
+# artale's own repositories: ubuntu-latest jobs on the artale/* repos.
+#
+# Same boundary as the ship runner - the same locally built image, the same
+# container options. The only difference is the log level, which is debug here
+# because this runner also carries the public and mirror traffic and its
+# dispatch decisions are the ones worth reading closely.
+#
+# See ci/runner/configs/runner-ship.yml for why these files are in the repo.
+log:
+  level: debug
+  job_level: info
+runner:
+  file: .runner
+  capacity: 1
+  timeout: 1h
+  labels:
+    # The image is built locally from ci/runner/Dockerfile, whose base is
+    # pinned by digest. A job never reaches a registry to find out what it is
+    # running: the content is named by the repo that built it.
+    - ubuntu-latest:docker://8gent-ci:node20?platform=linux/amd64
+container:
+  # bubblewrap cannot create a user namespace under the default seccomp profile
+  # ("No permissions to create new namespace"), which makes Validate's
+  # run_command sandbox probes fail rather than skip. seccomp=unconfined is the
+  # narrowest flag that lets unshare(CLONE_NEWUSER) succeed; --privileged works
+  # too and is not used.
+  options: "--security-opt seccomp=unconfined"
