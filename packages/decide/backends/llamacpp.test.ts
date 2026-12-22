@@ -25,6 +25,8 @@ import {
 	loadedLlamaCppEngines,
 	logprobsFromLogits,
 	manifestName,
+	judgeModelsDir,
+	listJudgeGgufs,
 	ollamaModelsDir,
 	resolveGguf,
 } from "./llamacpp";
@@ -259,6 +261,69 @@ describe("llamacpp GGUF resolution", () => {
 		expect(ollamaModelsDir({ HOME: "/h" })).toBe(path.join("/h", ".ollama", "models"));
 		const empty = resolveGguf({ OLLAMA_MODELS: path.join(tmp, "missing-store") });
 		expect(empty.path === null && empty.note).toContain("no GGUF model");
+	});
+
+	// A fresh install that ran the judge installer has the model on disk, and
+	// before this the decide package could not see it: the installer writes to
+	// ~/.8gent/models/judge and the resolver only looked in ~/.8gent/models/decide
+	// and the Ollama store. The file is named by its checksum, so the manifest
+	// beside it is the only thing that carries the model's name.
+	describe("the judge folder the installer writes", () => {
+		let seq = 0;
+		/** A fresh home, so one test's files cannot answer another's. */
+		function freshJudgeHome(): { home: string; dir: string } {
+			const home = path.join(tmp, `judge-home-${seq++}`);
+			const dir = path.join(home, ".8gent", "models", "judge");
+			fs.mkdirSync(dir, { recursive: true });
+			return { home, dir };
+		}
+
+		it("finds the installed model by the name the manifest records", () => {
+			const { home, dir } = freshJudgeHome();
+			const file = writeGguf(path.join(dir, "b8ce1f01dd99.gguf"));
+			fs.writeFileSync(
+				path.join(dir, "manifest.json"),
+				JSON.stringify({ "b8ce1f01dd99.gguf": SELENE_NAME }),
+			);
+			const r = resolveGguf({ HOME: home, OLLAMA_MODELS: path.join(home, "no-store") });
+			expect(r.path).toBe(file);
+			expect(r.model).toBe(SELENE_NAME);
+			expect(r.path === null ? null : r.source).toBe("judge");
+		});
+
+		it("answers a requested model that only the judge folder has", () => {
+			const { home, dir } = freshJudgeHome();
+			writeGguf(path.join(dir, "b8ce1f01dd99.gguf"));
+			fs.writeFileSync(
+				path.join(dir, "manifest.json"),
+				JSON.stringify({ "b8ce1f01dd99.gguf": SELENE_NAME }),
+			);
+			const r = resolveGguf(
+				{ HOME: home, OLLAMA_MODELS: path.join(home, "no-store") },
+				SELENE_NAME,
+			);
+			expect(r.model).toBe(SELENE_NAME);
+			expect(r.path === null ? null : r.source).toBe("judge");
+		});
+
+		it("still sees a file the manifest does not mention, named by its own name", () => {
+			const { home, dir } = freshJudgeHome();
+			const file = writeGguf(path.join(dir, "unrecorded.gguf"));
+			expect(listJudgeGgufs(dir).map((m) => m.name)).toEqual(["unrecorded"]);
+			const r = resolveGguf({ HOME: home, OLLAMA_MODELS: path.join(home, "no-store") });
+			expect(r.path).toBe(file);
+			expect(r.model).toBe("unrecorded");
+		});
+
+		it("does not read another machine's home", () => {
+			expect(judgeModelsDir({})).toBeNull();
+			expect(judgeModelsDir({ HOME: "/h" })).toBe(path.join("/h", ".8gent", "models", "judge"));
+			// EIGHT_HOME wins, the way the installer's own home does, so the
+			// folder written and the folder read are the same folder.
+			expect(judgeModelsDir({ HOME: "/h", EIGHT_HOME: "/e" })).toBe(
+				path.join("/e", ".8gent", "models", "judge"),
+			);
+		});
 	});
 });
 

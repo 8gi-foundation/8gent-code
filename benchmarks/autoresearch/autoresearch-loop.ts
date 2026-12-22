@@ -24,6 +24,7 @@ import { fullstackBenchmarks } from "../categories/fullstack/benchmarks";
 import { longHorizonBenchmarks } from "../categories/long-horizon/benchmarks";
 import { uiDesignBenchmarks } from "../categories/ui-design/benchmarks";
 import { grade } from "./execution-grader";
+import { createMutationJudge } from "../../packages/decide/mutation";
 import { gateMutations, recordRunError, runSummary } from "./failure-ledger";
 import { getFewShot } from "./few-shot";
 import { getExperienceSummary, getModelOrder, recordResult } from "./model-router";
@@ -758,11 +759,28 @@ async function main(): Promise<void> {
 
 		if (split && candidates.length > 0) {
 			const accepted = getMutations();
+			// M3: a cheap, deterministic scorer says which candidate mutations
+			// earn their place, before the batch is applied and before the
+			// re-run - the re-run is the expensive part, and it happens once
+			// per batch.
+			//
+			// The judge reads a candidate's text and never executes it: the
+			// execution of model-written code stays behind the execution
+			// boundary. It is advisory - the gate's verdict is still the
+			// re-run's.
+			//
+			// RSI_JUDGE_THRESHOLD is the measured probability above which the
+			// judge says a candidate is worth trying. Without it nothing is
+			// pruned and the batch is exactly what it was.
+			const judgeThreshold = Number(process.env.RSI_JUDGE_THRESHOLD ?? "");
+			const judge = Number.isFinite(judgeThreshold) ? await createMutationJudge() : null;
 			const gate = await gateCandidates({
 				candidates,
 				accepted,
 				before: scores,
 				split,
+				decider: judge ?? undefined,
+				judgeThreshold: Number.isFinite(judgeThreshold) ? judgeThreshold : undefined,
 				apply: (ms) => {
 					clearMutations();
 					for (const m of ms) addMutation(m);

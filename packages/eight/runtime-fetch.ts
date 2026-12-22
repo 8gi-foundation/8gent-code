@@ -18,6 +18,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { basename } from "node:path";
 import {
 	chmodSync,
 	closeSync,
@@ -25,6 +26,7 @@ import {
 	constants as fsc,
 	mkdirSync,
 	renameSync,
+	readFileSync,
 	statSync,
 	unlinkSync,
 	writeFileSync,
@@ -300,6 +302,31 @@ export interface Pin {
 export const judgeModelPath = (env: Env = process.env, pin: Pin = JUDGE_GGUF): string =>
 	join(resolveHome(env), ".8gent", "models", "judge", `${pin.sha256.slice(0, 12)}.gguf`);
 
+/**
+ * The judge folder's manifest: which file is which model.
+ *
+ * The file is named by its checksum, so the name on disk says nothing about
+ * the model. System One looks its thresholds up by the model's name, so the
+ * half that fetches and the half that decides need a join, and this is it:
+ * the installer knows the name, the decide package only reads.
+ */
+export const judgeManifestPath = (env: Env = process.env): string =>
+	join(resolveHome(env), ".8gent", "models", "judge", "manifest.json");
+
+/** Record one file's model name in the manifest. Best effort: a missing manifest is not fatal. */
+export function recordJudgeModelName(env: Env, file: string, model: string): void {
+	const path = judgeManifestPath(env);
+	let entries: Record<string, string> = {};
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8"));
+		if (parsed && typeof parsed === "object") entries = parsed as Record<string, string>;
+	} catch {}
+	entries[file] = model;
+	try {
+		writeFileSync(path, `${JSON.stringify(entries, null, "\t")}\n`, { mode: 0o600 });
+	} catch {}
+}
+
 /** True when the verified file is in place (size checked; it was hashed when it was downloaded). */
 export function judgeModelPresent(env: Env = process.env, pin: Pin = JUDGE_GGUF): boolean {
 	try {
@@ -400,6 +427,7 @@ export async function fetchJudgeModel(deps: ModelDeps = {}): Promise<ModelResult
 				why: "the downloaded model does not match its pinned checksum; it was deleted",
 			};
 		renameSync(part, dest);
+		recordJudgeModelName(env, basename(dest), deps.model ?? JUDGE_MODEL);
 		return { ok: true, path: dest };
 	} catch (err) {
 		return { ok: false, why: err instanceof Error ? err.message : String(err) };

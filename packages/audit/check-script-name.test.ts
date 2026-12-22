@@ -26,7 +26,8 @@ function run(args: string[]): string {
 	return `${proc.stdout.toString()}\n${proc.stderr.toString()}`;
 }
 
-describe("the check name stays free for Bun's builtin", () => {
+// POSIX only: the test spawns a runtime from PATH, and the PATH here is the Windows one, so it cannot run a WSL path.
+describe.skipIf(process.platform === "win32")("the check name stays free for Bun's builtin", () => {
 	test('package.json has no script named exactly "check"', () => {
 		const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 			scripts?: Record<string, string>;

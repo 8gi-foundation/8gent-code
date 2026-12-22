@@ -1,0 +1,21 @@
+{
+	"$comment": "The refinement history of the 8GM harness. Prime Agent's Continual Harness lets an agent create, read, update and delete its own skills; the refinement history is what makes that safe - every refinement records the trigger that proposed it and the outcome it produced, so an improvement is evidence-backed and a bad one can be reverted by id. This ledger is that history. The harness files it may touch are listed in `refinable`; everything else is governance and is refused by the tool that reads this file.",
+	"version": 1,
+	"harnessRoot": "packages/8gm",
+	"refinable": [
+		"packages/8gm/agents/*.md",
+		"packages/8gm/rules/*.mdc"
+	],
+	"$protectedComment": "These are the governance files. A refinement may not touch them: the harness may improve itself, and it may not improve the rules that hold it. `scripts/refine-harness.mjs` refuses any target under these paths, and `check()` fails if a refinement claims one.",
+	"protected": [
+		"architecture.rules.json",
+		"config/board-vessels.yaml",
+		"config/foreign-runtimes.json",
+		"scripts/invocation-controls.json",
+		"scripts/check-coupling-rules.mjs",
+		"scripts/check-foreign-runtimes.mjs",
+		"scripts/check-runner-boundary.mjs",
+		"scripts/run-control.sh"
+	],
+	"refinements": []
+}

@@ -65,7 +65,7 @@ describe("run_command and the live shell registry", () => {
 
 	test("a backgrounded command with redirected output stays registered after run_command returns, and quit ends it", async () => {
 		const pidFile = join(ws, "bg.pid");
-		await executor.runCommand(`sh -c 'sleep 64 >/dev/null 2>&1 & echo $! > ${pidFile}'`, 30);
+		await executor.runCommand(`sh -c 'sleep 64 >/dev/null 2>&1 & echo $! > "${pidFile}"'`, 30);
 		const bg = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
 		expect(bg).toBeGreaterThan(1);
 		const alive = () => {

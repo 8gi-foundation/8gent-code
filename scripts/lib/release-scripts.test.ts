@@ -76,11 +76,14 @@ describe("release-sign.sh", () => {
 		return { script: join(sdir, "release-sign.sh"), sums };
 	}
 
-	test("no key anywhere: ships unsigned with a notice", () => {
+	test("no key anywhere: refuses, because nothing installs an unsigned release", () => {
+		// Was "ships unsigned with a notice". The clients refuse checksums no pinned
+		// key can verify, so a release published here would be one that nothing installs.
 		const { script, sums } = setup("");
 		const r = run(script, [sums, "v1.2.3"], { MINISIGN: fake("minisign", "exit 9") });
-		expect(r.code).toBe(0);
-		expect(r.out).toContain("unsigned");
+		expect(r.code).toBe(1);
+		expect(r.out).toContain("no release signing key");
+		expect(r.out).toContain("cannot be published unsigned");
 		expect(log("minisign")).toBe("");
 	});
 

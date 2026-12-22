@@ -47,7 +47,7 @@ export interface ExternalAgentPreset {
 	parseStdout?: (raw: string) => string;
 	/**
 	 * Optional auto-install recipe. When the binary is not on $PATH,
-	 * `/spawn` runs this command so users don't have to leave the TUI.
+	 * `/spawn` asks first and runs this command only on a yes (#389).
 	 * - `command` is a single shell command (no arg array).
 	 * - `notes` is a human-readable hint shown in the chat for cases
 	 *   that need extra steps (auth, manual setup) the installer can't
@@ -414,23 +414,63 @@ async function installAgent(
 }
 
 /**
+ * Who may answer "install it?" for a missing binary (#389).
+ *
+ * Nothing installs on its own. `ask` must resolve false for anything but a
+ * typed yes; with no `ask`, or with `unattended` set, the answer is No and the
+ * caller is told the manual step. `preApproved` is the person typing
+ * `/spawn <id> install`.
+ */
+export interface InstallGate {
+	/** Nobody can answer (no TTY, unattended, daemon): the answer is No. */
+	unattended?: boolean;
+	/** The person already answered yes by typing `/spawn <id> install`. */
+	preApproved?: boolean;
+	/** Asks the person; resolve false for anything but yes. */
+	ask?: (question: string) => Promise<boolean>;
+}
+
+/**
  * Verify the preset's binary is on PATH; if missing AND an install
- * recipe is configured, run the installer and re-check. Returns true
- * if the binary is callable at the end.
+ * recipe is configured, ask the gate and, only on a yes, run the
+ * installer and re-check. Returns true if the binary is callable at
+ * the end.
  */
 export async function ensureInstalled(
 	preset: ExternalAgentPreset,
 	onLine?: (line: string, source: "stdout" | "stderr" | "info") => void,
+	gate?: InstallGate,
 ): Promise<boolean> {
 	if (isInstalled(preset)) return true;
 	if (!preset.install) {
 		onLine?.(`${preset.command}: not installed and no auto-install recipe is configured.`, "info");
 		return false;
 	}
+	const manual = `Install it yourself with \`${preset.install.command}\`, then run /spawn ${preset.id} again.${
+		preset.install.notes ? ` ${preset.install.notes}` : ""
+	}`;
+	if (!gate?.preApproved) {
+		if (gate?.unattended || !gate?.ask) {
+			onLine?.(`${preset.label} is not installed and nothing was installed. ${manual}`, "info");
+			return false;
+		}
+		const yes = await gate.ask(
+			`${preset.label} is not installed. Install it with \`${preset.install.command}\`? [y/N]`,
+		);
+		if (!yes) {
+			onLine?.(`${preset.label} was not installed. ${manual}`, "info");
+			return false;
+		}
+	}
+	onLine?.(
+		`Installing ${preset.label} via \`${preset.install.command}\`. This may take 30-90 seconds...`,
+		"info",
+	);
 	onLine?.(`${preset.command}: not installed, running ${preset.install.command}`, "info");
 	const result = await installAgent(preset, (line, source) => onLine?.(line, source));
 	if (!result.ok) {
 		onLine?.(`Install failed: ${result.error ?? "unknown error"}`, "info");
+		onLine?.(manual, "info");
 		return false;
 	}
 	const stillThere = isInstalled(preset);

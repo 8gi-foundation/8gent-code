@@ -81,6 +81,23 @@ describe("docs/user", () => {
 		});
 	}
 
+	// The link check above only looked at docs/user/*.md, so a broken link in
+	// docs/install/ was invisible. The pages a reader lands on from the install guide
+	// are checked too - one broken link is one too many.
+	test("the other doc pages' relative links resolve", () => {
+		const bad: string[] = [];
+		for (const root of [join(repo, "docs"), join(repo, "docs/install")]) {
+			for (const f of readdirSync(root).filter((f) => f.endsWith(".md"))) {
+				const page = join(root, f);
+				const text = readFileSync(page, "utf8");
+				for (const m of text.matchAll(/\]\((?!https?:|#|mailto:)([^)#]+)(?:#[^)]*)?\)/g)) {
+					if (!existsSync(resolve(dirname(page), m[1]))) bad.push(`${f} -> ${m[1]}`);
+				}
+			}
+		}
+		expect(bad).toEqual([]);
+	});
+
 	test("run flags documented exist in run.ts", () => {
 		const run = readFileSync(join(repo, "packages/eight/run.ts"), "utf8");
 		const headless = read("headless.md");
