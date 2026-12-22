@@ -10,6 +10,8 @@
  */
 
 import { safeBunFlags } from "../../packages/core/bun-flags";
+import { detectBestIsolation } from "../../packages/permissions/sandbox";
+import type { IsolationLevel } from "../../packages/permissions/sandbox-types";
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type {
@@ -165,7 +167,7 @@ export function gradeKeywords(code: string, benchmark: BenchmarkDefinition): Key
  * variables are, because `bun test` cannot start without them. Anything the
  * code needs that is not in this list must be added deliberately, in review.
  */
-function childEnv(extra: Record<string, string>): Record<string, string> {
+export function childEnv(extra: Record<string, string>): Record<string, string> {
 	const allow = [
 		"PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT",
 		"COMSPEC", "PATHEXT", "HOMEDRIVE", "HOMEPATH", "NUMBER_OF_PROCESSORS",
@@ -178,6 +180,55 @@ function childEnv(extra: Record<string, string>): Record<string, string> {
 		if (v !== undefined) out[k] = v;
 	}
 	return { ...out, ...extra };
+}
+
+/**
+ * The refusal that says the boundary was not there.
+ *
+ * A refusal is never a score. The grader's own catch used to turn the thrown
+ * refusal into `score: 0, stdout: ""` - which is exactly what a failing
+ * benchmark looks like - so a refusal read as a failure, and the loop learned
+ * from a benchmark it never ran.
+ */
+export class ExecutionRefused extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "ExecutionRefused";
+	}
+}
+
+/**
+ * Refuse to execute model-written code without a boundary.
+ *
+ * `childEnv()` removed the credentials from the child's environment. It did
+ * not remove the filesystem or the network. Measured with the docker daemon
+ * down - the normal state of a machine not running Docker Desktop - a
+ * generated fixture could still read the 2FA seed from disk, write outside the
+ * work directory, and reach the network (200).
+ *
+ * `tempdir` isolation, which is what the detection returns without a daemon,
+ * confines neither the filesystem nor the network. The loop that rewrites its
+ * own instructions does not run on that. So the grader refuses unless the
+ * isolation is docker.
+ *
+ * `RSI_ALLOW_UNSANDBOXED=1` overrides it, loudly, for a deliberate local run.
+ */
+export async function assertExecutionBoundary(level?: IsolationLevel): Promise<void> {
+	const actual = level ?? (await detectBestIsolation());
+	if (actual === "docker") return;
+	if (process.env.RSI_ALLOW_UNSANDBOXED === "1") {
+		console.warn(
+			`[execution-grader] RSI_ALLOW_UNSANDBOXED=1 - running model-written code with "${actual}" isolation. ` +
+				`It confines neither the filesystem nor the network.`,
+		);
+		return;
+	}
+	throw new ExecutionRefused(
+		`Execution refused: the isolation level is "${actual}", not "docker". ` +
+			`Measured with the daemon down, a generated fixture could still read the 2FA seed from disk, ` +
+			`write outside the work directory, and reach the network (200). ` +
+			`Set RSI_ALLOW_UNSANDBOXED=1 for a deliberate local run.`,
+	);
 }
 
 export async function gradeExecution(
@@ -197,6 +248,8 @@ export async function gradeExecution(
 	try {
 		mkdirSync(tmpDir, { recursive: true });
 		writeFileSync(fixturePath, code, "utf-8");
+
+		await assertExecutionBoundary();
 
 		const proc = Bun.spawn(["bun", ...safeBunFlags(), "test", testFile], {
 			env: childEnv({ FIXTURE_PATH: fixturePath, WORK_DIR: tmpDir }),
@@ -231,6 +284,10 @@ export async function gradeExecution(
 			durationMs,
 		};
 	} catch (err: any) {
+		// A refusal is not a score. Turning it into `score: 0` made it
+		// indistinguishable from a failing benchmark, and the loop learned
+		// from a benchmark it never ran.
+		if (err instanceof ExecutionRefused) throw err;
 		return {
 			score: 0,
 			totalTests: 0,
@@ -281,6 +338,8 @@ export async function gradeMultiFileExecution(
 			writeFileSync(filePath, file.content, "utf-8");
 		}
 
+		await assertExecutionBoundary();
+
 		const proc = Bun.spawn(["bun", ...safeBunFlags(), "test", testFile], {
 			env: childEnv({ WORK_DIR: tmpDir }),
 			cwd: tmpDir,
@@ -314,6 +373,10 @@ export async function gradeMultiFileExecution(
 			durationMs,
 		};
 	} catch (err: any) {
+		// A refusal is not a score. Turning it into `score: 0` made it
+		// indistinguishable from a failing benchmark, and the loop learned
+		// from a benchmark it never ran.
+		if (err instanceof ExecutionRefused) throw err;
 		return {
 			score: 0,
 			totalTests: 0,

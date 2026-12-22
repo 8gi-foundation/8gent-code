@@ -1,0 +1,54 @@
+feat(ci-review): make the review gate actually enforceable
+
+The review check on our own forge could not run, and once it could, it could not
+pass. Both are fixed here, and the gate is now the thing the estate says it is.
+
+Why it could not run:
+- the repo had no Actions secrets, so Forgejo never started the job ("job has not
+  been executed yet"). MiniMax's key is now a secret on the forge.
+- the two hosted providers the review offered were both dead: Groq's catalogue is
+  decommissioned and the OpenRouter key 401s every chat request. MiniMax answers, so
+  it is now the FIRST hosted provider - the file's own rule is "a provider that cannot
+  answer is a provider that is not there". The workflow's active provider is minimax,
+  and the key is passed to the step that needs it (and only that step).
+
+Why it could not pass - three defects, each found by measurement:
+- the review prompt never asked for the VERDICT marker the workflow greps for, so the
+  gate was unsatisfiable. The marker is now DERIVED in code: any verdict-looking line
+  the model wrote is stripped, an [ERROR] means FAIL, and the model must say the
+  review is complete (REVIEW COMPLETE, as the last line, exactly one).
+- an empty diff returned the prose "No changes to review.", which the gate read as a
+  review. An empty diff is not a review: it returns null and the gate fails closed.
+- the gate script itself decided "there is a verdict" from the JSON's shape alone, so a
+  review that derived VERDICT FAIL still printed VERDICT OK. The gate now reads the
+  verdict the review carries.
+
+The prompt-injection defence, which the gate's own review demanded:
+- the diff was interpolated into the SYSTEM message, and textual markers are not a
+  security boundary - a diff can carry a fake <<<DIFF_END>>> and the rest of it
+  becomes instructions. The system prompt is now STATIC and the diff travels in the
+  user message, as data, bounded.
+- the diff the reviewer sees is bounded (REVIEW_DIFF_LIMIT), and a truncated diff
+  FAILS the gate: the tail was never reviewed.
+- the completion marker must be the last line and only one may count, so a diff
+  cannot get the model to echo it.
+
+Measured: MiniMax's /v1/models answers (10 models) and the OpenAI chat-completions
+path works; MiniMax-M4 with reasoning cannot answer a 20 KB diff inside the timeout
+(measured: it did not answer in 300 s and the review came back empty), so the model is
+pinned through EIGHT_REVIEW_MODEL_MINIMAX - which the workflow passes from the
+repository variable. Discovery remains the fallback.
+
+The properties, in both directions: minimax is offered and first; no hosted provider
+carries a model literal; the workflow's active provider is one the review offers and
+its key is passed; the prompt does not ask the model for a verdict; the system prompt is
+static and the diff is data; an [ERROR] fails and a WARNING passes; a missing
+completion marker fails; a truncated diff fails; a model that writes VERDICT OK does
+not get to decide; an empty diff fails; and the gate script itself passes only on a
+review that carries VERDICT OK - and fails on VERDICT FAIL, on no verdict, and on no
+review.
+
+Independent review (a different model family): three rounds. The first two returned
+VERDICT FAIL and found, among others, the system-message injection, the trust in the
+model's omission, the truncation state, and the silent-pass hole in the gate script -
+all fixed here. The third returned VERDICT OK.

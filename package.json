@@ -1,6 +1,6 @@
 {
   "name": "@8gi-foundation/8gent-code",
-  "version": "0.20.47",
+  "version": "0.20.48",
   "private": false,
   "engines": {
     "node": ">=22.5"
@@ -16,9 +16,9 @@
     "dist/cli.js",
     "dist/tui.js",
     "dist/pty-bridge.cjs",
-		"dist/node/cli.js",
-		"dist/node/tui.js",
-		"dist/node/pty-bridge.cjs",
+    "dist/node/cli.js",
+    "dist/node/tui.js",
+    "dist/node/pty-bridge.cjs",
     "dist/skills",
     "dist/sounds",
     "bin/8gent-run.js",
@@ -33,6 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "release": "python3 scripts/release.py",
     "start": "bun --config=bin/bunfig.empty.toml run packages/eight/index.ts",
     "agent": "bun --config=bin/bunfig.empty.toml run packages/eight/index.ts",
     "daemon": "bun --config=bin/bunfig.empty.toml run packages/daemon/index.ts",
@@ -102,7 +103,25 @@
     "harness:doctor": "bun --no-env-file --config=bin/bunfig.empty.toml run packages/harness-cli/index.ts doctor",
     "debug": "bun --no-env-file --config=bin/bunfig.empty.toml run bin/debug.ts",
     "preflight:parse": "node scripts/excluded-parse-check.mjs",
-    "check:local-first": "bun scripts/local-first-gate.ts"
+    "check:local-first": "bun scripts/local-first-gate.ts",
+    "check:foreign-runtimes": "node scripts/check-foreign-runtimes.mjs",
+    "control:crons": "node scripts/register-control-crons.mjs",
+    "control:evidence": "node scripts/control-evidence.mjs",
+    "check:ci-capabilities": "node scripts/check-ci-capabilities.mjs",
+    "check:coupling": "bun scripts/check-coupling-rules.mjs",
+    "check:mock-teardown": "node scripts/check-mock-teardown.mjs",
+    "check:test-doctrine": "node scripts/check-test-doctrine.mjs",
+    "check:refine-harness": "bun scripts/refine-harness.mjs check",
+    "check:8gm-findings": "bun scripts/check-8gm-findings.mjs",
+    "check:8gm-harness": "bun scripts/check-8gm-harness.mjs",
+    "check:milestones": "bun scripts/check-milestones.mjs",
+    "measure:decide-savings": "bun scripts/measure-decide-savings.mjs",
+    "check:control-verdicts": "bun scripts/check-control-verdicts.mjs",
+    "check:repo-visibility": "bun scripts/check-repo-visibility.mjs",
+    "check:runner-boundary": "node scripts/check-runner-boundary.mjs",
+    "check:compaction-label": "bun scripts/check-compaction-label.mjs",
+    "check:micro-models": "bun scripts/check-micro-models.mjs",
+    "check:git-topology": "node scripts/check-git-topology.mjs"
   },
   "workspaces": [
     "apps/*",

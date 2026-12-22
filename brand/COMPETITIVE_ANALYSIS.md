@@ -88,11 +88,11 @@ This is the comparison that matters most. Be honest about it.
 | **Privacy** | ✅ Code never leaves machine (local mode) | ❌ All code sent to Anthropic servers | ✅ 8gent wins |
 | **Model Freedom** | ✅ Any Ollama model + any OpenRouter model | ❌ Claude models only | ✅ 8gent wins |
 | **Terminal Experience** | ✅ Rich TUI (animations, ADHD mode, kanban, voice) | ❌ Plain CLI, no visual richness | ✅ 8gent wins |
-| **Agentic Depth** | 🟡 BMAD methodology, structured loops | 🟢 Sub-agents, parallel execution, hooks, skills, MCP | ⚠️ Claude Code has deeper agentic infrastructure today |
+| **Agentic Depth** | 🟡 8mad methodology, structured loops | 🟢 Sub-agents, parallel execution, hooks, skills, MCP | ⚠️ Claude Code has deeper agentic infrastructure today |
 | **Extensibility** | 🟢 15+ packages, MCP, toolshed | 🟢 MCP, hooks, skills, custom agents | 🟡 Roughly even, different approaches |
 | **Codebase Nav** | 🟢 AST-first, 97% token savings | 🟡 File-level + grep + glob | ✅ 8gent wins |
 | **Self-Improvement** | 🟢 Autoresearch, RL fine-tuning (kernel) | ❌ Static | ✅ 8gent wins |
-| **Methodology** | 🟢 BMAD — structured planning + execution | ❌ Freeform (relies on model intelligence) | ✅ 8gent wins |
+| **Methodology** | 🟢 8mad — structured planning + execution | ❌ Freeform (relies on model intelligence) | ✅ 8gent wins |
 | **Community** | 🟢 MIT, fully open | 🟡 Some open-source (SDK), core is closed | ✅ 8gent wins |
 | **Enterprise Readiness** | 🟡 Early stage | 🟢 Teams, SSO, admin controls | ⚠️ Claude Code wins today |
 | **Brand Recognition** | 🔴 Unknown | 🟢 Anthropic = top AI brand | ⚠️ Claude Code wins massively |
@@ -113,7 +113,7 @@ This is the comparison that matters most. Be honest about it.
 - **Model choice** — not locked into one vendor's models
 - **Cost** — $0 for unlimited local use
 - **Developer experience** — rich TUI vs plain CLI
-- **Methodology** — BMAD provides structure that freeform agents lack
+- **Methodology** — 8mad provides structure that freeform agents lack
 - **Self-improvement** — autoresearch and kernel fine-tuning are genuinely novel
 - **AST-first navigation** — more efficient than Claude Code's file-level approach
 - **Offline capability** — works on a plane, behind air-gapped networks
@@ -157,7 +157,7 @@ We don't compete on model quality (that's a losing game against Anthropic/OpenAI
 4. **Target the Claude Code exodus moments** — when users hit caps, get throttled, or face API cost surprises.
 
 ### Medium-term (3-6 months)
-5. **Build the BMAD moat** — make methodology the differentiator that model quality can't overcome.
+5. **Build the 8mad moat** — make methodology the differentiator that model quality can't overcome.
 6. **Enterprise local deployment** — air-gapped, self-hosted, compliant. This is where cloud agents literally cannot compete.
 7. **Community-driven model fine-tuning** — leverage kernel/autoresearch to build coding-specific model improvements that feed back to the community.
 
