@@ -27,6 +27,9 @@ import {
 	queuedToolCount,
 } from "../lib/activity-rail-derivation";
 import { turnEndedInError } from "../lib/turn-outcome";
+import { ActivityRail } from "../components/ActivityRail";
+import React from "react";
+import { renderToString } from "ink";
 
 function msg(partial: {
 	role: string;
@@ -284,8 +287,8 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents collapses statuses and an empty pool is empty, never a stand-in", () => {
+		expect(deriveAgents([])).toEqual([]);
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
@@ -294,6 +297,25 @@ describe("activity-rail-derivation", () => {
 		expect(rows[0]).toEqual({ name: "Core", state: "active" });
 		expect(rows[1]).toEqual({ name: "Tester", state: "blocked" });
 		expect(rows[2]).toEqual({ name: "Other", state: "idle" });
+	});
+
+	test("8GENTS is not drawn when no agent runs, and no placeholder main row appears", () => {
+		const draw = (agents: Parameters<typeof deriveAgents>[0]) =>
+			renderToString(
+				React.createElement(ActivityRail, {
+					tasks: [],
+					tools: [],
+					providers: [],
+					agents: deriveAgents(agents),
+				}),
+				{ columns: 34 },
+			);
+		const empty = draw([]);
+		expect(empty).not.toContain("8GENTS");
+		expect(empty).not.toContain("main");
+		const busy = draw([{ id: "1", name: "Core", status: "running" }]);
+		expect(busy).toContain("8GENTS");
+		expect(busy).toContain("Core");
 	});
 
 	test("TASKS reads the plan: the active step with the real done/total bar", () => {
