@@ -743,11 +743,13 @@ describe("the unverified flag never pushes [^P] palette out at 48 columns and be
 		for (const f of forms) expect(["unverified", "unver.", "!"]).toContain(String(f));
 	});
 
-	test("at 39 columns the plan perm keeps its glyph beside the flag, and the cap holds", () => {
+	test("at 39 columns the plan perm keeps its word beside the flag, and the cap holds", () => {
 		// The perm outranks the flag's word (8SO on #264): the footer is the only
-		// place the mode shows, so at 39 the flag is "!" and the perm is "P".
+		// place the mode shows, so at 39 the flag is "!" and the perm reads "Plan",
+		// its word without the key cap, which fits before the glyph is needed.
 		const row = fitFooterRow(build("tests_claimed_not_run", false, 40), 39);
-		expect(row.segments.find((s) => s.key === "perm")?.value).toBe("P");
+		expect(row.segments.find((s) => s.key === "perm")?.value).toBe("Plan");
+		expect(row.segments.find((s) => s.key === "perm")?.hint).toBeUndefined();
 		expect(row.segments.find((s) => s.key === "verification")?.value).toBe("!");
 		expect(row.hints[0]).toBe("^P palette");
 	});
@@ -1046,6 +1048,27 @@ describe("the perm segment never leaves the row unless the mode is Ask (8SO on #
 			40,
 		);
 		expect(row.segments.some((s) => s.key === "perm")).toBe(false);
+	});
+
+	test("the real frame at 40 columns reads the mode word, Infinite, not the glyph", async () => {
+		// Below 60 columns the perm segment drops its key cap and keeps its word
+		// before it falls back to the glyph: at 40 columns "Infinite" fits.
+		const row = (await frame(40, 30, { permissions: "infinite" }))[0] ?? "";
+		expect(row, "row at 40").toContain("Infinite");
+		expect(row).not.toContain("\u221e");
+		expect(row).not.toContain("\u21e7Tab");
+		expect(row).toContain("[^P] palette");
+		expect(row.length).toBeLessThanOrEqual(40);
+	});
+
+	test("at 40 columns every permission mode reads its word, whole", () => {
+		for (const perm of PERMS) {
+			const row = fitFooterRow(build(perm, 40, { flag: false, sandbox: false }), 40);
+			const seg = row.segments.find((s) => s.key === "perm");
+			expect(seg?.value, perm).toBe(NAME[perm]);
+			expect(seg?.hint, perm).toBeUndefined();
+			expect(row.hints[0], perm).toBe("^P palette");
+		}
 	});
 
 	for (const cols of [40, 59]) {

@@ -406,6 +406,14 @@ const unlabelled = (s: FooterSegment): FooterSegment =>
 	s.key === "mode" || s.key === "perm" ? { ...s, label: undefined } : s;
 
 /**
+ * The perm segment as its word alone: "Infinite" for "perm Infinite [⇧Tab]", no
+ * label and no key cap. Below 60 columns it is tried before the glyph, so a
+ * phone-width row reads the mode's name whenever the name fits.
+ */
+const permWord = (s: FooterSegment): FooterSegment =>
+	s.key === "perm" ? { ...s, label: undefined, hint: undefined } : s;
+
+/**
  * The perm segment at its shortest: the mode's glyph (P, G, A, or ∞; I on an
  * ASCII terminal), no label, note or key cap. The footer is the only place
  * the focused tab's mode shows, so below 60 columns it shrinks to this
@@ -617,17 +625,20 @@ const modeBare = (s: FooterSegment, max?: number): FooterSegment =>
  *   0. the flag shortens: "unverified" to "unver.", "tests-claimed-not-run"
  *      to "no tests run";
  *   1. the mode and perm labels go ("Planning [^Y]" for "mode Planning [^Y]");
- *   2. the flag takes its shortest word ("no tests"), the perm shrinking to
- *      its glyph below 60;
+ *   2. the flag takes its shortest word ("no tests"); below 60 the perm
+ *      drops its "[⇧Tab]" cap and keeps its word ("Infinite"), then shrinks
+ *      to its glyph;
  *   3. the flag shrinks to one glyph, "!";
- *   4. only below 60 columns, the perm segment shrinks to its glyph (P, G,
+ *   4. only below 60 columns, the perm segment drops its "[⇧Tab]" cap and
+ *      keeps its word ("Infinite"), then the work mode loses its "[^Y]" cap;
+ *   5. only below 60 columns, the perm segment shrinks to its glyph (P, G,
  *      ∞). It never leaves: the footer is the only place the mode shows;
- *   5. the work mode loses its "[^Y]" cap (the palette lists every command);
- *   6. the work mode's word is cut to four cells and marked ("Pla."), so it
+ *   6. the work mode loses its "[^Y]" cap (the palette lists every command);
+ *   7. the work mode's word is cut to four cells and marked ("Pla."), so it
  *      never reads as a permission mode. The mode itself never leaves.
  *
  * With no flag the flag steps change nothing and the list is: labels off,
- * perm glyph, mode cap off, mode word cut.
+ * perm word, perm glyph, mode cap off, mode word cut.
  */
 function shorterRows(all: FooterSegment[], width: number): FooterSegment[][] {
 	const flag = all.find((s) => s.key === "verification");
@@ -636,17 +647,26 @@ function shorterRows(all: FooterSegment[], width: number): FooterSegment[][] {
 	const short = withFlag((f) => FLAG_SHORT[f.value] ?? f.value);
 	const shortest = withFlag((f) => FLAG_SHORTEST[f.value] ?? FLAG_SHORT[f.value] ?? f.value);
 	const glyphPerm = (l: FooterSegment[]) => (width >= FOOTER_NARROW_COLS ? l : l.map(permGlyph));
-	const marked = glyphPerm(withFlag(() => FLAG_GLYPH).map(unlabelled));
+	const wordPerm = (l: FooterSegment[]) => (width >= FOOTER_NARROW_COLS ? l : l.map(permWord));
+	const flagged = withFlag(() => FLAG_GLYPH).map(unlabelled);
+	const markedWord = wordPerm(flagged);
+	const marked = glyphPerm(flagged);
 	return [
 		short,
 		short.map(unlabelled),
+		wordPerm(shortest.map(unlabelled)),
 		glyphPerm(shortest.map(unlabelled)),
-		withFlag(() => FLAG_GLYPH).map(unlabelled),
+		flagged,
+		markedWord,
+		markedWord.map((x) => modeBare(x)),
 		marked,
 		marked.map((x) => modeBare(x)),
 		marked.map((x) => modeBare(x, 4)),
 	];
 }
+
+/** Rows of `shorterRows` up to and including the flag's "!" (steps 0 to 3): the flag shortens first. */
+const FLAG_STEPS = 5;
 
 /**
  * The footer row. It is the longest row from `shorterRows` that still holds
@@ -654,7 +674,7 @@ function shorterRows(all: FooterSegment[], width: number): FooterSegment[][] {
  * phone, so the flag (#4510, priority 0) and the labels shorten before it goes.
  *
  * Below 60 columns a pane can be too narrow for the cap at all (under about
- * 33 columns). The row is then the longest of the glyph rows (steps 4 to 6)
+ * 33 columns). The row is then the longest of the word and glyph rows (steps 4 to 7)
  * that fits the pane whole, because Ink cuts a row that overflows: a cut
  * "perm I…" names no mode, and a row with no perm segment is how the footer
  * says Ask. So below 60 columns the perm glyph is whole in every state but Ask.
@@ -688,13 +708,14 @@ export function fitFooterRow(
 	// glyph row keeps: shortening the flag comes before anything else gives way.
 	// The glyph row that holds the cap sets the bar: on a phone the perm shrinks, so the
 	// word forms are measured against that row, not against one that cannot hold.
-	const glyph = (rows.slice(3).find(holds) ?? rows[3]) as Row;
-	for (const r of rows.slice(0, 4)) {
+	const glyph = (rows.slice(FLAG_STEPS - 1).find(holds) ?? rows[FLAG_STEPS - 1]) as Row;
+	for (const r of rows.slice(0, FLAG_STEPS)) {
 		if (holds(r) && glyph.segments.every((g) => r.segments.some((x) => x.key === g.key))) return r;
 	}
 	const shortest = rows[rows.length - 1] as Row;
 	const whole = (r: Row) => segmentsWidth(r.segments, leading) <= width;
-	return rows.slice(4).find(holds) ?? (narrow ? rows.slice(4).find(whole) : undefined) ?? shortest;
+	const tail = rows.slice(FLAG_STEPS);
+	return tail.find(holds) ?? (narrow ? tail.find(whole) : undefined) ?? shortest;
 }
 
 /** A permission switch the footer is announcing (#3174). */
