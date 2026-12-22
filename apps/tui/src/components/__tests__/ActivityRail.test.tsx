@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { Text } from "ink";
+import { Text, renderToString } from "ink";
 import React from "react";
 import { getProviderManager } from "../../../../../packages/providers/index.js";
 import { bodyPartForToolName, detectDefaultBodyPartsState } from "../../hooks/useBodyParts.js";
@@ -91,6 +91,20 @@ function railColumn(props: ActivityRailProps): AnyElement[] {
 }
 
 describe("ActivityRail", () => {
+	test("an idle rail with no 8gents running has no empty 8GENTS heading", () => {
+		const idle = renderToString(<ActivityRail {...baseProps} agents={[]} />, { columns: 34 });
+		expect(idle).not.toContain("8GENTS");
+	});
+
+	test("the 8GENTS heading returns with the first agent", () => {
+		const busy = renderToString(
+			<ActivityRail {...baseProps} agents={[{ name: "Reviewer", state: "idle" }]} />,
+			{ columns: 34 },
+		);
+		expect(busy).toContain("8GENTS");
+		expect(busy).toContain("Reviewer");
+	});
+
 	test("exports the component and types", () => {
 		expect(ActivityRail).toBeDefined();
 		expect(typeof ActivityRail).toBe("function");
