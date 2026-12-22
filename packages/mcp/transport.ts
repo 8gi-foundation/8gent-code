@@ -68,6 +68,17 @@ export function serverEnv(
 	return { ...env, ...own };
 }
 
+const liveServers = new Set<number>();
+
+/**
+ * Pids of the stdio MCP servers this process started and that are still running.
+ * The daemon starts servers lazily, possibly in the middle of a vessel turn; the
+ * vessel loop's post-turn kill reads this so it never takes them out.
+ */
+export function mcpServerPids(): ReadonlySet<number> {
+	return liveServers;
+}
+
 /** Longest JSON-RPC line a server may send (UTF-16 units); over it the transport closes. */
 export const MAX_MESSAGE_CHARS = 16 * 1024 * 1024;
 
@@ -111,7 +122,9 @@ export class StdioTransport implements Transport {
 		// left every request waiting out its 30 s timeout. Once the process is gone, give
 		// the reader a moment to deliver what is already buffered, then shut down.
 		const proc = this.proc;
+		liveServers.add(proc.pid);
 		void proc.exited.then(() => {
+			liveServers.delete(proc.pid);
 			const timer = setTimeout(() => {
 				if (this.proc === proc) this._shutdown("MCP server exited");
 			}, 250);
@@ -387,8 +400,10 @@ export class SSETransport implements Transport {
 			const res = await this._post(req, modern);
 
 			if (!res.ok) {
-				// A modern server explains a 4xx in a JSON-RPC error body (#3549).
-				const err = modern ? await errorBody(res) : null;
+				// A server explains a 4xx in a JSON-RPC error body, in either era. Parsing it
+				// in both is what lets a refused handshake be retried in the stateless
+				// revision: a bare "400 Bad Request" hides the code that says why (#3549).
+				const err = await errorBody(res);
 				if (err) throw new MCPRPCError(err.message, err.code, err.data);
 				throw new Error(`MCP SSE request failed: ${res.status} ${res.statusText}`);
 			}

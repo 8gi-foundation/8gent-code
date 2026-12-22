@@ -15,7 +15,7 @@ This puts `8gent.exe` in `%LOCALAPPDATA%\Programs\8gent\bin` and adds it to your
 8gent doctor
 ```
 
-To run from source instead (Bun, git clone, `bun run tui`, WSL, gotchas) see [CONTRIBUTOR-WINDOWS.md](../CONTRIBUTOR-WINDOWS.md) and [the user install guide](../user/install.md).
+To run from source instead (Bun, git clone, `bun run tui`, WSL, gotchas) see [WINDOWS-FROM-SOURCE.md](../WINDOWS-FROM-SOURCE.md) and [the user install guide](../user/install.md).
 
 ## 2. Pick a model server
 

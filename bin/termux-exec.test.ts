@@ -14,7 +14,8 @@ import {
 const LIB = "/data/data/com.termux/files/usr/lib/libtermux-exec.so";
 const PREFIX = "/data/data/com.termux/files/usr";
 
-describe("Termux detection", () => {
+// POSIX only: it asserts LD_PRELOAD, the dynamic linker and /system/bin/sh, which Windows has no equivalent for.
+describe.skipIf(process.platform === "win32")("Termux detection", () => {
 	test("android platform or a Termux PREFIX", () => {
 		expect(isTermux({}, "android")).toBe(true);
 		expect(isTermux({ PREFIX }, "linux")).toBe(true);
@@ -23,7 +24,7 @@ describe("Termux detection", () => {
 	});
 });
 
-describe("LD_PRELOAD handoff", () => {
+describe.skipIf(process.platform === "win32")("LD_PRELOAD handoff", () => {
 	test("the TUI process env drops LD_PRELOAD and carries it", () => {
 		const env = tuiProcessEnv({ LD_PRELOAD: LIB, HOME: "/h" }, "android");
 		expect(env.LD_PRELOAD).toBeUndefined();
@@ -69,7 +70,7 @@ describe("LD_PRELOAD handoff", () => {
 	});
 });
 
-describe("node path", () => {
+describe.skipIf(process.platform === "win32")("node path", () => {
 	const yes = () => true;
 	const no = () => false;
 	test("a normal execPath is kept", () => {
@@ -85,7 +86,7 @@ describe("node path", () => {
 	});
 });
 
-describe("spawns from the TUI process", () => {
+describe.skipIf(process.platform === "win32")("spawns from the TUI process", () => {
 	const PATH = `${PREFIX}/bin:/system/bin`;
 	const have = (files: string[]) => (p: string) => files.includes(p);
 	const opts = (files: string[]) => ({

@@ -28,7 +28,7 @@ Gets throttled by Claude Code at 2am while shipping a feature. Sees "you've reac
 **How 8gent Wins:**
 - Runs via Ollama — unlimited, $0, no throttling, ever
 - Code never leaves their machine
-- BMAD methodology provides structure Claude Code lacks
+- 8mad methodology provides structure Claude Code lacks
 - Rich TUI makes the terminal experience genuinely enjoyable
 - Can still use Claude/GPT via OpenRouter when they want cloud model quality
 
@@ -63,7 +63,7 @@ IT finally approves local LLM usage. She needs an agent that runs 100% on-prem w
 **How 8gent Wins:**
 - 100% local execution — passes any security audit
 - MIT license — legal can review every line of code
-- BMAD methodology — predictable, documented, auditable workflows
+- 8mad methodology — predictable, documented, auditable workflows
 - No telemetry, no phone-home, no external dependencies in local mode
 
 **Quote:** "Claude Code is great — if you're allowed to use it. I'm not."

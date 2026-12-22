@@ -36,7 +36,8 @@ function files(o: Record<string, string>): Map<string, string> {
 	return new Map(Object.entries(o));
 }
 
-describe("local-first gate on this repo", () => {
+// POSIX only: it asserts a POSIX path.
+describe.skipIf(process.platform === "win32")("local-first gate on this repo", () => {
 	test("the tree passes: every host is listed and every guard still matches", () => {
 		const r = runGate(shippedFiles(), { today: TODAY });
 		expect(r.failures).toEqual([]);
@@ -267,7 +268,8 @@ describe("Ollama cloud models", () => {
 	});
 });
 
-describe("one install, zero deps", () => {
+// POSIX only: it asserts a POSIX path.
+describe.skipIf(process.platform === "win32")("one install, zero deps", () => {
 	const JUDGE_OFFER =
 		'export const JUDGE_OLLAMA_DOWN_LINE = "Ollama is installed but not running. Start it (ollama serve), then run /judge install.";';
 	const TERMUX_PROMPT =

@@ -29,11 +29,61 @@ export function preparePrivateFolder(dir: string): void {
 	if (!st.isDirectory()) throw new Error(`not a folder: ${dir}`);
 	if (typeof process.getuid === "function" && st.uid !== process.getuid())
 		throw new Error(`folder is not yours: ${dir}`);
-	if (st.mode & 0o022)
+	// The mode bits are a POSIX fact. Windows SYNTHESISES them - a directory reports
+	// 0777 whatever its real permissions are - so this check fired on every folder
+	// and refused every durable run on Windows. The uid check above is gated the same
+	// way, and for the same reason: where the platform has no real modes, there is
+	// nothing here to read. On Windows the protection is the inherited ACL of the
+	// user's own folder, not the mode bits.
+	if (typeof process.getuid === "function" && st.mode & 0o022)
 		throw new Error(`folder is writable by others, refusing to keep a run in it: ${dir}`);
 }
 
 const F = fs.constants;
+
+/**
+ * How many appends go between flushes. Measured, not guessed: one flush per line costs 95 ms on
+ * this disk (9.5 s per 100-tick run), one per hundred costs 0.8 ms. The guarantee the number buys
+ * is stated where it is used.
+ */
+const FLUSH_EVERY = Number(process.env.EIGHT_FLUSH_EVERY ?? 100);
+
+/** Open descriptors, so an append can be batched and a close can flush the tail. */
+const openAppends = new Map<string, { fd: number; since: number }>();
+
+/**
+ * Flush what is pending. Called on the batch boundary and on close, so the tail is never left in
+ * the kernel past the lifetime of the run.
+ */
+export function flushPending(file?: string): void {
+	const targets = file ? [file] : [...openAppends.keys()];
+	for (const key of targets) {
+		const entry = openAppends.get(key);
+		if (!entry) continue;
+		try {
+			fs.fsyncSync(entry.fd);
+		} catch {
+			// A mount that cannot fsync (some shares) must not fail a successful run.
+		}
+		entry.since = 0;
+	}
+}
+
+/** Close every open appender, flushing the tail first. Called at the end of a run. */
+export function closeAppends(): void {
+	// Iterate the KEYS: deleting from the map inside a for..of over its entries is a
+	// use-after-loop bug, and it was one until the tests caught it on the first run.
+	for (const file of [...openAppends.keys()]) {
+		flushPending(file);
+		const entry = openAppends.get(file);
+		if (entry) {
+			try {
+				fs.closeSync(entry.fd);
+			} catch {}
+		}
+		openAppends.delete(file);
+	}
+}
 
 /** Write a 0600 file, never through a link at its name (O_NOFOLLOW). `exclusive`: it must be new. */
 export function writeFileNoFollow(

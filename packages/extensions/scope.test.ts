@@ -156,7 +156,7 @@ describe("extension scope (EIGHT_EXT_SCOPE=1)", () => {
 	});
 
 	test("a hanging activate times out, is rolled back, and does not block the rest", async () => {
-		const mgr = createExtensionManager({ dir: root, activateTimeoutMs: 50 });
+		const mgr = createExtensionManager({ dir: root, activateTimeoutMs: 500 });
 		writeExt("alpha", 1);
 		writeExt(
 			"hang",

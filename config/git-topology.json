@@ -1,0 +1,126 @@
+{
+	"generatedBy": "scripts/check-git-topology.mjs",
+	"measuredAt": "2026-11-27",
+	"method": {
+		"instances": "GET /api/v1/version and GET /api/v1/repos/{owner}/{repo} on each host, with the credential that host's store holds",
+		"heads": "git ls-remote <url> refs/heads/main",
+		"remotes": "git config --get-regexp '^remote\\..*\\.(url|pushurl)$' in the clone",
+		"note": "A repo's id is per instance. The same path with the same id on two hosts is the same repository on one instance reached by two names; a different id is a different repository."
+	},
+	"instances": [
+		{
+			"id": "vps",
+			"url": "https://git.8gi.org",
+			"version": "17.0.0+gitea-1.22.0",
+			"what": "the estate's forge. It holds artale/8gent-code-ship, artale/8gi-ops and artale/8gi-governance."
+		},
+		{
+			"id": "box",
+			"url": "http://localhost:3000",
+			"alsoReachedAs": ["https://desktop-clis4l1.tailbd056e.ts.net"],
+			"version": "16.0.5+gitea-1.22.0",
+			"what": "this box's own forge, reached over the loopback and over the tailnet name. It holds the seat's development instance."
+		},
+		{
+			"id": "old-tailnet-address",
+			"url": "http://100.113.137.105:3000",
+			"version": null,
+			"what": "the old tailnet address of this box's forge. Measured dead on 2026-11-27: every connect timed out, from WSL and from Windows alike."
+		}
+	],
+	"repos": [
+		{
+			"instance": "vps",
+			"path": "artale/8gent-code-ship",
+			"url": "https://git.8gi.org/artale/8gent-code-ship.git",
+			"repoId": 51,
+			"head": "2ce1624096819273a083e5c550fc5b00c056278e",
+			"canonical": true,
+			"what": "the seat's ship repo. The seat's pull requests go here."
+		},
+		{
+			"instance": "vps",
+			"path": "artale/8gent-code",
+			"url": "https://git.8gi.org/artale/8gent-code.git",
+			"repoId": 30,
+			"head": "d2d9897d",
+			"forkOf": "8gi-foundation/8gent-code-archive",
+			"canonical": false,
+			"what": "a fork of the archive, on the estate. Not where the seat's work goes."
+		},
+		{
+			"instance": "vps",
+			"path": "8gi-foundation/8gent-code",
+			"url": "https://git.8gi.org/8gi-foundation/8gent-code.git",
+			"repoId": 42,
+			"head": "3d179b12",
+			"mirror": true,
+			"canonical": false,
+			"what": "a pull mirror of GitHub. Fetch only."
+		},
+		{
+			"instance": "vps",
+			"path": "8gi-foundation/8gent-code-archive",
+			"url": "https://git.8gi.org/8gi-foundation/8gent-code-archive.git",
+			"repoId": 8,
+			"mirror": true,
+			"canonical": false
+		},
+		{
+			"instance": "vps",
+			"path": "artale/8gi-ops",
+			"url": "https://git.8gi.org/artale/8gi-ops.git",
+			"repoId": 40,
+			"head": "405ec0f1",
+			"forkOf": "8gi-foundation/8gi-ops",
+			"archived": true,
+			"canonical": false,
+			"what": "the estate's ops repository. The seat's findings are filed on its issue 11."
+		},
+		{
+			"instance": "vps",
+			"path": "artale/8gi-governance",
+			"url": "https://git.8gi.org/artale/8gi-governance.git",
+			"repoId": 29,
+			"head": "07b0a641",
+			"forkOf": "8gi-foundation/8gi-governance",
+			"canonical": false
+		},
+		{
+			"instance": "box",
+			"path": "artale/8gent-code",
+			"url": "http://localhost:3000/artale/8gent-code.git",
+			"repoId": 70,
+			"head": "1cc566fb",
+			"canonical": false,
+			"what": "a copy on the development instance, and a different history from the ship's."
+		},
+		{
+			"instance": "box",
+			"path": "artale/8gent-code-ship",
+			"url": "http://localhost:3000/artale/8gent-code-ship.git",
+			"repoId": 75,
+			"head": "d8f40712",
+			"canonical": false,
+			"what": "a copy on the development instance, and a different history from the ship's."
+		},
+		{
+			"instance": "box",
+			"path": "8gi-foundation/8gent-code",
+			"url": "http://localhost:3000/8gi-foundation/8gent-code.git",
+			"repoId": 64,
+			"head": "ffae079e",
+			"canonical": false
+		},
+		{
+			"instance": "box",
+			"path": "artale/self-compact-pi-agent",
+			"url": "http://localhost:3000/artale/self-compact-pi-agent.git",
+			"repoId": 1,
+			"canonical": false,
+			"what": "a different product. It is not the seat's lineage and must not be pushed from this clone."
+		}
+	],
+	"canonicalPushUrl": "https://git.8gi.org/artale/8gent-code-ship.git",
+	"canonicalPushUrlNote": "One push target per clone. Every other remote is fetch only, and its push URL is the sentinel DISABLED, so a push to it fails loudly instead of writing to a host nobody declared."
+}
