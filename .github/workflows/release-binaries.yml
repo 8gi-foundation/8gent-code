@@ -70,6 +70,8 @@ concurrency:
 jobs:
   build:
     name: Build macOS, Linux and Windows
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-latest
     # Read-only. This job runs dependency install scripts (bun install), so it
     # must never hold id-token or attestations: those live only in `attest`.
@@ -292,6 +294,8 @@ jobs:
   smoke-windows:
     name: Start the Windows exe on Windows
     needs: [build, pack-npm]
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: windows-latest
     steps:
       - name: Checkout (tui-first-frame.mjs)
@@ -401,13 +405,25 @@ jobs:
           chmod +x bins/8gent-linux-x64
           bash scripts/smoke-compiled.sh bins/8gent-linux-x64
 
-  # The tarball in Termux's own userland (bionic libc, arm64): what `npm i -g`
-  # hands a phone. Install scripts run, so a dependency that cannot install on
-  # Android (#4658) or a render crash (#4660) is red here, before publication.
-  # ubuntu-24.04-arm is GitHub-hosted arm64, free on public repositories.
+      # A musl build cannot start here: its interpreter is /lib/ld-musl-x86_64.so.1
+      # and this runner has none, so the artifact would ship untested. Alpine is the
+      # libc it was compiled for. The checks live in scripts/smoke-musl.sh so they
+      # can be run by hand on the same image; libstdc++ is a measured requirement,
+      # not a precaution (stock Alpine fails relocating __once_proxy, exit 127).
+      - name: Smoke-test the musl build on Alpine
+        timeout-minutes: 10
+        run: |
+          f=bins/8gent-linux-musl-x64
+          if [ ! -e "$f" ]; then echo "::error::no musl build was staged"; exit 1; fi
+          chmod +x "$f"
+          docker run --rm -v "$PWD:/w" -w /w alpine:3 \
+            sh -c 'apk add --no-cache libstdc++ >/dev/null && sh /w/scripts/smoke-musl.sh /w/bins/8gent-linux-musl-x64'
+
   smoke-termux:
     name: Install and start the tarball in Termux (arm64)
     needs: pack-npm
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     permissions:
@@ -442,6 +458,8 @@ jobs:
   smoke-linux-arm64:
     name: Start the Linux arm64 binary on arm64
     needs: build
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -482,6 +500,8 @@ jobs:
   # binaries back.
   swift-apps:
     name: Build the macOS apps (unsigned)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: macos-14
     timeout-minutes: 30
     permissions:
@@ -631,8 +651,8 @@ jobs:
           cat "$RUNNER_TEMP/sums/SHA256SUMS"
 
           # Sign the final SHA256SUMS with the release key the installers and
-          # self-update embed (scripts/release-signing.pub). No key configured
-          # yet: ships unsigned with a notice.
+          # self-update embed (scripts/release-signing.pub). No key: refused here,
+          # not published unsigned - no client installs a release it cannot verify.
           if [ -n "${MINISIGN_SECRET_KEY}" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq minisign
           fi
@@ -652,9 +672,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          # With a release key configured, the signature is a required asset too.
-          SIG=()
-          if grep -v '^#' scripts/release-signing.pub | grep -q '[^[:space:]]'; then SIG=('^SHA256SUMS\.minisig$'); fi
+          # The signing step above refuses without a key, so the signature is always
+          # present by the time this runs.
+          SIG=('^SHA256SUMS\.minisig$')
           bash scripts/release-guard.sh publish-complete "$TAG" "${SIG[@]}" \
             '^8gent-windows-x64\.exe$' \
             '^8gent-windows-x64-baseline\.exe$' \
@@ -665,6 +685,78 @@ jobs:
             '^8gent-linux-arm64$' \
             '\.tgz$' \
             '^SHA256SUMS$'
+
+  # The channel on our own host: downloads.8gi.org/8gent. One command publishes it
+  # and then reads it back over HTTPS, so a release is not announced until the host
+  # actually serves it - the failure that started this (a channel nobody could
+  # install from) is exit 4 here, named per file.
+  #
+  # The switch is the repository variable EIGHT_CHANNEL_BASE. Unset, this job is
+  # skipped on purpose: the site does not exist yet, and a step that publishes to a
+  # host that answers 503 would be red every release for a reason that is not a
+  # defect. Set, this job is the last gate of the release and its exit code is the
+  # release's. EIGHT_CHANNEL_UPLOAD_CMD is the command that syncs the channel tree
+  # to the bucket (rclone/aws/s3cmd - whichever the bucket needs).
+  channel:
+    name: Publish to the 8gent channel
+    needs: release
+    if: vars.EIGHT_CHANNEL_BASE != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (channel)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - name: Download artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: 8gent-binaries
+          path: artifacts
+
+      # The channel serves the artifact a client runs, not a tarball: the publisher
+      # refuses a wrapped binary by name, and skips what is not a platform.
+      - name: Stage the artifacts the channel serves
+        run: |
+          mkdir -p "$RUNNER_TEMP/channel-artifacts"
+          for f in artifacts/8gent-*; do
+            case "$(basename "$f")" in
+              *-baseline.exe|8gent-setup-*|*.tgz|*.zip|*.sha256) continue ;;
+            esac
+            cp "$f" "$RUNNER_TEMP/channel-artifacts/"
+          done
+          ls -l "$RUNNER_TEMP/channel-artifacts"
+
+      - name: Install minisign
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+
+      # The secret key is written with umask 077 into RUNNER_TEMP and never into the
+      # checkout, so the working tree stays clean and the recorded commit describes
+      # the bytes. release.py refuses a dirty tree for the same reason.
+      - name: Publish and verify the channel
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          BASE: ${{ vars.EIGHT_CHANNEL_BASE }}
+          UPLOAD_CMD: ${{ vars.EIGHT_CHANNEL_UPLOAD_CMD }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MINISIGN_SECRET_KEY}" ]; then
+            echo "::error::MINISIGN_SECRET_KEY is not set: nothing can be signed, so nothing is published. See scripts/apply-release-key.sh"
+            exit 1
+          fi
+          if [ -z "${UPLOAD_CMD}" ]; then
+            echo "::error::EIGHT_CHANNEL_UPLOAD_CMD is not set: the channel tree would be written locally and never served. Set the bucket's sync command, or unset EIGHT_CHANNEL_BASE to skip the channel."
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/release.key"
+          ( umask 077; printf '%s' "$MINISIGN_SECRET_KEY" > "$KEY" )
+          MINISIGN_SECRET_KEY_FILE="$KEY" python3 scripts/release.py "${TAG#v}" \
+            --artifacts "$RUNNER_TEMP/channel-artifacts" \
+            --out "$RUNNER_TEMP/channel" \
+            --base "$BASE" \
+            --upload-cmd "$UPLOAD_CMD"
 
   # The public release, installed the way a user installs it: the one-line
   # installers' scripts on fresh Windows, macOS and Linux machines, checking
@@ -680,7 +772,7 @@ jobs:
   # above opens (or comments on) one P0 issue, so it lands where people look.
   alarm:
     name: Open an issue when the release fails
-    needs: [build, attest, pack-npm, smoke-windows, smoke-linux, smoke-termux, smoke-linux-arm64, swift-apps, runtime-binaries, release, install-smoke]
+    needs: [build, attest, pack-npm, smoke-windows, smoke-linux, smoke-termux, smoke-linux-arm64, swift-apps, runtime-binaries, release, install-smoke, channel]
     # Only a release tag raises the alarm; a dispatched dry run on a branch
     # reports its failure in the run itself.
     if: failure() && startsWith(github.ref, 'refs/tags/v')
@@ -689,9 +781,6 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
       - name: Open or update the release-failure issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

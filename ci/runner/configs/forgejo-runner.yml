@@ -1,0 +1,28 @@
+# The instance-wide public runner: ubuntu-latest and ubuntu-24.04 jobs for
+# any repository on this Forgejo.
+#
+# It runs other people's code, so it keeps the smallest image and the default
+# seccomp profile - no `container:` block at all, which means the runner's own
+# defaults apply and nothing is relaxed.
+#
+# The image is named by DIGEST, not by tag. `node:20-bookworm` is a mutable
+# name: if the image is ever missing from the local store, the runner pulls
+# whatever that tag serves at that moment, and the job runs on bytes that no
+# file in this repository names. With the digest, the image is the same one
+# every time - and because it is present locally, the job does not reach a
+# registry at all.
+#
+# Two labels, one image: the label is the name a workflow asks for, and the
+# digest is the content it gets.
+#
+# See ci/runner/configs/runner-ship.yml for why these files are in the repo.
+log:
+  level: info
+  job_level: info
+runner:
+  file: .runner
+  capacity: 1
+  timeout: 3h
+  labels:
+    - ubuntu-latest:docker://node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5?platform=linux/amd64
+    - ubuntu-24.04:docker://node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5?platform=linux/amd64

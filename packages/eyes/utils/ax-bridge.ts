@@ -17,8 +17,9 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 const execFileAsync = promisify(execFile);
 
@@ -42,9 +43,20 @@ const DEFAULT_TIMEOUT_MS = 25_000;
 
 const HOME = homedir();
 const DEFAULT_INSTALL = join(HOME, ".8gent", "bin", "8gent-ax-bridge");
-// __dirname is not available with bun's ESM stack; resolve relative to this file via import.meta.url.
+// __dirname is not available with bun's ESM stack; resolve relative to this
+// file via import.meta.url.
+//
+// The tempting one-liner here is to take the URL's path property directly. It
+// is wrong on Windows: that property is a URL path with forward slashes and a
+// leading slash - "/C:/Users/..." - so joining it against ".." yields a path
+// that names no directory on the disk. `fileURLToPath` gives a real platform
+// path on every platform. This bridge only ever runs on macOS, where both
+// forms agree, so the old line was harmless here - but it was an exception in
+// tests/windows/no-url-pathname.test.ts, and one exception fewer is better
+// than one more. Same fix as artale/self-compact-pi-agent#1, open since
+// 2026-09-24.
 function devBuildPath(): string {
-	const here = new URL(".", import.meta.url).pathname;
+	const here = dirname(fileURLToPath(import.meta.url));
 	return join(here, "..", "native", "swift", ".build", "release", "EightAxBridge");
 }
 

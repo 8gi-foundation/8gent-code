@@ -112,6 +112,8 @@ export interface GatewayConfig {
 	};
 	/** Optional goal-loop manager. When omitted, goal.* RPCs return an error. */
 	goal?: GoalManager;
+	/** The GET /health body, when set (a founder cell: tenant slug and mode only, 8gi-ops#95). */
+	health?: () => Record<string, unknown>;
 }
 
 interface ClientState {
@@ -1148,6 +1150,7 @@ export function startGateway(config: GatewayConfig): ReturnType<typeof Bun.serve
 
 			// Health check endpoint
 			if (url.pathname === "/health") {
+				if (config.health) return Response.json(config.health());
 				const telegram = telegramBridgeHealth();
 				return Response.json({
 					status: "ok",

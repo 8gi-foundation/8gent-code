@@ -8,6 +8,9 @@
 import { generateText } from "ai";
 import type { LanguageModel } from "ai";
 import { harnessNote } from "./context-note";
+import { compactionState, decideCompaction } from "../decide/compaction";
+import { createDecider } from "../decide/index";
+import type { Decider } from "../decide/index";
 import { chatMessages } from "./session-messages";
 import type { SessionStore } from "./session-store";
 
@@ -625,6 +628,110 @@ export interface CompactionPass {
 	result: ProactiveResult;
 	/** Id of the compaction entry written to the session store, when one was. */
 	entryId: string | null;
+	/**
+	 * What the compaction decision was, and what it would have cost.
+	 *
+	 * `tokensAvoided` is the number M2 is measured on: the tokens the history
+	 * held that would have been summarised. It is the history's own tokens by
+	 * the same estimator the compaction uses, not the summarisation prompt's -
+	 * the prompt is larger, and quoting the larger number would be the wrong
+	 * claim.
+	 */
+	decision?: CompactionDecisionReport;
+}
+
+/**
+ * The compaction consumer: System One says whether a history is worth
+ * summarising.
+ *
+ * The token ratio says a compaction *may* be worth it; System One says whether
+ * it is worth *summarising*. A history that is one thread about one file loses
+ * nothing by being kept, and summarising it costs three model calls and
+ * throws detail away.
+ *
+ * **Off unless two things are set.** `EIGHT_DECIDE_COMPACTION=1` turns it on
+ * and `EIGHT_DECIDE_COMPACTION_THRESHOLD` is the measured probability above
+ * which the judge says "worth it". Without a measured threshold the ratio's
+ * answer stands, exactly as before - a threshold nobody measured is a guess,
+ * and a guess that decides whether the context is compacted is not a guess
+ * worth taking.
+ *
+ * The decider is built once per process and only when the flag is on, so a
+ * machine with no local model never pays for a probe it will not use.
+ */
+export interface CompactionDecisionReport {
+	/** The verdict, and where it came from. */
+	source: "threshold" | "no-judge" | "judge";
+	/** true = the history should be compacted. */
+	compacted: boolean;
+	/** The tokens the history held that would have been summarised. */
+	tokensAvoided: number;
+}
+
+/** The judge, built once per process, and only when the consumer is on. */
+let _compactionDecider: Decider | null = null;
+let _compactionDeciderTried = false;
+
+async function compactionDecider(): Promise<Decider | null> {
+	if (_compactionDeciderTried) return _compactionDecider;
+	_compactionDeciderTried = true;
+	try {
+		_compactionDecider = createDecider();
+	} catch {
+		_compactionDecider = null;
+	}
+	return _compactionDecider;
+}
+
+/**
+ * Whether this history should be compacted, and what it would have cost.
+ *
+ * Never throws and never changes the behaviour when the judge cannot answer.
+ */
+export async function decideCompactionWithSystemOne(
+	history: Message[],
+	overThreshold: boolean,
+	env: Record<string, string | undefined> = process.env,
+	judge?: Decider | null,
+): Promise<CompactionDecisionReport> {
+	const tokens = estimateMessageTokens(history);
+	if (env.EIGHT_DECIDE_COMPACTION !== "1") {
+		return { source: "threshold", compacted: overThreshold, tokensAvoided: 0 };
+	}
+	const raw = env.EIGHT_DECIDE_COMPACTION_THRESHOLD;
+	const threshold = raw === undefined ? undefined : Number(raw);
+	if (threshold === undefined || !Number.isFinite(threshold)) {
+		return { source: "no-judge", compacted: overThreshold, tokensAvoided: 0 };
+	}
+	const decider = judge ?? (await compactionDecider());
+	if (!decider) {
+		return { source: "no-judge", compacted: overThreshold, tokensAvoided: 0 };
+	}
+	const verdict = await decideCompaction({
+		overThreshold,
+		state: compactionState(history),
+		decider,
+		threshold,
+	});
+	return {
+		source: verdict.source,
+		compacted: verdict.compact,
+		tokensAvoided: verdict.compact ? 0 : tokens,
+	};
+}
+
+/**
+ * What the compaction consumer has saved, since the process started.
+ *
+ * This is the number M2 is measured on: tokens saved per session against the
+ * current harness. `tokensAvoided` is the history's own tokens by the same
+ * estimator the compaction uses, for the compactions that were skipped
+ * because System One said the history was not worth summarising.
+ */
+const _savings = { tokensAvoided: 0, skipped: 0, compactions: 0 };
+
+export function compactionSavings(): { tokensAvoided: number; skipped: number; compactions: number } {
+	return { ..._savings };
 }
 
 /**
@@ -639,14 +746,28 @@ export async function compactHistory(opts: {
 	recorder?: CompactionRecorder | null;
 }): Promise<CompactionPass | null> {
 	const { engine, history, model, recorder } = opts;
-	if (!engine.shouldCompact(history)) return null;
+	const overThreshold = engine.shouldCompact(history);
+	if (!overThreshold) return null;
+
+	// System One may say this history is not worth summarising. The ratio's
+	// threshold leaves headroom by construction, so skipping a compaction is
+	// a trade and not a risk - and the trade is counted, because M2 is
+	// measured on what it saved.
+	const decision = await decideCompactionWithSystemOne(history, overThreshold);
+	if (!decision.compacted) {
+		_savings.tokensAvoided += decision.tokensAvoided;
+		_savings.skipped += 1;
+		return null;
+	}
+
 	recorder?.sync(history);
 	const { messages, result } = await engine.compactProactive(history, model);
 	let entryId: string | null = null;
 	if (recorder && result.kept !== undefined && result.messagesRemoved > 0) {
 		entryId = recorder.record(result, messages.slice(messages.length - result.kept));
 	}
-	return { messages, result, entryId };
+	_savings.compactions += 1;
+	return { messages, result, entryId, decision };
 }
 
 /**

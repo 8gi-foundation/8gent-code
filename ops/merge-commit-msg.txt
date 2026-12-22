@@ -1,0 +1,42 @@
+merge: our line and the seat's three fixes, plus three defects of ours
+
+The two lines are combined, not chosen between. They share the merge base 437782756:
+ours was 14 commits ahead and 229 behind, the seat's three fixes sit on 2c5d16cf. A
+force-push would have dropped the fixes; a merge keeps both. The merge is clean -
+merge-tree exits 0, and the only file both sides touched (packages/ci/review.ts) keeps
+both sides' intent: the seat's model-naming log line and our discovery comment.
+
+Three defects of ours, found while merging:
+
+1. packages/eight/done-gate.ts declared Baseline TWICE - the second one came from
+   2f734bc41 (the four Tier-1 copies). The union at the original site is the one the
+   code discriminates on ("skipped" in baseline), so the duplicate is deleted and the
+   union gains the commands field instead. This was a type error on our line only.
+
+2. packages/eight/run.ts returned 2 from parseRunArgs, which returns RunOptions - a
+   type error our own copy introduced. The house pattern is that the caller returns the
+   exit code, so the parser now throws a UsageError and the entry point turns it into
+   exit code 2. A gate that silently vanished would be a run that looked gated and was
+   not - the same failure the review workflow's own comment warns about.
+
+3. Item 4, the dead model pin: the review workflow wrote "activeModel":
+   "openai/gpt-oss-120b" into providers.json, but the hosted path reads
+   EIGHT_REVIEW_MODEL and discovers the model from the provider's live catalogue. The
+   literal was never read, and the model-literal guard forbids it. The workflow now
+   configures the provider only, and the model comes from EIGHT_REVIEW_MODEL on the
+   review step (the repository variable is optional; with it unset, discovery decides).
+
+Measured after the fixes: tsc 14 -> 8 errors, and 8 is exactly the seat's line's
+count and the merge base's count - the remaining eight are the pre-existing apps/tui
+voice errors, present at 437782756. The model-literal guard still reports two
+literals, and both are on the canonical main 97f62d77 (scripts/package-8gm.ts and
+scripts/record-teacher-run.ts), so they are main's debt - but our workflow literal is
+gone, which is the one this branch carried.
+
+The suites: run-gates 6 pass, vet-rules 11 pass, review-prompt 3 pass, node-version
+3 pass 1 skip, local-runtime 29 pass - all green, plus the new usage-error path
+proven in both directions (a gate with no command is a UsageError; a gate with one
+parses and repeats).
+
+Not addressed here: the two guard literals and local-first-gate.test.ts, which are
+main's debt, and the estate's disk.
