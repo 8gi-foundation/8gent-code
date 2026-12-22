@@ -758,9 +758,13 @@ export function fitFooterToast(
 
 /**
  * A notice takes the hint slot for two seconds. What stays beside it is whole
- * or absent: segments that fit in the room it leaves, else none, so the row
- * never shows "mode Pl" cut under it. A notice wider than the row ends in an
- * ellipsis instead of overflowing.
+ * or absent: segments that fit in the room it leaves, so the row never shows
+ * "mode Pl" cut under it. The perm segment stays: the footer is the only place
+ * the focused tab's mode shows. With a perm segment the row walks the same
+ * shorter rows as without a notice and takes the first that keeps its word
+ * ("Planning │ Infinite" beside "copied 22 chars" at 40 columns), else the
+ * first that fits, else the perm's glyph alone. A notice too wide for the row
+ * and that glyph ends in an ellipsis instead of overflowing.
  */
 export function fitFooterNotice(
 	all: FooterSegment[],
@@ -768,12 +772,18 @@ export function fitFooterNotice(
 	notice: string,
 	leading = false,
 ): { text: string; segments: FooterSegment[] } {
-	const text =
-		notice.length > width - 1 ? `${notice.slice(0, Math.max(0, width - 2))}\u2026` : notice;
+	const perm = all.find((s) => s.key === "perm");
+	const alone = perm ? [permGlyph(perm)] : [];
+	const max = width - 1 - (perm ? segmentsWidth(alone, leading) + HINTS_MARGIN : 0);
+	const text = notice.length > max ? `${notice.slice(0, Math.max(0, max - 1))}\u2026` : notice;
 	const room = width - text.length - HINTS_MARGIN;
-	const fitted = room > 0 ? fitFooterSegments(all, room, leading) : [];
-	const segments = fitted.length > 0 && segmentsWidth(fitted, leading) <= room ? fitted : [];
-	return { text, segments };
+	const fits = (s: FooterSegment[]) => s.length > 0 && segmentsWidth(s, leading) <= room;
+	if (room <= 0) return { text, segments: [] };
+	const rows = [all, ...(perm ? shorterRows(all, width) : [])]
+		.map((list) => fitFooterSegments(list, room, leading))
+		.filter(fits);
+	const named = rows.find((r) => r.some((s) => s.key === "perm" && s.value === perm?.value));
+	return { text, segments: named ?? rows[0] ?? (fits(alone) ? alone : []) };
 }
 
 /** Click spans for the footer row (#3239): the segment keys and the hint caps. */

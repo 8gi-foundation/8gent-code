@@ -16,6 +16,7 @@ import {
 	type FooterSegment,
 	buildFooterSegments,
 	fitFooterHints,
+	fitFooterNotice,
 	fitFooterRow,
 	fitFooterSegments,
 	fmSegmentWidth,
@@ -1087,4 +1088,35 @@ describe("the perm segment never leaves the row unless the mode is Ask (8SO on #
 			expect(row.length).toBeLessThanOrEqual(cols);
 		});
 	}
+
+	test("at 40 columns a notice leaves the perm word beside it (8DO on #264)", async () => {
+		// The header chip (#266) is not in, so with "copied 22 chars" in the hint
+		// slot the footer is still the only place that names the mode.
+		for (const perm of PERMS) {
+			const row = (await frame(40, 30, { permissions: perm, notice: "copied 22 chars" }))[0] ?? "";
+			expect(row, perm).toContain("copied 22 chars");
+			expect(permsRead(row), `${perm}: "${row}"`).toEqual([perm]);
+			expect(row, perm).toContain(NAME[perm]);
+			expect(row.length, perm).toBeLessThanOrEqual(40);
+		}
+	});
+
+	test("beside any notice, at any width, the perm segment stays and the row fits", () => {
+		const notices = [
+			"copied 22 chars",
+			"not copied: over the clipboard cap, select less and try again",
+		];
+		const wrong: string[] = [];
+		for (const perm of PERMS)
+			for (const state of STATES)
+				for (const notice of notices)
+					for (let w = 24; w <= 160; w++) {
+						const fit = fitFooterNotice(build(perm, w, state), w, notice);
+						const at = `${perm}, flag ${state.flag}, sandbox ${state.sandbox}, ${w} columns, "${fit.text}"`;
+						if (!fit.segments.some((s) => s.key === "perm")) wrong.push(`no perm: ${at}`);
+						if (segmentsWidth(fit.segments) + fit.text.length + 1 > w)
+							wrong.push(`too wide: ${at}`);
+					}
+		expect(wrong.slice(0, 12), `${wrong.length} wrong`).toEqual([]);
+	});
 });
