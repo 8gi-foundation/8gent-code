@@ -12,6 +12,7 @@ import React from "react";
 import {
 	type SessionListItem,
 	SessionStore,
+	ago,
 	listSessions,
 	trashSession,
 } from "../../../../../packages/eight/session-store";
@@ -19,7 +20,6 @@ import {
 	type KeyLike,
 	type PickerState,
 	SessionPickerView,
-	ago,
 	initialPickerState,
 	keyToAction,
 	pickerReducer,

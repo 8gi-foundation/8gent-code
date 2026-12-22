@@ -33,7 +33,7 @@ function deadPid(): number {
 let saveCount = 0;
 /** A session through the same SessionManager the TUI saves with. */
 function saved(cwd: string, ...prompts: string[]) {
-	const msAgo = (saveCount++ ? 0 : 60_000);
+	const msAgo = saveCount++ ? 0 : 60_000;
 	const mgr = new SessionManager(dir);
 	const s = mgr.create({ cwd, model: "m", provider: "ollama" });
 	mgr.save(
@@ -179,6 +179,20 @@ describe("what is printed from a session record (#199 read)", () => {
 	test("the preview is short", async () => {
 		const r = await shown("/work/a", "x ".repeat(500));
 		expect(r.text.length).toBeLessThan(400);
+	});
+
+	test("at 40 columns: the time as the picker shows it, the last message on its own line", async () => {
+		const r = await shown(
+			"/Users/someone/work/a-long-project-folder",
+			"fix the login bug on the settings page",
+		);
+		expect(r.text).not.toMatch(/\d{4}-\d\d-\d\dT\d\d:/);
+		// A 40-column terminal wraps each written line on its own.
+		const rows = r.text.split("\n").flatMap((l) => l.match(/.{1,40}/g) ?? [""]);
+		// The first session saved() makes is a minute old.
+		expect(rows).toContain("    last active 1m ago");
+		expect(rows.some((row) => row.startsWith('    last message: "fix the login bug'))).toBe(true);
+		expect(rows.some((row) => row.includes("ago") && row.includes("last message"))).toBe(false);
 	});
 
 	test("the prompt says the folder changes", async () => {

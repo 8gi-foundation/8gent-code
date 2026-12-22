@@ -1032,6 +1032,18 @@ function listLegacy(sessionsDir: string): SessionListItem[] {
  * Every session, newest activity first. With `cwd`, only sessions started in
  * that folder. A session present in both stores is listed once, from the tree.
  */
+/**
+ * How long ago an ISO time was, in the session picker's form: "0m", "3h", "2d".
+ * Empty when the time does not parse.
+ */
+export function ago(iso: string, now: number = Date.now()): string {
+	const mins = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
+	if (Number.isNaN(mins)) return "";
+	if (mins < 60) return `${mins}m`;
+	if (mins < 60 * 24) return `${Math.floor(mins / 60)}h`;
+	return `${Math.floor(mins / (60 * 24))}d`;
+}
+
 export function listSessions(
 	opts: { cwd?: string; limit?: number; sessionsDir?: string; includeEmpty?: boolean } = {},
 ): SessionListItem[] {

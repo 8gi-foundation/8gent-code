@@ -19,7 +19,13 @@ import * as path from "node:path";
 import { redact } from "../memory/redact.js";
 import { sanitizeForDisplay } from "./changelog-view.js";
 import { chatMessages } from "./session-messages.js";
-import { SessionStore, defaultSessionsDir, isSessionId, listSessions } from "./session-store.js";
+import {
+	SessionStore,
+	ago,
+	defaultSessionsDir,
+	isSessionId,
+	listSessions,
+} from "./session-store.js";
 
 interface OpenRecord {
 	pid: number;
@@ -230,9 +236,13 @@ export async function offerRestore(io: RestoreIo, opts: OpenOpts = {}): Promise<
 	const accepted: RestorableSession[] = [];
 	for (const s of found) {
 		const label = s.name ? `${s.name} (${s.id})` : s.id;
-		const last = s.lastUserMessage ? ` last message: "${s.lastUserMessage}"` : "";
 		const folder = hasControl(s.cwd) ? "(folder name not shown)" : safeLine(s.cwd, 120);
-		io.write(`  ${label}  ${folder}  last active ${s.lastActiveAt}${last}`);
+		io.write(`  ${label}  ${folder}`);
+		// One fact per line, the time as the session picker shows it: at 40 columns
+		// a long folder or message wraps on its own line instead of into the next fact.
+		const when = ago(s.lastActiveAt);
+		if (when) io.write(`    last active ${when} ago`);
+		if (s.lastUserMessage) io.write(`    last message: "${s.lastUserMessage}"`);
 		const a = await askWithin(io, "  Resume it and open it in that folder? [y/N] ");
 		if (a === TIMED_OUT) {
 			// Nobody answered: that is No, for this and the rest. Nothing is forgotten, so a person is asked next time.
