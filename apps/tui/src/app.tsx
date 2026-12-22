@@ -575,6 +575,7 @@ import {
 } from "./lib/model-selection.js";
 import { routeOnScreen } from "./lib/model-truth.js";
 import { PACKAGE_ROOT, packageBinScript } from "./lib/package-scripts.js";
+import { voiceReplyMessage, voiceReplyText } from "./lib/voice-reply.js";
 
 let firstShellTraced = false;
 
@@ -988,6 +989,8 @@ export interface Message {
 	notice?: Notice;
 	/** A compaction row (#4958): what was kept and how big it got. Role is "system". */
 	compaction?: CompactionNote;
+	/** An assistant reply that came back empty: drawn as the muted "No reply." chat uses. */
+	noReply?: boolean;
 }
 
 type ProcessingStage = "planning" | "toolshed" | "executing" | "complete";
@@ -1385,23 +1388,14 @@ export function App({
 					);
 				}
 				voiceReplyRef.current.commit(agent, response || "");
-				const cleanResponse = (response || "")
-					.replace(/\[_EOT_\]/g, "")
-					.replace(/<\|.*?\|>/g, "")
-					.trim();
-				// Show the agent's response on screen
-				if (cleanResponse) {
-					setMessages((prev) => [
-						...prev,
-						{
-							id: `voice-agent-${Date.now()}`,
-							role: "assistant" as const,
-							content: cleanResponse,
-							timestamp: new Date(),
-						},
-					]);
-				}
-				return cleanResponse || "Done.";
+				const cleanResponse = voiceReplyText(response);
+				// Show the agent's response on screen; an empty one reads the muted "No reply.".
+				setMessages((prev) => [
+					...prev,
+					voiceReplyMessage(cleanResponse, `voice-agent-${Date.now()}`, new Date()),
+				]);
+				// An empty reply is returned empty: the voice loop speaks nothing for it.
+				return cleanResponse;
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
 				return `Error: ${msg}`;
