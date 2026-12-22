@@ -1,0 +1,33 @@
+# The ship repo's runner: ubuntu-latest jobs on artale/8gent-code-ship.
+#
+# WHY THIS FILE IS IN THE REPO
+# ---------------------------
+# The runner's config decides what a job can reach. The labels choose the
+# image, the container options choose the syscall surface, and the absence of
+# a `privileged` or `network: host` key is what keeps the job inside a
+# container. All of that used to live only on the machine, so it was neither
+# reviewed nor restorable: a rebuilt box could come back with a different
+# boundary and nothing would say so.
+#
+# `scripts/restore-local-services.sh` installs this file into the runner's
+# directory. The registration secret (`.runner`) is NOT here - it stays on the
+# machine, mode 600.
+log:
+  level: info
+  job_level: info
+runner:
+  file: .runner
+  capacity: 1
+  timeout: 1h
+  labels:
+    # The image is built locally from ci/runner/Dockerfile, whose base is
+    # pinned by digest. A job never reaches a registry to find out what it is
+    # running: the content is named by the repo that built it.
+    - ubuntu-latest:docker://8gent-ci:node20?platform=linux/amd64
+container:
+  # bubblewrap cannot create a user namespace under the default seccomp profile
+  # ("No permissions to create new namespace"), which makes Validate's
+  # run_command sandbox probes fail rather than skip. seccomp=unconfined is the
+  # narrowest flag that lets unshare(CLONE_NEWUSER) succeed; --privileged works
+  # too and is not used.
+  options: "--security-opt seccomp=unconfined"

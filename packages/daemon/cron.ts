@@ -26,6 +26,21 @@ export interface CronJob {
 	lastRun: string | null;
 	nextRun: string | null;
 	recurring: boolean;
+	/**
+	 * Exit code of the last shell run, or null when it has never run or the job
+	 * is not a shell job. Persisted, because `lastRun` alone cannot tell a
+	 * 03:00 failure from a 03:00 success once the process that saw it is gone.
+	 */
+	lastExitCode?: number | null;
+	/** Why the last run failed, or null. Persisted for the same reason. */
+	lastFailure?: string | null;
+	/**
+	 * Wall-clock cap for a shell job, in seconds. The process is killed when it
+	 * is exceeded and the run records `timed out after Ns` rather than a bare
+	 * non-zero exit. Structural, not estimated: unlike a spend cap, a kill
+	 * cannot overshoot.
+	 */
+	timeoutSeconds?: number | null;
 	/** agent-prompt only, EIGHT_CRON_WHEN=1: shell check run before queuing; exit 0 queues, other exits skip. */
 	when?: string;
 	/** After this many consecutive skips the job runs without checking. */
@@ -43,6 +58,24 @@ let jobs: CronJob[] = [];
 /** Rows in cron.json this module cannot run. Kept so a rewrite never deletes them. */
 let rejected: unknown[] = [];
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * What runs an agent-prompt job (8gi-ops#95). Null keeps the old behaviour, a
+ * `queued: true` event nothing consumes. The daemon sets it only under
+ * EIGHT_CRON_RUN=1, to capped-turn.ts's runner, which refuses without a cap.
+ */
+export type AgentPromptRunner = (
+	job: CronJob,
+) => Promise<
+	| { status: "ran"; reply: string; tokens: number }
+	| { status: "capped"; reason: string }
+	| { status: "error"; reason: string }
+>;
+let agentPromptRunner: AgentPromptRunner | null = null;
+
+export function setAgentPromptRunner(fn: AgentPromptRunner | null): void {
+	agentPromptRunner = fn;
+}
 
 /** Last refusal logged, so a tick every minute does not repeat it. */
 let lastReadRefusal = "";
@@ -216,6 +249,22 @@ async function whenGate(job: CronJob): Promise<"run" | "skip"> {
 	return outcome === "skip" ? "skip" : "run";
 }
 
+/**
+ * The first line of a job's error output, as a suffix for a failure message.
+ *
+ * The checks print their explanation on stderr - the milestone check names
+ * the milestone that drifted - so the reason a job failed is only there. It is
+ * bounded: one line, and short enough that the job file stays readable.
+ */
+export function whyOf(stderr: string): string {
+	const line = stderr
+		.split("\n")
+		.map((l) => l.trim())
+		.find((l) => l.length > 0);
+	if (!line) return "";
+	return `: ${line.length > 160 ? `${line.slice(0, 157)}...` : line}`;
+}
+
 async function executeJob(job: CronJob): Promise<void> {
 	if (process.env.EIGHT_CRON_WHEN === "1" && job.type === "agent-prompt" && job.when) {
 		if ((await whenGate(job)) === "skip") {
@@ -250,10 +299,33 @@ async function executeJob(job: CronJob): Promise<void> {
 				windowsHide: true,
 				windowsVerbatimArguments: sh.windowsVerbatimArguments,
 			});
-			output = await new Response(proc.stdout).text();
-			// A non-zero exit is a failure someone must act on: say so on the bus (#4868).
-			const code = await proc.exited;
-			if (code !== 0) failure = `exited ${code}`;
+			// A wall-clock kill is the only bound here that actually stops the
+			// work. A spend estimate can be checked after the response has
+			// already been paid for; killing the process tree cannot overshoot.
+			const timeoutMs = job.timeoutSeconds ? job.timeoutSeconds * 1000 : 0;
+			let timedOut = false;
+			const killTimer =
+				timeoutMs > 0
+					? setTimeout(() => {
+							timedOut = true;
+							proc.kill();
+						}, timeoutMs)
+					: undefined;
+			// Both streams are read, and both are read while the process runs:
+			// reading one after the process exits can deadlock on a full pipe,
+			// and reading only stdout throws away the explanation. A control
+			// that says "exited 1" without saying why is a finding nobody can
+			// act on.
+			const [stdoutText, stderrText, code] = await Promise.all([
+				new Response(proc.stdout).text(),
+				new Response(proc.stderr).text(),
+				proc.exited,
+			]);
+			output = stdoutText;
+			clearTimeout(killTimer);
+			job.lastExitCode = code;
+			if (timedOut) failure = `timed out after ${job.timeoutSeconds}s`;
+			else if (code !== 0) failure = `exited ${code}${whyOf(stderrText)}`;
 			if (code !== 0)
 				bus.emit("agent:error", {
 					sessionId: "cron",
@@ -262,8 +334,17 @@ async function executeJob(job: CronJob): Promise<void> {
 		} else if (job.type === "webhook") {
 			const res = await fetch(job.payload, { method: "POST" });
 			output = { status: res.status };
+		} else if (agentPromptRunner) {
+			// agent-prompt, EIGHT_CRON_RUN=1: one capped turn in a fresh session.
+			const r = await agentPromptRunner(job);
+			output = r.status === "ran" ? { status: r.status, tokens: r.tokens } : r;
+			if (r.status === "error") failure = r.reason;
+			else
+				console.log(
+					`[cron] ${job.name}: ${r.status === "ran" ? `ran, ${r.tokens} tokens` : r.reason}`,
+				);
 		} else {
-			// agent-prompt: emit an event for the agent loop to pick up
+			// agent-prompt without a runner: an event nothing consumes (the old behaviour).
 			output = { prompt: job.payload, queued: true };
 		}
 
@@ -279,6 +360,9 @@ async function executeJob(job: CronJob): Promise<void> {
 	}
 
 	job.lastRun = new Date().toISOString();
+	// Written before saveJobs so the outcome survives the process. `lastRun`
+	// alone records that a job ran, not whether it worked.
+	job.lastFailure = failure;
 	if (!job.recurring) job.enabled = false;
 	await saveJobs();
 	// A failed run stays visible until someone looks; a clean one moves to done.
@@ -324,20 +408,66 @@ function tick(): void {
 	}
 }
 
-/** Check for missed jobs since last run and execute them */
+/**
+ * Period in minutes for the plain cron forms, or null when it cannot be
+ * derived. Null means "do not guess": a range, a list or a `once:` one-shot is
+ * left alone rather than caught up on a schedule nobody declared.
+ */
+function periodMinutes(expression: string): number | null {
+	const parts = expression.trim().split(/\s+/);
+	if (parts.length !== 5) return null;
+	const [minute, hour] = parts;
+	if (minute.startsWith("*/")) {
+		const step = Number.parseInt(minute.slice(2), 10);
+		return Number.isFinite(step) && step > 0 ? step : null;
+	}
+	if (/^\d+$/.test(minute) && hour === "*") return 60;
+	if (/^\d+$/.test(minute) && /^\d+$/.test(hour)) return 1440;
+	return null;
+}
+
+/**
+ * Run each overdue job once, then resume the normal schedule.
+ *
+ * ONE activation, never a backlog. Every scheduler that has solved this
+ * coalesces: systemd's `Persistent=true` triggers "if it would have been
+ * triggered at least once during the time when the timer was inactive", and
+ * "if a calendar timer elapsed more than once … the timer will only result in
+ * a single service activation". anacron asks only "has this run in the last n
+ * days". A three-day outage must produce one run, not seventy-two.
+ *
+ * Two defects this replaces:
+ *
+ *   - it only handled `*&#47;N` step expressions, so every fixed-minute job in
+ *     this repo (`5 * * * *`, `0 9 * * *`) could never catch up at all;
+ *   - it skipped `lastRun: null` entirely, so a job that had never completed a
+ *     run could only ever start by a tick landing exactly on its minute - for
+ *     a daily job, a one-in-1440 chance per day, and zero on any day the
+ *     daemon was restarted after 09:00.
+ *
+ * A never-run job is therefore treated as overdue and started once. That is
+ * the same rule, not a special case: the deadline passed while nothing was
+ * watching.
+ */
 async function catchup(): Promise<void> {
 	const now = new Date();
 	for (const job of jobs) {
-		if (!job.enabled || !job.lastRun) continue;
-		const lastRun = new Date(job.lastRun);
-		const gapMinutes = (now.getTime() - lastRun.getTime()) / 60_000;
-		// If more than 2 intervals were missed, run once to catch up
-		if (job.expression.startsWith("*/")) {
-			const step = Number.parseInt(job.expression.split("*/")[1], 10);
-			if (gapMinutes > step * 2) {
-				console.log(`[cron] catchup: running missed job ${job.name}`);
-				await executeJob(job);
-			}
+		if (!job.enabled) continue;
+		const period = periodMinutes(job.expression);
+		if (period === null) continue;
+
+		if (!job.lastRun) {
+			console.log(`[cron] catchup: ${job.name} has never run, starting it once`);
+			await executeJob(job);
+			continue;
+		}
+
+		const gapMinutes = (now.getTime() - new Date(job.lastRun).getTime()) / 60_000;
+		if (gapMinutes > period * 1.5) {
+			console.log(
+				`[cron] catchup: running missed job ${job.name} (${Math.round(gapMinutes)}m since last run, period ${period}m)`,
+			);
+			await executeJob(job);
 		}
 	}
 }

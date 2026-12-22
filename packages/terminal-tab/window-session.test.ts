@@ -76,7 +76,12 @@ describe("buildWrapperScript", () => {
 	});
 });
 
-describe("folder names are literal (#4783)", () => {
+// POSIX only: it asserts POSIX shell expansion.
+
+// POSIX only: it asserts POSIX shell expansion.
+
+// POSIX only: it asserts POSIX shell expansion.
+describe.skipIf(process.platform === "win32")("folder names are literal (#4783)", () => {
 	it("a folder named x$(touch PWNED) or with backticks runs nothing", () => {
 		for (const name of ["x$(touch PWNED)", "y`touch PWNED`", "z'$(touch PWNED)'"]) {
 			const cwd = join(dir, name);

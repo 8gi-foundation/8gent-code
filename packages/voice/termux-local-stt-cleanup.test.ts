@@ -73,7 +73,8 @@ function runScript(how: "exit" | "wait") {
 	return { script, audio, marker, env: { ...process.env, AUDIO_DIR: audio, MARKER: marker } };
 }
 
-describe("exit while recording", () => {
+// POSIX only: Termux is Android, and its supervisor is not a Windows one.
+describe.skipIf(process.platform === "win32")("exit while recording", () => {
 	test("process.exit(0) mid-recording stops the mic and removes voice.m4a", () => {
 		const r = runScript("exit");
 		const res = spawnSync("bun", ["run", r.script], { env: r.env, encoding: "utf-8" });
@@ -183,7 +184,7 @@ describe("exit while recording", () => {
 	});
 });
 
-describe("sweep of leftover 8gent-voice-* directories", () => {
+describe.skipIf(process.platform === "win32")("sweep of leftover 8gent-voice-* directories", () => {
 	const old = (p: string, ageMs: number) => {
 		const t = new Date(Date.now() - ageMs);
 		utimesSync(p, t, t);
@@ -241,7 +242,7 @@ describe("sweep of leftover 8gent-voice-* directories", () => {
 	});
 });
 
-describe("atomic whisper-cli install", () => {
+describe.skipIf(process.platform === "win32")("atomic whisper-cli install", () => {
 	test("an interrupted copy leaves the old binary whole and no temp file behind", () => {
 		const from = join(root, "built");
 		const to = join(root, "whisper-cli");

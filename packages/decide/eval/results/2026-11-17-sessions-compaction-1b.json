@@ -1,0 +1,1033 @@
+{
+	"summary": {
+		"model": "hf.co/openbmb/MiniCPM5-1B-GGUF:Q8_0",
+		"backend": "llamacpp",
+		"date": "2026-11-17",
+		"n": 170,
+		"errors": 0,
+		"source": "2026-11-17-sessions-compaction-1b.json",
+		"question": "Is there anything in this history worth summarising, or is it all recent work that still fits?"
+	},
+	"rows": [
+		{
+			"id": "session_1791367308646_kezrzk",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367309371_xb1zgv",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367309778_h67r4z",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367310209_blvic2",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367310627_01y7k9",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367323742_xdedw4",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791367323773_ovu7hv",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791367323796_lfs1l9",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791367323815_xz7k3k",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791367323845_e7i45w",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791367323871_m4mk5x",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791367323911_16sit9",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367323942_ikjzka",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367324824_httxgy",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367324838_dj7ed4",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367324844_b9su93",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791367324851_nly29i",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791367324857_ywtjw9",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367324867_x3l3ug",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367324873_dimrsp",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791367324884_hzou8x",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791367327825_dyk7by",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367327830_ngk0im",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367327833_yje7nv",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367347791_lakasf",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367347799_9r58ru",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791367347808_admvos",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791367347843_v9tvm2",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367347853_je76xx",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791367347861_gyxse9",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791367350153_u2arph",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367356175_v8mw6a",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367362191_e5sih1",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367368212_32kjrm",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367374237_rddzlo",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367374303_indu07",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367374394_rdzplf",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367374461_61mmo6",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791367374597_4keubf",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368801674_s7tp33",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368802508_24s6ur",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368803039_eb0wrq",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368803615_t5s4e8",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368804210_i0evni",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368818308_cbtwv4",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791368818346_t1sm0e",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791368818374_srh8o6",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791368818399_zeubo7",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791368818433_6o0zdv",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791368818468_xvgfr0",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791368818516_vbdnkn",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368818524_4brllw",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368819456_5nqdtq",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368819472_mjiil2",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368819480_uo4jd5",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791368819488_uj411t",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791368819496_xlbuxk",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368819507_6zlwhi",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368819515_e3n1gj",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791368819527_s4zhro",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791368822661_jsu8uj",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368822668_q6y6wz",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368822674_6mocmr",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368843484_88rca5",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368843493_7fydj6",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791368843503_2h7yiw",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791368843568_lz11nu",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368843579_cn0r91",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791368843591_el9rrj",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791368846114_96clai",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368852145_qp8smf",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368858166_fi85x6",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368863113_qva7hl",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368869133_8t2l4p",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368869224_2j6z0l",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368869356_pii688",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368869463_3uosvf",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791368869624_a34pyr",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727468846_8n413s",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727469743_w621jc",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727470307_w3fb6b",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727470984_fpwv3o",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727471500_z4d301",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727488188_xznbeg",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791727488259_w55pbi",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791727488301_i249h3",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791727488342_i9bdws",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791727488392_wfpwuj",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791727488429_uckedb",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791727488504_6l258l",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727488513_33xnnl",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727489526_qy40xw",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727489582_yudqfc",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727489590_1ln6gn",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791727489602_5hb9ju",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791727489612_718t9t",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727489629_3ra500",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727489641_pfl9pw",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791727489652_ufz35u",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791727493178_60r9b1",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727493185_ptu19z",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727493194_fvmtkw",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727519858_qv78b8",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727519866_q4nklz",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791727519874_r2j052",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791727519915_e460rh",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727519925_6q2g50",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791727519936_rfuxpj",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791727522678_7amvh8",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727528702_bhi4q1",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727534722_cu51sq",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727540741_rtm0rn",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727546760_wh4c91",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727546837_l23238",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727546941_8a50bb",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727547041_cwgaiw",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791727547195_ijvh5z",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728197819_m1ds1s",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728199686_qagwpd",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728201057_w1fe7k",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728202897_bu87w0",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728204060_2pf50s",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728222914_6vqg62",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791728222958_1sxfuq",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791728222988_6kr0mv",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791728223018_n6co7y",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791728223061_2bf3gx",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791728223094_hczj28",
+			"messages": 7,
+			"tokens": 3619,
+			"pYes": 0.8135434415011625
+		},
+		{
+			"id": "session_1791728223146_x2g6jk",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728223154_ukicw8",
+			"messages": 1,
+			"tokens": 21,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728224040_koei9m",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728224057_gzgenu",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728224064_c4elr5",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791728224073_1uwznf",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791728224084_m95th4",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728224094_u3aa1q",
+			"messages": 1,
+			"tokens": 7,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728224103_j6ur9w",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791728224116_a0y5ke",
+			"messages": 2,
+			"tokens": 14,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791728227397_7wdqvh",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728227403_gg1syi",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728227408_i6gxer",
+			"messages": 1,
+			"tokens": 32,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728250382_5sk3a0",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728250393_72tp2y",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791728250406_s7ayov",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791728250462_my8ipc",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728250479_4kj356",
+			"messages": 1,
+			"tokens": 36,
+			"pYes": 0.8038672942822062
+		},
+		{
+			"id": "session_1791728250492_rebhw3",
+			"messages": 2,
+			"tokens": 20,
+			"pYes": 0.8240489852901922
+		},
+		{
+			"id": "session_1791728253536_yomllh",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728259673_myj4p8",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728265797_ft91dl",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728271945_cmoeys",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728278061_p0hopk",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728278681_35c9ud",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728279126_c7kaxu",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728279516_z52vjy",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1791728280011_lfa1ci",
+			"messages": 1,
+			"tokens": 33,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792617596431_cmw7c8",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792617683265_rudk8r",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792617771442_vs92np",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792617893739_1md9f8",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792618066884_izyaht",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792618377302_r3o3zj",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792618456396_vxdj70",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792618539428_jvojpf",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792618640256_zam24j",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792619027743_tmnd5g",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792619030416_no96w8",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792619034407_8gpe0w",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792619036979_k6xjht",
+			"messages": 1,
+			"tokens": 6,
+			"pYes": 0.827801457443348
+		},
+		{
+			"id": "session_1792619112917_9szfbb",
+			"messages": 1,
+			"tokens": 12,
+			"pYes": 0.827801457443348
+		}
+	]
+}

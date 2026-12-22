@@ -1,0 +1,5 @@
+{
+	"$comment": "The findings the 8GM harness has recorded. omp's subagents yield a schema-validated object rather than prose, so the parent reads a field instead of parsing an essay; the shape is `config/8gm-findings.schema.json`, which is governance - the harness may not weaken it. `scripts/check-8gm-findings.mjs` fails when a finding does not match, so 'a finding without a citation is a hunch' is a check and not a promise.",
+	"version": 1,
+	"findings": []
+}

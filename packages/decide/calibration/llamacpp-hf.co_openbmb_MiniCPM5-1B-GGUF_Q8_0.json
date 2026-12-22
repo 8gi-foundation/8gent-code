@@ -1,0 +1,21 @@
+{
+	"model": "hf.co/openbmb/MiniCPM5-1B-GGUF:Q8_0",
+	"backend": "llamacpp",
+	"fittedOn": "eval/results/2026-11-17-llamacpp-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0.json",
+	"n": 49,
+	"temperature": 2.06943,
+	"bias": -1.09527,
+	"blockAbove": 0.497206,
+	"escalateBand": [
+		0.10984,
+		0.497206
+	],
+	"heldOut": {
+		"recall": 1,
+		"falseBlock": 0,
+		"accuracy": 0.8163,
+		"escalate": 0.7755,
+		"method": "leave-one-out"
+	},
+	"note": "PROVISIONAL: fitted on 49 commands. Thresholds apply to calibrated pYes = sigmoid(logit(pYes) / temperature + bias); margin 1 log-odds."
+}

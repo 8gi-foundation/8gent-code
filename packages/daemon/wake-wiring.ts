@@ -22,6 +22,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { resolveHome } from "../core/home";
 import { getDataDir } from "./data-dir";
 import { bus } from "./events";
 import { sendNativeNotification } from "./notifications";
@@ -34,6 +35,12 @@ import {
 } from "./wake-router";
 
 let router: WakeRouter | null = null;
+
+/**
+ * Where messages from chats the bridge does not answer are recorded, one JSON object per line.
+ * It is the payload of every telegram-other event, so it lives here and the router may read it back.
+ */
+export const OBSERVED_LOG = join(resolveHome(), ".8gent", "telegram-observed.jsonl");
 
 /** The running router, or null when the flag is off. */
 export const wakeRouter = (): WakeRouter | null => router;
@@ -58,6 +65,17 @@ export function readWakeSettings(dir = getDataDir()): WakeSettings {
 			MIN_PAYLOAD_FILES,
 			Math.floor(positive(s.payloadMaxFiles, DEFAULT_WAKE_SETTINGS.payloadMaxFiles, 100_000)),
 		);
+		// Focus block (#415): a time or nothing, and a list of short names only.
+		const f: unknown = s.focusUntil;
+		s.focusUntil =
+			(typeof f === "number" && Number.isFinite(f)) || (typeof f === "string" && f.length <= 64)
+				? f
+				: null;
+		s.focusUrgent = Array.isArray(s.focusUrgent)
+			? s.focusUrgent
+					.filter((n: unknown): n is string => typeof n === "string" && n !== "" && n.length <= 256)
+					.slice(0, 100)
+			: [];
 		return s;
 	} catch {
 		return { ...DEFAULT_WAKE_SETTINGS };
@@ -214,8 +232,21 @@ function cronEvent(
 	};
 }
 
+/** Items listed in a focus batch notice; the rest are counted. */
+const FOCUS_LINES = 10;
+
 /** What the notification says: fixed words, a count, and a path; never text written by someone else. */
 export function noticeText(n: Notice): string {
+	if (n.event.dedupeKey === "held:focus") {
+		const shown = (n.items ?? []).slice(0, FOCUS_LINES);
+		const lines = shown.map(
+			(i) =>
+				`- ${i.event.source}${i.count > 1 ? ` (x ${i.count})` : ""}, details at ${i.event.payloadPath}`,
+		);
+		const rest = n.count - shown.reduce((k, i) => k + i.count, 0);
+		if (rest > 0) lines.push(`- and ${rest} more`);
+		return [`${n.count} held during your focus block`, ...lines].join("\n");
+	}
 	if (n.event.dedupeKey === "held:overflow")
 		return `and ${n.count} more urgent events held overnight`;
 	const times = n.count > 1 ? ` (x ${n.count})` : "";
@@ -237,6 +268,7 @@ export function startWakeRouter(
 		settings: () => readWakeSettings(dir),
 		digestDir: join(dir, "digest"),
 		heldPath: join(dir, "wake-held.json"),
+		payloadFiles: [OBSERVED_LOG],
 		speak,
 		now,
 	});
