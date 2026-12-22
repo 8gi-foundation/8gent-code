@@ -126,11 +126,16 @@ function refreshFromDisk(keepMine: boolean): void {
 			if (!synced.has(mine.id)) merged.push(mine); // added here, not saved yet
 			continue; // removed elsewhere
 		}
-		merged.push(
-			keepMine
-				? mine
-				: { ...theirs, lastRun: mine.lastRun, nextRun: mine.nextRun, skips: mine.skips },
-		);
+		if (!keepMine) {
+			// In place, never a new object: a run that spans a tick holds this one and
+			// writes its result (lastExitCode, lastFailure, lastRun, enabled) to it.
+			const { lastRun, nextRun, skips } = mine;
+			for (const key of Object.keys(mine)) {
+				if (!(key in theirs)) delete (mine as unknown as Record<string, unknown>)[key];
+			}
+			Object.assign(mine, theirs, { lastRun, nextRun, skips });
+		}
+		merged.push(mine);
 	}
 	const have = new Set(jobs.map((j) => j.id));
 	for (const row of disk.rows) if (!have.has(row.id)) merged.push(row);
