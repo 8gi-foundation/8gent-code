@@ -102,8 +102,10 @@ export interface WakeDeps {
 	settings: () => WakeSettings;
 	/** Directory for the daily digest files, `<dir>/YYYY-MM-DD.jsonl`. */
 	digestDir: string;
-	/** Held urgent events, as JSON. Absent: held in memory only. */
+	/** Held events (urgent, and anything a focus block held), as JSON. Absent: memory only. */
 	heldPath?: string;
+	/** Payload files outside the wake folder that a held row may point at, matched exactly. */
+	payloadFiles?: readonly string[];
 	speak: (n: Notice) => void | Promise<void>;
 	/** Optional background turn for a batch. None by default: no model spend (#4844). */
 	runTurn?: (batch: WakeEvent[], signal: AbortSignal) => Promise<void>;
@@ -206,29 +208,30 @@ export class WakeRouter {
 			const raw = JSON.parse(readFileSync(path, "utf8"));
 			if (!Array.isArray(raw)) return;
 			const wakeDir = resolve(dirname(path), "wake") + sep;
+			const files = new Set((this.deps.payloadFiles ?? []).map((p) => resolve(p)));
+			// Only a focus block holds normal and low events, so only a file it wrote may carry them.
+			const focusRow = raw.some((q) => q?.focus === true);
 			for (const q of raw) {
 				if (typeof q?.overflow === "number" && Number.isInteger(q.overflow) && q.overflow > 0) {
 					this.overflow = Math.min(this.overflow + q.overflow, 1_000_000);
 					continue;
 				}
-				if (q?.focus === true) {
-					this.focusBatch = true;
-					continue;
-				}
+				if (q?.focus === true) continue;
 				const e = q?.event;
 				const ok =
 					e &&
 					typeof e.dedupeKey === "string" &&
 					e.dedupeKey.length <= 256 &&
-					e.priority === "urgent" &&
+					(e.priority === "urgent" ||
+						(focusRow && (e.priority === "normal" || e.priority === "low"))) &&
 					SOURCES.has(e.source) &&
 					typeof e.origin === "string" &&
 					e.origin.length <= 64 &&
 					typeof e.at === "number" &&
 					Number.isFinite(e.at) &&
 					typeof e.payloadPath === "string" &&
-					resolve(e.payloadPath).startsWith(wakeDir) &&
-					e.payloadPath.endsWith(".txt") &&
+					((resolve(e.payloadPath).startsWith(wakeDir) && e.payloadPath.endsWith(".txt")) ||
+						files.has(resolve(e.payloadPath))) &&
 					Number.isInteger(q.count) &&
 					q.count >= 1 &&
 					q.count <= 1_000_000;
@@ -239,6 +242,8 @@ export class WakeRouter {
 					this.overflow = Math.min(this.overflow + q.count, 1_000_000);
 				else this.held.set(e.dedupeKey, { event: e, count: q.count });
 			}
+			// A focus row with nothing held beside it is left over: it must not head a later release.
+			this.focusBatch = focusRow && (this.held.size > 0 || this.overflow > 0);
 		} catch {
 			// No held file, or one that does not parse: nothing was held.
 		}

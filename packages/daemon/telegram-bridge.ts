@@ -89,13 +89,10 @@ import { classifyInput, gateInput } from "./input-gate";
 import { NO_LINK_PREVIEW } from "./notifications";
 import { greetingText, vesselIdentity } from "./telegram-greeting";
 import { VOICE_ACK, ackForTranscript } from "./voice-ack";
-import { telegramOtherEvent, wakeRouter } from "./wake-wiring";
+import { OBSERVED_LOG, telegramOtherEvent, wakeRouter } from "./wake-wiring";
 
-/**
- * Where messages from chats the bridge does not answer are recorded.
- * One JSON object per line, appended.
- */
-export const OBSERVED_LOG = join(resolveHome(), ".8gent", "telegram-observed.jsonl");
+/** Where messages from chats the bridge does not answer are recorded (defined in wake-wiring). */
+export { OBSERVED_LOG };
 
 /** Stop the log growing without bound; ~5MB is weeks of a busy group. */
 const OBSERVED_MAX_BYTES = 5 * 1024 * 1024;

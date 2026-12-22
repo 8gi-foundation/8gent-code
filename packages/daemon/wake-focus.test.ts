@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OBSERVED_LOG } from "./telegram-bridge";
 import {
 	DEFAULT_WAKE_SETTINGS,
 	type Notice,
@@ -14,7 +15,7 @@ import {
 	WakeRouter,
 	type WakeSettings,
 } from "./wake-router";
-import { noticeText, readWakeSettings } from "./wake-wiring";
+import { noticeText, readWakeSettings, startWakeRouter } from "./wake-wiring";
 
 const SEC = 1_000;
 const MIN = 60 * SEC;
@@ -254,4 +255,91 @@ test("the batch notice lists at most ten items and counts the rest", () => {
 	expect(text).toHaveLength(12);
 	expect(text[11]).toBe("- and 4 more");
 	expect(text.join("\n")).not.toMatch(/agent/i);
+});
+
+test("a restart mid-block keeps a normal message from someone else and the count stays whole", async () => {
+	const heldPath = join(dir, "wake-held.json");
+	const observed = join(dir, "telegram-observed.jsonl");
+	const boot = () => {
+		const spoken: Notice[] = [];
+		const r = new WakeRouter({
+			settings: () => ({ ...DEFAULT_WAKE_SETTINGS, focusUntil: at(15) }) as WakeSettings,
+			digestDir: join(dir, "digest"),
+			heldPath,
+			payloadFiles: [observed],
+			speak: (n) => {
+				spoken.push(n);
+			},
+			now: () => Date.now(),
+		});
+		return { r, spoken };
+	};
+	const first = boot();
+	await first.r.submit({ ...ev("telegram-other:42"), payloadPath: observed }); // normal priority
+	await first.r.submit(ev("cron:error:ci", "urgent", "cron"));
+	await advance(10 * SEC);
+	expect(first.spoken).toHaveLength(0);
+
+	const second = boot();
+	await advance(HOUR);
+	expect(second.spoken).toHaveLength(1);
+	expect(second.spoken[0].count).toBe(2);
+	expect(keys(second.spoken[0])).toEqual(["cron:error:ci", "telegram-other:42"]);
+});
+
+test("the running daemon reads back a held row that points at the observed Telegram log", async () => {
+	writeFileSync(
+		join(dir, "wake-held.json"),
+		JSON.stringify([
+			{ event: { ...ev("telegram-other:42"), payloadPath: OBSERVED_LOG }, count: 3 },
+			{ focus: true },
+		]),
+	);
+	const spoken: Notice[] = [];
+	const stop = startWakeRouter(dir, (n) => {
+		spoken.push(n);
+	});
+	await settle();
+	stop();
+	expect(spoken).toHaveLength(1);
+	expect(spoken[0].count).toBe(3);
+	expect(spoken[0].items?.[0].event.payloadPath).toBe(OBSERVED_LOG);
+});
+
+test("a held row outside the wake folder is still refused unless it is that exact log", async () => {
+	writeFileSync(
+		join(dir, "wake-held.json"),
+		JSON.stringify([
+			{ event: { ...ev("telegram-other:1"), payloadPath: `${OBSERVED_LOG}.txt` }, count: 1 },
+			{ event: { ...ev("telegram-other:2"), payloadPath: join(dir, "elsewhere.txt") }, count: 1 },
+			{ focus: true },
+		]),
+	);
+	const spoken: Notice[] = [];
+	const stop = startWakeRouter(dir, (n) => {
+		spoken.push(n);
+	});
+	await settle();
+	stop();
+	expect(spoken).toHaveLength(0);
+});
+
+test("a leftover focus row with nothing held does not head the next quiet-hours release", async () => {
+	jest.setSystemTime(at(23));
+	const heldPath = join(dir, "wake-held.json");
+	writeFileSync(heldPath, JSON.stringify([{ focus: true }]));
+	const spoken: Notice[] = [];
+	const r = new WakeRouter({
+		settings: () =>
+			({ ...DEFAULT_WAKE_SETTINGS, quietHours: { start: "22:00", end: "07:00" } }) as WakeSettings,
+		digestDir: join(dir, "digest"),
+		heldPath,
+		speak: (n) => {
+			spoken.push(n);
+		},
+		now: () => Date.now(),
+	});
+	await r.submit(ev("cron:error:a", "urgent", "cron"));
+	await advance(8 * HOUR + 2 * SEC);
+	expect(spoken.map((n) => n.event.dedupeKey)).toEqual(["cron:error:a"]);
 });

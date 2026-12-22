@@ -22,6 +22,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { resolveHome } from "../core/home";
 import { getDataDir } from "./data-dir";
 import { bus } from "./events";
 import { sendNativeNotification } from "./notifications";
@@ -34,6 +35,12 @@ import {
 } from "./wake-router";
 
 let router: WakeRouter | null = null;
+
+/**
+ * Where messages from chats the bridge does not answer are recorded, one JSON object per line.
+ * It is the payload of every telegram-other event, so it lives here and the router may read it back.
+ */
+export const OBSERVED_LOG = join(resolveHome(), ".8gent", "telegram-observed.jsonl");
 
 /** The running router, or null when the flag is off. */
 export const wakeRouter = (): WakeRouter | null => router;
@@ -261,6 +268,7 @@ export function startWakeRouter(
 		settings: () => readWakeSettings(dir),
 		digestDir: join(dir, "digest"),
 		heldPath: join(dir, "wake-held.json"),
+		payloadFiles: [OBSERVED_LOG],
 		speak,
 		now,
 	});
