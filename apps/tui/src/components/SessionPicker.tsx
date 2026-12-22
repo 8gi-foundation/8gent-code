@@ -24,7 +24,7 @@
 import { Box, Text, useInput } from "ink";
 import type React from "react";
 import { useMemo, useReducer } from "react";
-import { cleanName, normalizeCwd } from "../../../../packages/eight/session-store.js";
+import { ago, cleanName, normalizeCwd } from "../../../../packages/eight/session-store.js";
 import type { SessionListItem } from "../../../../packages/eight/session-store.js";
 import { t } from "../theme.js";
 import { KeyCapRow } from "./KeyCap.js";
@@ -229,14 +229,6 @@ export function SessionPicker(props: SessionPickerProps): React.ReactElement | n
 
 const WIDTH = 72;
 const VISIBLE_ROWS = 10;
-
-export function ago(iso: string, now: number = Date.now()): string {
-	const mins = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
-	if (Number.isNaN(mins)) return "";
-	if (mins < 60) return `${mins}m`;
-	if (mins < 60 * 24) return `${Math.floor(mins / 60)}h`;
-	return `${Math.floor(mins / (60 * 24))}d`;
-}
 
 function fit(s: string, width: number): string {
 	return s.length > width ? `${s.slice(0, width - 1)}…` : s.padEnd(width);

@@ -27,6 +27,7 @@ import { answerFromLine } from "../../../packages/eight/android-setup.js";
 import { sanitizeForDisplay } from "../../../packages/eight/changelog-view.js";
 import { resolveBaseUrl as ollamaBaseUrl } from "../../../packages/eight/clients/ollama.js";
 import { killLiveShells } from "../../../packages/eight/live-shells.js";
+import { markOpen } from "../../../packages/eight/open-sessions.js";
 import { SessionManager } from "../../../packages/eight/session-manager.js";
 import { chatMessages } from "../../../packages/eight/session-messages.js";
 import {
@@ -1595,6 +1596,10 @@ export function App({
 	/** One no per session: after it, /dj play stops asking and shows the command as before. */
 	const djInstallDeclinedRef = useRef(false);
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+	// The next start offers to bring back whatever session was open here (#196).
+	useEffect(() => {
+		if (activeSessionId) markOpen(activeSessionId);
+	}, [activeSessionId]);
 	// OSC 7577: tell the terminal how to bring this session back. The command is
 	// read at report time, so a session switch replaces the old command, and the
 	// flags the session was started with are repeated as typed - a terminal must
