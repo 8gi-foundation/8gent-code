@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { Text, renderToString } from "ink";
 import React from "react";
 import { getProviderManager } from "../../../../../packages/providers/index.js";
+import { deriveAgents } from "../../lib/activity-rail-derivation.js";
 import { bodyPartForToolName, detectDefaultBodyPartsState } from "../../hooks/useBodyParts.js";
 import { t } from "../../theme.js";
 import {
@@ -201,6 +202,29 @@ describe("ActivityRail", () => {
 			expect(el.props.overflow).toBeUndefined();
 			expect(el.props.overflowY).toBeUndefined();
 		}
+	});
+
+	describe("8GENTS section names real agents or is not drawn", () => {
+		const draw = (agents: ActivityRailProps["agents"]) =>
+			renderToString(<ActivityRail {...baseProps} agents={agents} />, { columns: 34 });
+
+		test("no sub-8gent running: no 8GENTS heading and no placeholder row", () => {
+			const out = draw([]);
+			expect(out).not.toContain("8GENTS");
+			expect(out).not.toContain("main");
+			// The sections either side are still there.
+			expect(out).toContain("PROVIDERS");
+		});
+
+		test("a running sub-8gent brings the section back with its real name", () => {
+			const out = draw([{ name: "Core", state: "active" }]);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("Core");
+		});
+
+		test("deriveAgents returns no row when nothing is wired, never a stub name", () => {
+			expect(deriveAgents([])).toEqual([]);
+		});
 	});
 
 	describe("BODY section says something or is not drawn", () => {
