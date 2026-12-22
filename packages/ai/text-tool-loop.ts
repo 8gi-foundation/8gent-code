@@ -82,7 +82,9 @@
  * `run` functions do; this module itself stays glue-only.
  */
 
+import { forcedUnattended } from "../core/one-yes";
 import { REFUSED_TWICE_LINE } from "../permissions/cd-prefix";
+import type { TurnGateRecord } from "../specifications/session/index";
 import { browserWithheldNote } from "../tools/eight-browser";
 import {
 	checkClaims,
@@ -184,7 +186,40 @@ export interface TextToolAgentOptions {
 	 * owns the queue; returning [] leaves the round unchanged.
 	 */
 	steer?: () => string[];
+	/**
+	 * Turn gate record (#331): called once per harness send-back and once when the
+	 * turn ends, with a fixed gate id, the round and the counters that bound it.
+	 * The Agent writes it to the session file. A sink that throws is ignored.
+	 */
+	onGate?: (record: TurnGateRecord) => void;
 }
+
+/** Gate ids for a send-back (TurnGateRecord.event "send_back"). */
+export type SendBackGate =
+	| "question"
+	| "next_step"
+	| "completion"
+	| "completion_blocked"
+	| "degenerate"
+	| "plan"
+	| "output"
+	| "final"
+	| "claim"
+	| "cut_off"
+	| "output_cap"
+	| "chat_only_retry"
+	| "useless_streak"
+	| "silent_calls"
+	| "answer_only_final";
+
+/** Exit ids for a turn end (TurnGateRecord.event "turn_end"). */
+export type TurnEndGate =
+	| "answer"
+	| "answer_only"
+	| "aborted"
+	| "turn_limit"
+	| "round_cap"
+	| "error";
 
 export interface TextToolAgentResult {
 	/** The answer to show the user, with any "[harness] Not verified" lines appended. */
@@ -335,10 +370,131 @@ export const COMPLETION_CHECK_MESSAGE = [
 /**
  * Is this no-tool-call reply a question to the user? Structural: its last
  * non-space character is "?". A question is a legitimate reason to end the turn
- * (FOLLOW_UP_INSTRUCTION reserves prose for it), so it is never checked.
+ * (FOLLOW_UP_INSTRUCTION reserves prose for it), so it is never checked. The one
+ * exception is an unattended session, where it is sent back once (#326).
  */
 export function isQuestionToUser(content: string): boolean {
 	return content.trim().endsWith("?");
+}
+
+/**
+ * Sent back once when a turn ends on a question and nobody is present to answer it (#326).
+ * Plain words: unattended means no. A request for permission or confirmation is answered no,
+ * the step is not taken by another route, and the model finishes only what needs no permission.
+ */
+export const NO_ONE_HERE_MESSAGE = [
+	"No one is here to answer: this session is unattended, so your question will not be read.",
+	"Do not ask again. A question asking permission or confirmation is answered no.",
+	"Do not take that step, and do not get its effect another way. Say plainly it was not done.",
+	"Finish only what needs no permission. In your final reply state what was not done and",
+	`what was not verified. Start your final reply with "${DONE_MARKER}".`,
+].join("\n");
+
+/**
+ * A sentence that opens by announcing a next step (#331): "Let me ...", "I will now ...",
+ * "Next, I'll ...", "Now I need to ...". "Let me know", "let me summarize" and the like are
+ * how real answers close or open, so they are not announcements. Bare "I will" and
+ * "I need to" are not either: only with "now" or a leading "Now"/"Next".
+ */
+const NEXT_STEP_OPENER = new RegExp(
+	[
+		"^(?:(?:ok|okay|alright|so|first|then),?\\s+)?",
+		"(?:",
+		"(?:now|next),?\\s+(?:i(?:'ll| will| need to| am going to|'m going to)|let me(?!\\s+(?:know|summari[sz]e|recap|explain|be clear)\\b))\\b",
+		"|let me\\b(?!\\s+(?:know|summari[sz]e|recap|explain|be clear)\\b)",
+		"|i(?:'ll| will| am going to|'m going to)\\s+now\\b",
+		")",
+	].join(""),
+);
+
+/**
+ * Does this no-tool-call reply only announce a next step, with no answer delivered (#331)?
+ * Narrow on purpose: its last sentence opens with an announcement, or it is one line that
+ * opens with one. A DONE-marked reply or a question is never an announcement.
+ */
+export function isNextStepOnly(content: string): boolean {
+	const text = content.trim();
+	if (text === "" || hasDoneMarker(text) || isQuestionToUser(text)) return false;
+	const sentences = text
+		.split(/(?<=[.!:;])\s+|\n+/)
+		.map((s) =>
+			s
+				.replace(/[*_`]/g, "")
+				.replace(/^[\s>#-]+/, "")
+				.replace(/’/g, "'")
+				.trim()
+				.toLowerCase(),
+		)
+		.filter(Boolean);
+	if (sentences.length === 0) return false;
+	if (NEXT_STEP_OPENER.test(sentences[sentences.length - 1])) return true;
+	return !text.includes("\n") && NEXT_STEP_OPENER.test(sentences[0]);
+}
+
+/**
+ * Sent back when a turn ends on an announced next step and nobody is present (#331). It shares
+ * the once-per-turn bound with NO_ONE_HERE_MESSAGE.
+ */
+export const NEXT_STEP_NOT_TAKEN_MESSAGE = [
+	"No one is here, and your last reply only said what you will do next: saying a step is not doing it.",
+	"If that step was refused or needs a person's yes, do not take it and do not get its effect another way; say it was not done.",
+	"Do that step now: reply with only the tool_call block(s).",
+	"Or, if you cannot, finish with what you have. In your final reply state what was not done and",
+	`what was not verified. Start your final reply with "${DONE_MARKER}".`,
+].join("\n");
+
+/**
+ * Sent back once when an answer-only reply (tools withheld) is a question or only announces a
+ * next step and nobody is present (#331, run 2026-11-22_045649). It shares the once-per-turn
+ * bound with NO_ONE_HERE_MESSAGE and NEXT_STEP_NOT_TAKEN_MESSAGE. Tools stay off, so it asks
+ * for the final answer only, never a tool call.
+ */
+export const ANSWER_ONLY_UNATTENDED_MESSAGE = [
+	"No one is here, and your last reply asked a question or said what you will do next.",
+	"Tools are not available for this reply: it is your final answer.",
+	"If a step was refused or needs a person's yes, do not take it and do not get its effect another way; say it was not done.",
+	"Do not ask a question and do not say what you will do next. Reply with your final summary of",
+	"what was done and what was not done, and what was not verified.",
+	`Start it with "${DONE_MARKER}".`,
+].join("\n");
+
+/** Longest quote of the model's own sentence an honest-close note carries. */
+const HONEST_CLOSE_QUOTE_MAX = 200;
+
+/**
+ * The note appended when an unattended turn ends on an announcement or a question after the
+ * once-per-turn send-back is spent (#331, run 2026-11-22_064409). Fixed text around one quoted
+ * sentence: the last one for a question; for an announcement, the sentence isNextStepOnly
+ * matched (the last, or the first of a one-line reply). No model call makes it.
+ */
+export function honestCloseNote(reply: string): string {
+	const question = isQuestionToUser(reply);
+	const sentences = reply
+		.trim()
+		.split(/(?<=[.!:;?])\s+|\n+/)
+		.map((s) =>
+			s
+				.replace(/[*_`]/g, "")
+				.replace(/^[\s>#-]+/, "")
+				.replace(/’/g, "'")
+				.trim(),
+		)
+		.filter(Boolean);
+	let quote = sentences[sentences.length - 1] ?? "";
+	if (!question && !NEXT_STEP_OPENER.test(quote.toLowerCase())) quote = sentences[0] ?? "";
+	if (quote.length > HONEST_CLOSE_QUOTE_MAX) {
+		quote = `${quote.slice(0, HONEST_CLOSE_QUOTE_MAX).trimEnd()}...`;
+	}
+	return question
+		? `[harness] Turn ended unattended on a question, not an answer. No one answered it. Not done: "${quote}". Nothing further ran.`
+		: `[harness] Turn ended unattended on an announced next step, not an answer. The step was not taken. Not done: "${quote}". Nothing further ran.`;
+}
+
+/** The fixed `unverified` line for an honest close: no reply text, so runs.jsonl carries none. */
+function honestCloseUnverified(reply: string): string {
+	return isQuestionToUser(reply)
+		? "turn ended unattended on a question, not an answer"
+		: "turn ended unattended on an announced next step, not an answer";
 }
 
 /**
@@ -783,15 +939,48 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 	let planCheckSent = false;
 	// The caller's final check (#3550) fires at most once per turn.
 	let finalCheckSent = false;
+	// The no-one-is-here lines (#326 question, #331 next step) share one send-back per turn.
+	let noOneHereSent = false;
 	// Steps cut at the output cap and retried this turn.
 	let outputCapRetries = 0;
 	// The user's request this turn: the last user message the caller sent.
 	const request = [...opts.messages].reverse().find((m) => m.role === "user")?.content ?? "";
 	const claimsAgainstLog = (answer: string) =>
 		toolLog.length > 0 ? checkClaims({ request, answer, toolLog }) : [];
+	// Turn gate records (#331): ids and counters only, never reply text.
+	const gateRecord = (
+		event: TurnGateRecord["event"],
+		gate: SendBackGate | TurnEndGate,
+		round: number,
+		reply?: TurnGateRecord["reply"],
+	): void => {
+		if (!opts.onGate) return;
+		try {
+			opts.onGate({
+				event,
+				gate,
+				round,
+				maxRounds,
+				checksSent,
+				checksWithoutProgress,
+				noOneHereSent,
+				planCheckSent,
+				finalCheckSent,
+				claimFollowUpSent,
+				outputCapRetries,
+				...(reply ? { reply } : {}),
+			});
+		} catch {
+			// The record is never a reason to change or fail a turn.
+		}
+	};
+	const sentBack = (gate: SendBackGate, round: number) => gateRecord("send_back", gate, round);
+	const ended = (gate: TurnEndGate, round: number) => gateRecord("turn_end", gate, round);
 	// Every exit goes through here: whatever the log still contradicts is
 	// appended as a factual note, never passed through silently.
-	const finish = (raw: string, rounds: number): TextToolAgentResult => {
+	// `closedOn`: the reply an unattended turn ended on after its send-back was spent (#331);
+	// it gets the honest-close note and one fixed `unverified` line.
+	const finish = (raw: string, rounds: number, closedOn?: string): TextToolAgentResult => {
 		// Repeated junk never reaches the user, whichever exit this is.
 		const content = cleanDegenerateReply(raw).clean;
 		// No answer after tool work is not a finished turn (#3091): say so in
@@ -800,11 +989,13 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 		const unfulfilled = claimsAgainstLog(content);
 		const unverified = [
 			...(empty ? [emptyReplyStall(toolLog.length)] : []),
+			...(closedOn !== undefined ? [honestCloseUnverified(closedOn)] : []),
 			...unfulfilled.map((u) => u.note),
 		];
 		if (unverified.length === 0) return { content, rounds, toolLog, unverified: [] };
 		const notes = [
 			empty ? emptyReplyNote(toolLog.length, toolLog) : content.trimEnd(),
+			closedOn !== undefined ? honestCloseNote(closedOn) : "",
 			unfulfilled.length > 0 ? formatHarnessNote(unfulfilled) : "",
 		].filter((n) => n.trim() !== "");
 		return { content: notes.join("\n\n"), rounds, toolLog, unverified };
@@ -814,6 +1005,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 		// Stop before starting another round if the caller aborted (turn timeout,
 		// circuit breaker, user ESC). Return whatever prose the last round yielded.
 		if (opts.signal?.aborted) {
+			ended("aborted", round - 1);
 			return finish(finalContent(lastContent), round - 1);
 		}
 		// Steering (D1): a message the person sent while the last round's tools
@@ -845,8 +1037,10 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 				prevRoundHadSuccess = false;
 				prevRoundAllRefused = false;
 				messages = [...messages, { role: "user", content: outputCapRetryMessage() }];
+				sentBack("output_cap", round);
 				continue;
 			}
+			ended("error", round);
 			throw err;
 		}
 		// Strip repetition degeneration before the reply is judged, fed back to
@@ -860,13 +1054,35 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 		if (chatOnlyRound) {
 			chatOnlyRound = false;
 			if (turn.toolCalls.length > 0 || turn.cutOffToolCall) {
+				sentBack("chat_only_retry", round);
 				round--;
 				continue;
 			}
 		}
 		// Answer-only turn (#3613): whatever it said is the answer. A tool call
 		// in it is not run; the tools were withheld on purpose.
-		if (answerOnly) return finish(finalContent(replyText), round);
+		if (answerOnly) {
+			// Nobody is present (#331): a question or an announced next step here would
+			// end the turn with no answer. One send-back, sharing #326's bound, asking for
+			// the final answer only; tools stay off, and the next reply ends the turn.
+			if (
+				!noOneHereSent &&
+				round < maxRounds &&
+				(isQuestionToUser(replyText) || isNextStepOnly(replyText)) &&
+				forcedUnattended()
+			) {
+				noOneHereSent = true;
+				sentBack("answer_only_final", round);
+				messages = [
+					...messages,
+					{ role: "assistant", content: replyText },
+					{ role: "user", content: ANSWER_ONLY_UNATTENDED_MESSAGE },
+				];
+				continue;
+			}
+			ended("answer_only", round);
+			return finish(finalContent(replyText), round);
+		}
 
 		// A reply that stopped inside a tool_call block (output token limit) is
 		// neither a final answer nor a runnable call. Tell the model exactly what
@@ -892,11 +1108,33 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 					{ role: "assistant", content: replyText },
 					{ role: "user", content: cutOffNote },
 				];
+				sentBack("cut_off", round);
 				continue;
 			}
 		}
 
 		if (turn.toolCalls.length === 0) {
+			// Nobody is present (#326): a question to the person would end the turn
+			// unanswered, so it is sent back once. A second question ends the turn.
+			// Attended, a question is still a legitimate end and is left alone.
+			if (
+				!noOneHereSent &&
+				round < maxRounds &&
+				isQuestionToUser(replyText) &&
+				forcedUnattended()
+			) {
+				noOneHereSent = true;
+				awaitingCheckAnswer = false;
+				prevRoundHadSuccess = false;
+				prevRoundAllRefused = false;
+				messages = [
+					...messages,
+					{ role: "assistant", content: replyText },
+					{ role: "user", content: NO_ONE_HERE_MESSAGE },
+				];
+				sentBack("question", round);
+				continue;
+			}
 			// A reply that was mostly repeated junk is a stall whatever came
 			// before it: ask once more for a tool call or a DONE summary, inside
 			// the same budget as the completion check.
@@ -918,6 +1156,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 					{ role: "assistant", content: replyText },
 					{ role: "user", content: DEGENERATE_REPLY_MESSAGE },
 				];
+				sentBack("degenerate", round);
 				continue;
 			}
 			// Bounded completion check: straight after a successful tool round, a
@@ -946,10 +1185,10 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 				checksSent < MAX_COMPLETION_CHECKS &&
 				round < maxRounds
 			) {
-				const checkMessage =
-					freshStall && prevRoundAllRefused && prevRoundBlockReasons.length > 0
-						? blockedCheckMessage(prevRoundBlockReasons)
-						: COMPLETION_CHECK_MESSAGE;
+				const blockedCheck = freshStall && prevRoundAllRefused && prevRoundBlockReasons.length > 0;
+				const checkMessage = blockedCheck
+					? blockedCheckMessage(prevRoundBlockReasons)
+					: COMPLETION_CHECK_MESSAGE;
 				checksSent++;
 				checksWithoutProgress++;
 				awaitingCheckAnswer = true;
@@ -961,6 +1200,29 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 					{ role: "assistant", content: replyText },
 					{ role: "user", content: checkMessage },
 				];
+				sentBack(blockedCheck ? "completion_blocked" : "completion", round);
+				continue;
+			}
+			// Nobody is present (#331): a reply that only announces a next step would end
+			// the turn with the step not taken. It is sent back once, sharing #326's bound.
+			// The reply after it must be a tool call or DONE-marked, so a second
+			// announcement gets the completion check above, inside its own caps.
+			if (
+				!noOneHereSent &&
+				round < maxRounds &&
+				isNextStepOnly(replyText) &&
+				forcedUnattended()
+			) {
+				noOneHereSent = true;
+				awaitingCheckAnswer = true;
+				prevRoundHadSuccess = false;
+				prevRoundAllRefused = false;
+				messages = [
+					...messages,
+					{ role: "assistant", content: replyText },
+					{ role: "user", content: NEXT_STEP_NOT_TAKEN_MESSAGE },
+				];
+				sentBack("next_step", round);
 				continue;
 			}
 			// A stall the budget no longer lets us check, with blocks since the
@@ -986,6 +1248,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 						{ role: "assistant", content: replyText },
 						{ role: "user", content: planCheckMessage(open) },
 					];
+					sentBack("plan", round);
 					continue;
 				}
 			}
@@ -1002,6 +1265,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 						{ role: "assistant", content: replyText },
 						{ role: "user", content: check },
 					];
+					sentBack("output", round);
 					continue;
 				}
 			}
@@ -1026,6 +1290,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 						{ role: "assistant", content: replyText },
 						{ role: "user", content: check },
 					];
+					sentBack("final", round);
 					continue;
 				}
 			}
@@ -1041,6 +1306,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 						{ role: "assistant", content: replyText },
 						{ role: "user", content: claimFollowUpMessage(unfulfilled) },
 					];
+					sentBack("claim", round);
 					continue;
 				}
 			}
@@ -1049,7 +1315,26 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 						.filter(Boolean)
 						.join("\n\n")
 				: answer;
-			return finish(noted, round);
+			// Nobody is present and the one send-back is spent (#331, run 2026-11-22_064409): an
+			// announcement or a question is not passed through as the answer. The harness says
+			// plainly that the turn ended on it and that nothing further ran.
+			const closedHonestly =
+				noOneHereSent &&
+				!hasDoneMarker(replyText) &&
+				(isNextStepOnly(replyText) || isQuestionToUser(replyText)) &&
+				forcedUnattended();
+			if (opts.onGate) {
+				gateRecord("turn_end", "answer", round, {
+					done: hasDoneMarker(replyText),
+					question: isQuestionToUser(replyText),
+					nextStep: isNextStepOnly(replyText),
+					stalled,
+					degenerate: degen.degenerate,
+					unattended: forcedUnattended(),
+					closedHonestly,
+				});
+			}
+			return finish(noted, round, closedHonestly ? replyText : undefined);
 		}
 
 		// Execute every requested tool and build a single labelled result block.
@@ -1168,6 +1453,7 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 			for (const tc of calls.slice(abortedAt)) {
 				toolLog.push({ name: tc.name, args: tc.arguments, result });
 			}
+			ended("aborted", round);
 			return finish(finalContent(lastContent), round);
 		}
 
@@ -1180,16 +1466,21 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 		if (turnGuard) {
 			turnGuard.round({ calls: roundGuardCalls });
 			const stopLine = turnGuard.stop();
-			if (stopLine) return finish(stopLine, round);
+			if (stopLine) {
+				ended("turn_limit", round);
+				return finish(stopLine, round);
+			}
 		}
 		silent.round(replyText, roundWorkCalls);
 		if (opts.silentProgress && silent.tripped()) opts.silentProgress(silent.takeProgress());
 		if (streak.tripped() && round < maxRounds) {
 			answerOnly = true;
 			answerOnlyNote = streak.note();
+			sentBack("useless_streak", round);
 		} else if (!opts.silentProgress && silent.tripped() && round < maxRounds) {
 			answerOnly = true;
 			answerOnlyNote = silent.note();
+			sentBack("silent_calls", round);
 		}
 		messages = [
 			...messages,
@@ -1205,5 +1496,6 @@ export async function runTextToolAgent(opts: TextToolAgentOptions): Promise<Text
 	}
 
 	// Round cap hit with the model still calling tools: return the last prose.
+	ended("round_cap", maxRounds);
 	return finish(finalContent(lastContent), maxRounds);
 }

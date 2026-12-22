@@ -36,6 +36,8 @@ export const KNOWN_SUBCOMMANDS = [
 	"mcp-server",
 	"review",
 	"doctor",
+	"runs",
+	"bless",
 	"model-pin",
 	"deck",
 	"bug",

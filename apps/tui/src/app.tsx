@@ -26,7 +26,9 @@ import { dropOllamaCloudNames } from "../../../packages/core/ollama-cloud.js";
 import { answerFromLine } from "../../../packages/eight/android-setup.js";
 import { sanitizeForDisplay } from "../../../packages/eight/changelog-view.js";
 import { dayBrief, isDayQuestion } from "../../../packages/eight/day-brief.js";
+import { killLiveShells } from "../../../packages/eight/live-shells.js";
 import { SessionManager } from "../../../packages/eight/session-manager.js";
+import { chatMessages } from "../../../packages/eight/session-messages.js";
 import {
 	type SessionListItem,
 	SessionStore,
@@ -170,6 +172,7 @@ import { startProviderHealthPolling } from "./lib/provider-health-schedule.js";
 import { probeProviders } from "./lib/provider-health.js";
 import { TelegramTab, type TelegramTabHost } from "./lib/telegram-tab.js";
 import { isUserThemeId } from "./lib/user-themes.js";
+import { createWaitNoticeGate } from "./lib/wait-notice.js";
 import {
 	type ThemeChoice,
 	applyDesignSystem,
@@ -251,6 +254,7 @@ import {
 	deriveTools,
 	fallbackFromChain,
 	planStepsFromText,
+	routeSnapshot,
 } from "./lib/activity-rail-derivation.js";
 import * as bgPool from "./lib/background-pool.js";
 import {
@@ -321,6 +325,8 @@ import {
 	replyPlan,
 	settlePlan,
 } from "./lib/plan-state.js";
+import { buildResumeCommand } from "./lib/program-resume-command.js";
+import { createProgramResumeReporter } from "./lib/program-resume.js";
 import {
 	createProgramStatusEmitter,
 	deriveProgramState,
@@ -347,6 +353,7 @@ import {
 	modelListFailureNotice,
 	registryKeyNotice,
 } from "./lib/provider-truth.js";
+import { quitNow } from "./lib/quit.js";
 import {
 	type TurnError,
 	buildResultFor,
@@ -375,6 +382,7 @@ import {
 	isAndroidEnv,
 } from "./lib/slash-commands.js";
 import { getSkillSummary, getSlashRegistry } from "./lib/slash-registry.js";
+import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { effectiveWindow, loadOverrides, saveOverride } from "./lib/tab-context-window.js";
 import { approvalTab, nextUnread } from "./lib/tab-lamps.js";
 import { resolveTabWindow } from "./lib/tab-window-resolve.js";
@@ -544,6 +552,7 @@ import {
 	pickBestChatModel,
 	planAgentBuild,
 	providerToRuntime,
+	savedChoiceIsPinned,
 	specForActivatedTab,
 	startupModelSeed,
 	tabAgentRole,
@@ -710,6 +719,12 @@ async function detectBestLocalProviderUntraced(): Promise<{ provider: string; mo
 
 loadEnvFile();
 const _savedProviderSettings = loadProviderSettings();
+// What was on disk at launch, before auto-detection below fills gaps. Only this is the
+// person's choice; a detected default is not (break 10).
+const _launchSavedChoice = {
+	provider: _savedProviderSettings.provider,
+	model: _savedProviderSettings.model,
+};
 // If no saved provider/model, auto-detect the best available local provider. Awaited
 // here, once, so the first frame still knows it; computeCliOverrides reuses the answer.
 // A saved HOSTED provider whose key is present wins over the local default, even
@@ -915,6 +930,26 @@ interface AppProps {
 	cliModel?: string;
 	/** Non-interactive: skip onboarding when --yes / -y */
 	cliAutoApprove?: boolean;
+}
+
+/**
+ * A stored session as chat bubbles. Each bubble keeps the time its message was
+ * written; the resume time is only a fallback for a file that has none.
+ */
+export function storedToBubbles(
+	stored: ReadonlyArray<{ role: string; content: unknown }>,
+	times?: ReadonlyArray<string>,
+): Message[] {
+	const stamp = Date.now();
+	return stored.map((m, i) => {
+		const written = times?.[i] ? new Date(times[i]) : null;
+		return {
+			id: `restored-${stamp}-${i}`,
+			role: (m.role === "user" || m.role === "assistant" ? m.role : "system") as Message["role"],
+			content: typeof m.content === "string" ? m.content : JSON.stringify(m.content),
+			timestamp: written && !Number.isNaN(written.getTime()) ? written : new Date(),
+		};
+	});
 }
 
 export interface Message {
@@ -1540,6 +1575,30 @@ export function App({
 	/** One no per session: after it, /dj play stops asking and shows the command as before. */
 	const djInstallDeclinedRef = useRef(false);
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+	// OSC 7577: tell the terminal how to bring this session back. The command is
+	// read at report time, so a session switch replaces the old command, and the
+	// flags the session was started with are repeated as typed - a terminal must
+	// not be able to resume a session with more access than it had.
+	const programResumeReporter = React.useMemo(
+		() =>
+			createProgramResumeReporter({
+				token: programResumeToken,
+				command: () => {
+					const argv = buildResumeCommand({
+						sessionId: activeSessionId ?? undefined,
+						argv: process.argv.slice(2),
+					});
+					if (!argv) return undefined;
+					return { argv, cwd: process.cwd() };
+				},
+				write: (text: string) => process.stdout.write(text),
+			}),
+		[],
+	);
+	React.useEffect(() => {
+		programResumeReporter.report();
+	}, [activeSessionId, programResumeReporter]);
+
 	// State value is read in render or feeds a derived value used in render — useRef would break visible output.
 	// react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers
 	const [historyConversations, setHistoryConversations] = useState<ConversationEntry[]>([]);
@@ -1556,13 +1615,8 @@ export function App({
 			if (resumed) {
 				setActiveSessionId(resumed.id);
 				if (resumed.messages.length > 0) {
-					const restored = resumed.messages.map((m, i) => ({
-						id: `restored-${i}`,
-						role: m.role as "user" | "assistant" | "system",
-						content: m.content,
-						timestamp: new Date(),
-					}));
-					setMessages(restored as Message[]);
+					setMessages(storedToBubbles(resumed.messages, resumed.times));
+					seedAgentHistory(activeTabIdRef.current, resumed.messages);
 				}
 				addSystemMessage(
 					`Resumed session: "${resumed.name || resumed.id}" (${resumed.messageCount} messages)`,
@@ -1699,6 +1753,26 @@ export function App({
 	// the foreground UI; other tabs' work continues in the background and
 	// shows up in tabMessagesRef when their chat() resolves.
 	const perTabAgents = usePerTabAgents();
+	// A resumed chat is painted AND handed to the model. The agent may not exist yet
+	// (launch with --resume builds it after this runs, or a model switch rebuilds it),
+	// so the history waits here for the tab's agent and is applied the moment it exists.
+	const restoredHistoryRef = useRef<{
+		tabId: string;
+		messages: Array<{ role: string; content: string }>;
+	} | null>(null);
+	const seedAgentHistory = (
+		tabId: string,
+		stored: ReadonlyArray<{ role: string; content: unknown }>,
+	) => {
+		restoredHistoryRef.current = { tabId, messages: chatMessages([...stored]) };
+		applyRestoredHistory(tabId, perTabAgents.getAgent(tabId));
+	};
+	const applyRestoredHistory = (tabId: string, target: Agent | null | undefined) => {
+		const pending = restoredHistoryRef.current;
+		if (!pending || pending.tabId !== tabId || !target) return;
+		restoredHistoryRef.current = null;
+		target.restoreFromCheckpoint(pending.messages);
+	};
 	const isProcessing = perTabAgents.isTabProcessing(activeTabId);
 	// Folded trace (#5170): while a turn runs, its steps sit behind one status row.
 	// The setting is read when a turn starts or a view changes, not on every render.
@@ -1807,7 +1881,12 @@ export function App({
 		if (
 			(cliProviderRequestedRef.current ||
 				cliModelRequestedRef.current ||
-				(_savedHostedWithKey && currentProvider === _savedProviderSettings.provider)) &&
+				savedChoiceIsPinned({
+					savedProvider: _launchSavedChoice.provider,
+					savedModel: _launchSavedChoice.model,
+					savedHostedWithKey: _savedHostedWithKey,
+					currentProvider,
+				})) &&
 			cliPinRef.current === null
 		) {
 			cliPinRef.current = {
@@ -2264,6 +2343,8 @@ export function App({
 
 	// Each fallback line is said once per session, not once per turn (#4754).
 	const fallbackNoticeGateRef = useRef(createFallbackNoticeGate());
+	// One "model has gone quiet" line per quiet spell per tab (break 12).
+	const waitNoticeGateRef = useRef(createWaitNoticeGate());
 	// After model list loads: ensure currentModel is valid for the active provider.
 	// If the model isn't in the fetched list (e.g. Ollama model on OpenRouter), auto-select.
 	// react-doctor-disable-next-line react-doctor/no-effect-chain
@@ -2596,21 +2677,20 @@ export function App({
 	}, []);
 	// Never leave a shell command behind: unmount, exit, SIGTERM and SIGHUP kill them.
 	useEffect(() => {
-		const uninstall = killBangsOnExit(() => stopBangRuns());
+		const uninstall = killBangsOnExit(() => {
+			stopBangRuns();
+			// A signal death never fires "exit", so the SIGKILL sweep there is not enough.
+			killLiveShells("SIGKILL");
+		});
 		return () => {
 			uninstall();
 			stopBangRuns();
 		};
 	}, [stopBangRuns]);
-	// Per-tab "agent currently running" guard. Replaces the legacy global
-	// boolean - now keyed by tab id so concurrent tabs no longer block each
-	// other on the same flag.
-	const agentRunningTabsRef = useRef<Set<string>>(new Set());
-	const isAgentRunningOnTab = (tabId: string) => agentRunningTabsRef.current.has(tabId);
-	const setAgentRunningOnTab = (tabId: string, val: boolean) => {
-		if (val) agentRunningTabsRef.current.add(tabId);
-		else agentRunningTabsRef.current.delete(tabId);
-	};
+	// Per-tab "a turn is running" guard. It is the same state the status row
+	// shows (usePerTabAgents), so submit routing and the row cannot disagree (#178).
+	const isAgentRunningOnTab = perTabAgents.isTabRunning;
+	const setAgentRunningOnTab = perTabAgents.setTabProcessing;
 
 	// Multi-agent orchestration
 	const orchestration = useAgentOrchestration();
@@ -2959,8 +3039,20 @@ export function App({
 			}
 			flushSession();
 			stopBangRuns();
-			if (agent) agent.cleanup().catch(() => {});
-			exit();
+			// Stop the turn first, then unmount, then a hard exit backstop: a turn
+			// waiting on a slow model must not hold the process open (break 13).
+			quitNow({
+				onQuit: () => programResumeReporter.clear(),
+
+				abortAll: () => {
+					agent?.abort();
+					perTabAgents.abortAll();
+					// A command the model started outlives the TUI otherwise (live-shells.ts).
+					killLiveShells("SIGTERM");
+					agent?.cleanup().catch(() => {});
+				},
+				unmount: exit,
+			});
 		}
 
 		// Toggle animations with Ctrl+A
@@ -3861,7 +3953,16 @@ export function App({
 					toolTrail: toTrailEntry(event),
 				});
 			},
-			onStall: ({ silentSeconds }) => {
+			onStall: ({ silentSeconds, model }) => {
+				// Say which model is quiet, once per quiet spell (break 12).
+				const waitLine = waitNoticeGateRef.current(tabId, { silentSeconds, model });
+				if (waitLine)
+					appendToTabLatest.current(tabId, {
+						id: messageId("wait"),
+						role: "system",
+						content: waitLine,
+						timestamp: new Date(),
+					});
 				if (tabId !== activeTabId) return;
 				setNarratorText(
 					silentSeconds === null
@@ -4249,6 +4350,15 @@ export function App({
 						built();
 						return;
 					}
+					// The rebuild ends the turn on the old agent: steers it never took go
+					// to the next turn, and the tab is idle until then (#178).
+					const undelivered = _existing.takeQueuedSteers();
+					if (undelivered.length > 0)
+						pendingSteersRef.current.set(_initTabId, [
+							...(pendingSteersRef.current.get(_initTabId) ?? []),
+							...undelivered,
+						]);
+					chatStartedTabsRef.current.delete(_initTabId);
 					perTabAgents.removeTabAgent(_initTabId);
 				}
 
@@ -4325,6 +4435,7 @@ export function App({
 				// own error. Local providers still gate.
 				if (_check.ok || !shouldGateOnReadiness(currentProvider)) {
 					perTabAgents.setAgent(_initTabId, newAgent);
+					applyRestoredHistory(_initTabId, newAgent);
 					setAgent(newAgent);
 					setAgentReady(true);
 					built();
@@ -4506,6 +4617,7 @@ export function App({
 											`  ${m.ocrSpecialized ? "[OCR]" : "[VIS]"} ${m.displayName} ${m.free ? "(free)" : ""}`,
 									)
 									.join("\n")
+							// local-first-gate: optin /vision status names a model the person can pull; nothing is installed here
 							: "  None found locally. Try: ollama pull qwen2.5-vl"
 					}\n\nCommands:\n  /vision model <name>   Set default vision model\n  /vision ocr <name>     Set OCR model (or "auto")\n  /vision on|off         Enable/disable vision\n  /vision pull           Show recommended models to pull`,
 				);
@@ -4535,12 +4647,15 @@ export function App({
 				addSystemMessage("Vision set to cloud (OpenRouter). Includes free models.");
 			} else if (sub === "pull") {
 				const recommended = getRecommendedOCRModels();
+				// local-first-gate: optin /vision pull lists the models a person can pull; the person asked for the list and nothing is installed here
+				const GENERAL_VISION_PULLS = `\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`;
 				addSystemMessage(
 					`Recommended vision/OCR models to pull:\n\n${recommended
+						// local-first-gate: optin as above
 						.map((m: any) => `  ollama pull ${m.model}  ${m.description} (${m.size})`)
 						.join(
 							"\n",
-						)}\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`,
+						)}${GENERAL_VISION_PULLS}`,
 				);
 			} else {
 				addSystemMessage(
@@ -4577,19 +4692,9 @@ export function App({
 		return sessionMgr.store(activeSessionId);
 	}, [activeSessionId, messages, sessionMgr, currentModel, currentProvider]);
 
-	/** Stored messages as chat bubbles. */
-	const restoredBubbles = (stored: ReadonlyArray<{ role: string; content: unknown }>): Message[] =>
-		stored.map((m, i) => ({
-			id: `restored-${Date.now()}-${i}`,
-			role: (m.role === "user" || m.role === "assistant" ? m.role : "system") as Message["role"],
-			content: typeof m.content === "string" ? m.content : JSON.stringify(m.content),
-			timestamp: new Date(),
-		}));
-
 	/**
-	 * Make a stored session the active one and show its transcript (E3). The
-	 * 8gent's own context is not reloaded: the Agent has no history setter
-	 * yet, so the line says what was restored and nothing more.
+	 * Make a stored session the active one: show its transcript and hand the
+	 * same turns to the model, so the next request carries them.
 	 */
 	const openStoredSession = useCallback(
 		(id: string): boolean => {
@@ -4599,7 +4704,8 @@ export function App({
 				return false;
 			}
 			setActiveSessionId(found.id);
-			setMessages(restoredBubbles(found.messages));
+			setMessages(storedToBubbles(found.messages, found.times));
+			seedAgentHistory(activeTabIdRef.current, found.messages);
 			lastSaveCount.current = found.messages.length;
 			addSystemMessage(
 				`Resumed "${found.name || found.id}": ${found.messageCount} messages, ${found.model}, ${found.cwd}. Transcript restored.`,
@@ -5074,8 +5180,10 @@ export function App({
 					} else if (sub === "switch" && args[1]) {
 						try {
 							store.branch(args[1]);
-							setMessages(restoredBubbles(store.messages(args[1])));
-							lastSaveCount.current = store.messages(args[1]).length;
+							const onBranch = store.messages(args[1]);
+							setMessages(storedToBubbles(onBranch, store.messageTimes()));
+							seedAgentHistory(activeTabIdRef.current, onBranch);
+							lastSaveCount.current = onBranch.length;
 							addSystemMessage(`Continuing from entry ${args[1]}.`);
 						} catch (e) {
 							addSystemMessage(`Branch error: ${e instanceof Error ? e.message : String(e)}`);
@@ -5320,7 +5428,7 @@ export function App({
 							addSystemMessage("No saved sessions.");
 						} else {
 							const lines = sessions.map((s) => {
-								const label = s.name || `Session ${s.createdAt.slice(0, 10)}`;
+								const label = s.name || s.title || `Session ${s.createdAt.slice(0, 10)}`;
 								const ago = Math.floor((Date.now() - new Date(s.lastActiveAt).getTime()) / 60000);
 								const timeStr = ago < 60 ? `${ago}m ago` : `${Math.floor(ago / 60)}h ago`;
 								return `  ${s.id}  ${label.slice(0, 30).padEnd(30)}  ${s.messageCount} msgs  ${timeStr}`;
@@ -5333,13 +5441,8 @@ export function App({
 						if (resumed) {
 							setActiveSessionId(resumed.id);
 							if (resumed.messages.length > 0) {
-								const restored = resumed.messages.map((m, i) => ({
-									id: `restored-${i}`,
-									role: m.role as "user" | "assistant" | "system",
-									content: m.content,
-									timestamp: new Date(),
-								}));
-								setMessages(restored as Message[]);
+								setMessages(storedToBubbles(resumed.messages, resumed.times));
+								seedAgentHistory(activeTabIdRef.current, resumed.messages);
 							}
 							addSystemMessage(
 								`Resumed: "${resumed.name || resumed.id}" (${resumed.messageCount} messages)`,
@@ -5523,13 +5626,8 @@ export function App({
 						break;
 					}
 					setActiveSessionId(resumedLast.id);
-					const restoredMsgs = resumedLast.messages.map((m, i) => ({
-						id: `restored-${i}`,
-						role: m.role as "user" | "assistant" | "system",
-						content: m.content,
-						timestamp: new Date(),
-					}));
-					setMessages(restoredMsgs as Message[]);
+					setMessages(storedToBubbles(resumedLast.messages, resumedLast.times));
+					seedAgentHistory(activeTabIdRef.current, resumedLast.messages);
 					addSystemMessage(
 						`Restored: "${resumedLast.name || resumedLast.id}"\n  ${resumedLast.messageCount} messages - ${resumedLast.model}\n  Last active: ${new Date(resumedLast.lastActiveAt).toLocaleString()}\n\nContext restored. Continue where you left off.`,
 					);
@@ -6066,12 +6164,13 @@ export function App({
 
 				case "spawn": {
 					// /spawn <preset> [install] — open a chat tab whose backing brain is an external CLI.
-					// If the binary is not on $PATH, kick off the auto-install recipe before spawning.
+					// A missing binary is never installed on its own: the person is asked first and the
+					// answer defaults to No (#389). `/spawn <id> install` is the person saying yes.
 					const presetId = (args[0] || "").toLowerCase().trim();
 					const subCommand = (args[1] || "").toLowerCase().trim();
 					if (!presetId) {
 						addSystemMessage(
-							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (auto-installs if missing)\n         /spawn hermes install   (force re-install)`,
+							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (asks before installing if missing)\n         /spawn hermes install   (force re-install)`,
 						);
 						break;
 					}
@@ -6094,20 +6193,31 @@ export function App({
 							);
 							break;
 						}
-						addSystemMessage(
-							`Installing ${preset.label} via \`${preset.install.command}\`. This may take 30-90 seconds...`,
+						const ok = await ensureInstalled(
+							preset,
+							(line, source) => {
+								if (source === "info") {
+									addSystemMessage(`[install] ${line}`);
+								}
+								// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
+								// We only surface the summary lines via `source: "info"`.
+							},
+							{
+								// `/spawn <id> install` typed by the person is the yes (#389).
+								preApproved: force,
+								unattended: refuseIfUnattended("spawn-install"),
+								ask: (question) => {
+									const { promise, resolve } = Promise.withResolvers<boolean>();
+									// Enter is No, and so is anything but y or yes.
+									djInstallDefaultRef.current = false;
+									djInstallAnswerRef.current = resolve;
+									addSystemMessage(question);
+									return promise;
+								},
+							},
 						);
-						const ok = await ensureInstalled(preset, (line, source) => {
-							if (source === "info") {
-								addSystemMessage(`[install] ${line}`);
-							}
-							// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
-							// We only surface the summary lines via `source: "info"`.
-						});
 						if (!ok) {
-							addSystemMessage(
-								`Install of ${preset.label} did not complete. ${preset.install.notes ?? ""}`.trim(),
-							);
+							// ensureInstalled already said why: declined, unattended, or a failed install.
 							break;
 						}
 						addSystemMessage(
@@ -7785,6 +7895,7 @@ export function App({
 	// tab. With per-tab agents, each tab id has its own queue + Agent + ESC
 	// scope so concurrent submissions across Orchestrator / Engineer / QA do
 	// not block one another.
+	const [snapSeq, setSnapSeq] = useState(0);
 	const handleSubmit = async (
 		rawInput: string,
 		submitTabId?: string,
@@ -7809,6 +7920,10 @@ export function App({
 
 		// During setup an empty Enter is an answer: it takes the default.
 		if (!input && !attached && !showOnboarding) return;
+
+		// Any submit, slash commands included, returns the chat to the live edge.
+		// A slash command adds no user message, so the list cannot infer it.
+		setSnapSeq((n) => n + 1);
 
 		// (gh auth LLM intercept removed — now handled as a deterministic gate in the UI)
 
@@ -8243,6 +8358,7 @@ export function App({
 					role: "system" as const,
 					content:
 						"[No model available] No Ollama models detected.\n" +
+						// local-first-gate: fallback a notice telling the person what to run; nothing is installed by it
 						"Pull a model first: ollama pull qwen3:14b\n" +
 						"Or switch provider with /provider",
 					timestamp: new Date(),
@@ -8767,7 +8883,8 @@ export function App({
 							try {
 								store.branch(entryId);
 								const onPath = store.messages(entryId);
-								setMessages(restoredBubbles(onPath));
+								setMessages(storedToBubbles(onPath, store.messageTimes()));
+								seedAgentHistory(activeTabIdRef.current, onPath);
 								lastSaveCount.current = onPath.length;
 								addSystemMessage(
 									`Continuing from entry ${entryId} (${onPath.length} messages on this path).`,
@@ -9173,13 +9290,19 @@ export function App({
 		turnError,
 	});
 	readinessRef.current = readiness;
-	const providerRows = deriveProviders({
-		primary: currentModel
-			? { name: `${shownProvider}:${shownModel.ran}`, asked: shownModel.asked }
-			: { name: currentProvider },
-		fallback: railFallback(shownProvider, shownModel.ran),
-		offline: null,
-	});
+	const providerRows = deriveProviders(
+		currentModel
+			? routeSnapshot({
+					canAnswer: readiness.state !== "none",
+					route: { name: `${shownProvider}:${shownModel.ran}`, asked: shownModel.asked },
+					fallback: railFallback(shownProvider, shownModel.ran),
+				})
+			: {
+					primary: { name: currentProvider },
+					fallback: railFallback(shownProvider, shownModel.ran),
+					offline: null,
+				},
+	);
 	const orchestrationAgents: OrchestrationAgentSnapshot[] = orchestration.agents.map((a) => ({
 		id: a.id,
 		name: a.name,
@@ -9330,6 +9453,7 @@ export function App({
 										onToggleCompaction={toggleCompaction}
 										touchHints={keysUp}
 										approvalPending={isApprovalPending}
+										snapSeq={snapSeq}
 									/>
 								)}
 							</Box>

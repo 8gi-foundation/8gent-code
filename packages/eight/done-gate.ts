@@ -228,10 +228,9 @@ export type CheckOutcome = { read: CheckRead; signatures: Map<string, number> };
 
 /** The project check before the agent runs: what "not worse" is measured against. */
 export type Baseline =
-	| { command: string; outcome: CheckOutcome }
-	| { command: string; skipped: string }
-	| { command: null };
-
+	| { command: string; commands?: readonly string[]; outcome: CheckOutcome }
+	| { command: string; commands?: readonly string[]; skipped: string }
+	| { command: null; commands?: readonly string[] };
 async function runCheck(
 	run: GateRun,
 	command: string,
@@ -244,6 +243,40 @@ async function runCheck(
 	const signatures = read.kind === "fail" ? failureSignatures(scrub(output).scrubbed) : new Map();
 	return { read, signatures };
 }
+
+	/**
+	 * User-supplied completion gates (copied from prime's --autonomous-gate): every
+	 * command must exit clean for the run to be done. Runs each and merges the
+	 * outcomes: fail if ANY fails (the first failure names its gate), unverified
+	 * propagates, pass only when ALL pass. One GateRun per command, so each gate
+	 * gets the full timeout and the scrubbed environment.
+	 */
+	export async function runAllChecks(
+		run: GateRun,
+		commands: readonly string[],
+		timeoutSec: number,
+		env: Env,
+	): Promise<CheckOutcome> {
+		let firstFailure: string | null = null;
+		const signatures = new Map<string, number>();
+		for (const command of commands) {
+			const outcome = await runCheck(run, command, timeoutSec, env);
+			if (outcome.read.kind === "fail") {
+				if (firstFailure === null)
+					firstFailure = `${command}: ${outcome.read.firstFailure}`;
+				for (const [sig, n] of outcome.signatures)
+					signatures.set(sig, (signatures.get(sig) ?? 0) + n);
+			} else if (outcome.read.kind === "unverified" && firstFailure === null) {
+				return { read: outcome.read, signatures: outcome.signatures };
+			}
+		}
+		if (firstFailure !== null)
+			return {
+				read: { kind: "fail", firstFailure, tail: "one or more gates failed" },
+				signatures,
+			};
+		return { read: { kind: "pass" }, signatures: new Map() };
+	}
 
 /** One shell command cut into the simple commands it runs: `cd x && bun test 2>&1 | tail` -> ["cd x", "bun test"]. */
 function simpleCommands(command: string): string[] {
@@ -323,13 +356,19 @@ export async function baselineCheck(opts: {
 	run: GateRun;
 	consent: boolean;
 	env?: Env;
+	/** User-supplied completion gates (copied from prime's --autonomous-gate). */
+	gateCommands?: readonly string[];
 }): Promise<Baseline> {
 	const env = opts.env ?? process.env;
 	if (!doneGateEnabled(env)) return { command: null };
-	const command = detectProjectCheck(opts.cwd);
-	if (!command) return { command: null };
+	const detected = detectProjectCheck(opts.cwd);
+	const commands = [...(opts.gateCommands ?? []), ...(detected ? [detected] : [])];
+	if (commands.length === 0) return { command: null };
+	// The display names every check the verdict ran, joined the way a shell would.
+	const command = commands.join(" && ");
 	if (!opts.consent) return { command, skipped: NEEDS_YES };
-	return { command, outcome: await runCheck(opts.run, command, doneGateTimeoutSec(env), env) };
+	const outcome = await runAllChecks(opts.run, commands, doneGateTimeoutSec(env), env);
+	return { command, commands, outcome };
 }
 
 export type DoneVerdict = {
@@ -359,6 +398,8 @@ export async function finishWithProjectCheck(opts: {
 	run: GateRun;
 	chat: (message: string) => Promise<string>;
 	env?: Env;
+	/** The same user gates the baseline ran - the after-check must match it. */
+	gateCommands?: readonly string[];
 }): Promise<DoneVerdict> {
 	const env = opts.env ?? process.env;
 	let finalText = opts.finalText;
@@ -385,8 +426,9 @@ export async function finishWithProjectCheck(opts: {
 		};
 	const attempts = doneGateAttempts(env);
 	const timeoutSec = doneGateTimeoutSec(env);
+	const commands = [...(baseline.commands ?? [command]), ...(opts.gateCommands ?? [])];
 	for (let round = 0; ; round++) {
-		const { read, signatures } = await runCheck(opts.run, command, timeoutSec, env);
+		const { read, signatures } = await runAllChecks(opts.run, commands, timeoutSec, env);
 		if (read.kind === "pass") return { status: "pass", command, fixRounds: round, finalText };
 		if (read.kind === "unverified")
 			return {

@@ -17,6 +17,9 @@
  *   hours hold everything but owner replies. Digest off drops quiet events (opt-in, #4844 A1).
  *   An urgent event is never dropped: in quiet hours it waits in a held file (0600) that
  *   survives a restart, and is announced once, with its count, when quiet hours end (#4877).
+ * - Focus block (8gi-ops#415): while `focusUntil` is in the future, every event except the
+ *   owner's own and those on the owner's `focusUrgent` list is held and counted, then released
+ *   as one batch notice once the block and any quiet hours have both ended. Off by default.
  * - Untrusted origins are data. Events carry a path, never the text, and renderUntrusted()
  *   is the only way a batch reaches a model prompt: as a labelled list of paths.
  */
@@ -40,6 +43,8 @@ import { dirname, join, resolve, sep } from "node:path";
 export const MAX_HELD = 200;
 /** A held file larger than this is not read. */
 const MAX_HELD_FILE_BYTES = 2 * 1024 * 1024;
+/** While a focus block holds events the setting is read again this often, so clearing it releases. */
+export const FOCUS_RECHECK_MS = 30_000;
 const SOURCES = new Set(["owner", "telegram-other", "cron", "threat-feed", "task"]);
 
 export type WakeSource = "owner" | "telegram-other" | "cron" | "threat-feed" | "task";
@@ -68,6 +73,10 @@ export interface WakeSettings {
 	payloadMaxAgeDays: number;
 	/** wake/*.txt payload files: at most this many are kept, oldest removed first. */
 	payloadMaxFiles: number;
+	/** End of the owner's focus block: epoch ms or an ISO time. Absent, null or past: no block. */
+	focusUntil?: number | string | null;
+	/** What may interrupt a focus block: a source, an origin, a dedupeKey, or a `key:` prefix of one. */
+	focusUrgent?: string[];
 }
 
 export const DEFAULT_WAKE_SETTINGS: WakeSettings = {
@@ -77,20 +86,26 @@ export const DEFAULT_WAKE_SETTINGS: WakeSettings = {
 	dedupeWindowMs: 10 * 60_000,
 	payloadMaxAgeDays: 7,
 	payloadMaxFiles: 500,
+	focusUntil: null,
+	focusUrgent: [],
 };
 
 export interface Notice {
 	kind: "reply" | "action";
 	event: WakeEvent;
 	count: number;
+	/** A focus batch: each held event with its count. */
+	items?: { event: WakeEvent; count: number }[];
 }
 
 export interface WakeDeps {
 	settings: () => WakeSettings;
 	/** Directory for the daily digest files, `<dir>/YYYY-MM-DD.jsonl`. */
 	digestDir: string;
-	/** Held urgent events, as JSON. Absent: held in memory only. */
+	/** Held events (urgent, and anything a focus block held), as JSON. Absent: memory only. */
 	heldPath?: string;
+	/** Payload files outside the wake folder that a held row may point at, matched exactly. */
+	payloadFiles?: readonly string[];
 	speak: (n: Notice) => void | Promise<void>;
 	/** Optional background turn for a batch. None by default: no model spend (#4844). */
 	runTurn?: (batch: WakeEvent[], signal: AbortSignal) => Promise<void>;
@@ -122,6 +137,24 @@ export function inQuietHours(at: number, q: WakeSettings["quietHours"]): boolean
 	return s <= e ? t >= s && t < e : t >= s || t < e;
 }
 
+/** When the running focus block ends, or null when there is none at `at`. */
+export function focusEnd(at: number, until: WakeSettings["focusUntil"]): number | null {
+	const t =
+		typeof until === "number" ? until : typeof until === "string" ? Date.parse(until) : Number.NaN;
+	return Number.isFinite(t) && t > at ? t : null;
+}
+
+/** The owner named this event as one that may interrupt a focus block. */
+export function onFocusList(e: WakeEvent, list: WakeSettings["focusUrgent"]): boolean {
+	if (!Array.isArray(list)) return false;
+	return list.some(
+		(n) =>
+			typeof n === "string" &&
+			n !== "" &&
+			(n === e.source || n === e.origin || n === e.dedupeKey || e.dedupeKey.startsWith(`${n}:`)),
+	);
+}
+
 const localDay = (at: number) => {
 	const d = new Date(at);
 	const p = (n: number) => String(n).padStart(2, "0");
@@ -151,6 +184,8 @@ export class WakeRouter {
 	/** The batch handleBatch is working on: out of the queue, not yet held or spoken. */
 	private inflight: Queued[] = [];
 	private heldTimer: ReturnType<typeof setTimeout> | null = null;
+	/** A focus block held something: the next release is one batch notice. */
+	private focusBatch = false;
 
 	constructor(private readonly deps: WakeDeps) {
 		this.loadHeld();
@@ -173,25 +208,30 @@ export class WakeRouter {
 			const raw = JSON.parse(readFileSync(path, "utf8"));
 			if (!Array.isArray(raw)) return;
 			const wakeDir = resolve(dirname(path), "wake") + sep;
+			const files = new Set((this.deps.payloadFiles ?? []).map((p) => resolve(p)));
+			// Only a focus block holds normal and low events, so only a file it wrote may carry them.
+			const focusRow = raw.some((q) => q?.focus === true);
 			for (const q of raw) {
 				if (typeof q?.overflow === "number" && Number.isInteger(q.overflow) && q.overflow > 0) {
 					this.overflow = Math.min(this.overflow + q.overflow, 1_000_000);
 					continue;
 				}
+				if (q?.focus === true) continue;
 				const e = q?.event;
 				const ok =
 					e &&
 					typeof e.dedupeKey === "string" &&
 					e.dedupeKey.length <= 256 &&
-					e.priority === "urgent" &&
+					(e.priority === "urgent" ||
+						(focusRow && (e.priority === "normal" || e.priority === "low"))) &&
 					SOURCES.has(e.source) &&
 					typeof e.origin === "string" &&
 					e.origin.length <= 64 &&
 					typeof e.at === "number" &&
 					Number.isFinite(e.at) &&
 					typeof e.payloadPath === "string" &&
-					resolve(e.payloadPath).startsWith(wakeDir) &&
-					e.payloadPath.endsWith(".txt") &&
+					((resolve(e.payloadPath).startsWith(wakeDir) && e.payloadPath.endsWith(".txt")) ||
+						files.has(resolve(e.payloadPath))) &&
 					Number.isInteger(q.count) &&
 					q.count >= 1 &&
 					q.count <= 1_000_000;
@@ -202,6 +242,8 @@ export class WakeRouter {
 					this.overflow = Math.min(this.overflow + q.count, 1_000_000);
 				else this.held.set(e.dedupeKey, { event: e, count: q.count });
 			}
+			// A focus row with nothing held beside it is left over: it must not head a later release.
+			this.focusBatch = focusRow && (this.held.size > 0 || this.overflow > 0);
 		} catch {
 			// No held file, or one that does not parse: nothing was held.
 		}
@@ -276,27 +318,34 @@ export class WakeRouter {
 		await this.release();
 	}
 
-	/** Announce held urgent events once quiet hours have ended; otherwise wait for the end. */
+	/**
+	 * Announce held events once quiet hours and any focus block have ended; otherwise wait for the
+	 * end. Calling it re-reads the settings, so clearing `focusUntil` and calling it releases at once.
+	 */
 	async release(): Promise<void> {
 		if (this.held.size === 0 && this.overflow === 0) return;
-		const { quietHours } = this.deps.settings();
-		if (inQuietHours(this.now(), quietHours)) {
-			if (this.heldTimer || !quietHours) return;
-			this.heldTimer = setTimeout(
-				() => {
-					this.heldTimer = null;
-					void this.release();
-				},
-				Math.max(1000, nextQuietEnd(this.now(), quietHours) - this.now()),
-			);
-			this.heldTimer.unref?.();
+		const { quietHours, focusUntil } = this.deps.settings();
+		const focus = focusEnd(this.now(), focusUntil);
+		if (focus !== null) {
+			// A short tick, so a cleared setting is noticed; past the block, quiet hours decide.
+			this.waitHeld(Math.min(FOCUS_RECHECK_MS, focus - this.now()));
 			return;
 		}
+		if (inQuietHours(this.now(), quietHours)) {
+			if (this.heldTimer || !quietHours) return;
+			this.waitHeld(nextQuietEnd(this.now(), quietHours) - this.now());
+			return;
+		}
+		if (this.heldTimer) clearTimeout(this.heldTimer);
+		this.heldTimer = null;
 		const out = [...this.held.values()];
 		const more = this.overflow;
+		const batch = this.focusBatch;
 		this.held.clear();
 		this.overflow = 0;
+		this.focusBatch = false;
 		this.saveHeld();
+		if (batch) return this.speakBatch(out, more);
 		for (const q of out) await this.speakAction(q);
 		if (more > 0)
 			await this.deps.speak({
@@ -313,6 +362,35 @@ export class WakeRouter {
 			});
 	}
 
+	private waitHeld(ms: number): void {
+		if (this.heldTimer) clearTimeout(this.heldTimer);
+		this.heldTimer = setTimeout(
+			() => {
+				this.heldTimer = null;
+				void this.release();
+			},
+			Math.max(1000, ms),
+		);
+		this.heldTimer.unref?.();
+	}
+
+	/** Everything a focus block held, as one notice: the total, then each event with its count. */
+	private async speakBatch(out: Queued[], more: number): Promise<void> {
+		await this.deps.speak({
+			kind: "action",
+			count: out.reduce((n, q) => n + q.count, more),
+			event: {
+				source: "task",
+				priority: "urgent",
+				dedupeKey: "held:focus",
+				origin: "wake-router",
+				payloadPath: "",
+				at: this.now(),
+			},
+			items: out.map((q) => ({ event: q.event, count: q.count })),
+		});
+	}
+
 	private saveHeld(): void {
 		const path = this.deps.heldPath;
 		if (!path) return;
@@ -324,6 +402,7 @@ export class WakeRouter {
 			mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 			const rows: unknown[] = [...this.held.values()];
 			if (this.overflow > 0) rows.push({ overflow: this.overflow });
+			if (this.focusBatch) rows.push({ focus: true });
 			const fd = openSync(
 				tmp,
 				constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -386,8 +465,14 @@ export class WakeRouter {
 				return;
 			}
 		}
+		const { focusUntil, focusUrgent } = this.deps.settings();
+		const focus = focusEnd(this.now(), focusUntil) !== null;
 		for (const q of batch) {
-			if (q.event.priority !== "urgent") this.quiet(q.event, q.count, "progress");
+			// In a focus block the owner's list decides: a named event speaks as urgent, the rest wait.
+			const named = focus && onFocusList(q.event, focusUrgent);
+			if (named) q.event = { ...q.event, priority: "urgent" };
+			if (focus && !named) this.hold(q, true);
+			else if (q.event.priority !== "urgent") this.quiet(q.event, q.count, "progress");
 			else if (inQuietHours(this.now(), this.deps.settings().quietHours)) this.hold(q);
 			else await this.speakAction(q);
 			const s = this.seen.get(q.event.dedupeKey);
@@ -396,13 +481,14 @@ export class WakeRouter {
 		this.inflight = [];
 	}
 
-	private hold(q: Queued): void {
+	private hold(q: Queued, focus = false): void {
+		if (focus) this.focusBatch = true;
 		const prior = this.held.get(q.event.dedupeKey);
 		if (prior) prior.count = Math.min(prior.count + q.count, 1_000_000);
 		else if (this.held.size >= MAX_HELD) this.overflow += q.count;
 		else this.held.set(q.event.dedupeKey, q);
 		this.saveHeld();
-		void this.release(); // arms the end-of-quiet-hours timer
+		void this.release(); // arms the timer for the end of quiet hours or the focus block
 	}
 
 	private async speakAction(q: Queued): Promise<void> {

@@ -22,7 +22,12 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 const mode = (f: string) => fs.statSync(f).mode & 0o777;
 
-describe("operator token file", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("operator token file", () => {
 	it("is created 0600 in a 0700 directory, 64 hex, and reused on the next start", () => {
 		const dir = path.join(root, "data");
 		const t = ensureTokenFile(dir);
@@ -65,7 +70,8 @@ describe("operator token file", () => {
 	});
 });
 
-describe("discovery file", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("discovery file", () => {
 	const mine = (dir: string, over: Record<string, unknown> = {}) => ({
 		url: "ws://127.0.0.1:18790",
 		pid: process.pid,

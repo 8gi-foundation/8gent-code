@@ -67,6 +67,10 @@ const TARGETS: Target[] = [
 	{ triple: "bun-darwin-x64", artifact: "8gent-darwin-x64", os: "darwin" },
 	{ triple: "bun-linux-x64", artifact: "8gent-linux-x64", os: "linux" },
 	{ triple: "bun-linux-arm64", artifact: "8gent-linux-arm64", os: "linux" },
+	// Alpine and every musl-based container image: the glibc build asks for an
+	// interpreter those hosts do not have, so identity, not preference, decides.
+	{ triple: "bun-linux-x64-musl", artifact: "8gent-linux-musl-x64", os: "linux" },
+	{ triple: "bun-linux-arm64-musl", artifact: "8gent-linux-musl-arm64", os: "linux" },
 	{ triple: "bun-windows-x64", artifact: "8gent-windows-x64.exe", os: "windows" },
 	{
 		triple: "bun-windows-x64-baseline",
