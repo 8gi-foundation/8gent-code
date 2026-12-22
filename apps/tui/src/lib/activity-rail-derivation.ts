@@ -172,8 +172,8 @@ export function deriveAgents(
 	agents: ReadonlyArray<OrchestrationAgentSnapshot>,
 ): ActivityRailAgentRow[] {
 	if (agents.length === 0) {
-		// No real agents wired - return a quiet idle row instead of stub names.
-		return [{ name: "main", state: "idle" }];
+		// No agent is running. No placeholder row: the rail hides the section.
+		return [];
 	}
 	return agents.map((a) => {
 		const s = (a.status || "").toLowerCase();
