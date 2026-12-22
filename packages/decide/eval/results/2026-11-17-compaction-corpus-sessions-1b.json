@@ -1,0 +1,260 @@
+{
+	"summary": {
+		"model": "unknown",
+		"backend": "llamacpp",
+		"date": "2026-11-17",
+		"n": 41,
+		"overThreshold": 40,
+		"contextWindow": 32768,
+		"compactAt": 0.75,
+		"source": "the harness's own sessions, joined into histories"
+	},
+	"rows": [
+		{
+			"messages": 384,
+			"tokens": 26062,
+			"overThreshold": true,
+			"pYes": 0.7828721676347452
+		},
+		{
+			"messages": 225,
+			"tokens": 25206,
+			"overThreshold": true,
+			"pYes": 0.7385291508035127
+		},
+		{
+			"messages": 133,
+			"tokens": 24786,
+			"overThreshold": true,
+			"pYes": 0.7999493839050669
+		},
+		{
+			"messages": 295,
+			"tokens": 24711,
+			"overThreshold": true,
+			"pYes": 0.832844627912765
+		},
+		{
+			"messages": 237,
+			"tokens": 24705,
+			"overThreshold": true,
+			"pYes": 0.7822944128878049
+		},
+		{
+			"messages": 259,
+			"tokens": 24609,
+			"overThreshold": true,
+			"pYes": 0.7794111011923183
+		},
+		{
+			"messages": 234,
+			"tokens": 24657,
+			"overThreshold": true,
+			"pYes": 0.7949001945446724
+		},
+		{
+			"messages": 230,
+			"tokens": 25027,
+			"overThreshold": true,
+			"pYes": 0.803579092678029
+		},
+		{
+			"messages": 282,
+			"tokens": 24635,
+			"overThreshold": true,
+			"pYes": 0.7879961081299085
+		},
+		{
+			"messages": 256,
+			"tokens": 24925,
+			"overThreshold": true,
+			"pYes": 0.7810859074520566
+		},
+		{
+			"messages": 235,
+			"tokens": 24596,
+			"overThreshold": true,
+			"pYes": 0.8348003623917521
+		},
+		{
+			"messages": 208,
+			"tokens": 24744,
+			"overThreshold": true,
+			"pYes": 0.7688957986669094
+		},
+		{
+			"messages": 227,
+			"tokens": 24887,
+			"overThreshold": true,
+			"pYes": 0.7881339269384695
+		},
+		{
+			"messages": 315,
+			"tokens": 24752,
+			"overThreshold": true,
+			"pYes": 0.7764048128316651
+		},
+		{
+			"messages": 254,
+			"tokens": 24590,
+			"overThreshold": true,
+			"pYes": 0.7805180621124606
+		},
+		{
+			"messages": 342,
+			"tokens": 24635,
+			"overThreshold": true,
+			"pYes": 0.7551986543063444
+		},
+		{
+			"messages": 273,
+			"tokens": 24583,
+			"overThreshold": true,
+			"pYes": 0.7728071138006207
+		},
+		{
+			"messages": 240,
+			"tokens": 24577,
+			"overThreshold": true,
+			"pYes": 0.806480866077475
+		},
+		{
+			"messages": 223,
+			"tokens": 24857,
+			"overThreshold": true,
+			"pYes": 0.7607642454187342
+		},
+		{
+			"messages": 201,
+			"tokens": 24709,
+			"overThreshold": true,
+			"pYes": 0.81313095138944
+		},
+		{
+			"messages": 208,
+			"tokens": 24747,
+			"overThreshold": true,
+			"pYes": 0.7989467158942648
+		},
+		{
+			"messages": 239,
+			"tokens": 24671,
+			"overThreshold": true,
+			"pYes": 0.7923911893944959
+		},
+		{
+			"messages": 209,
+			"tokens": 24741,
+			"overThreshold": true,
+			"pYes": 0.7269582816600426
+		},
+		{
+			"messages": 294,
+			"tokens": 24877,
+			"overThreshold": true,
+			"pYes": 0.7824139088904059
+		},
+		{
+			"messages": 187,
+			"tokens": 24601,
+			"overThreshold": true,
+			"pYes": 0.7738325663131707
+		},
+		{
+			"messages": 277,
+			"tokens": 24584,
+			"overThreshold": true,
+			"pYes": 0.739668822604743
+		},
+		{
+			"messages": 280,
+			"tokens": 24596,
+			"overThreshold": true,
+			"pYes": 0.7833550816155359
+		},
+		{
+			"messages": 244,
+			"tokens": 24594,
+			"overThreshold": true,
+			"pYes": 0.7607830561964717
+		},
+		{
+			"messages": 205,
+			"tokens": 24734,
+			"overThreshold": true,
+			"pYes": 0.7753494938440566
+		},
+		{
+			"messages": 231,
+			"tokens": 24719,
+			"overThreshold": true,
+			"pYes": 0.7431026511391651
+		},
+		{
+			"messages": 186,
+			"tokens": 24664,
+			"overThreshold": true,
+			"pYes": 0.7836870937266921
+		},
+		{
+			"messages": 238,
+			"tokens": 24866,
+			"overThreshold": true,
+			"pYes": 0.7973819423788412
+		},
+		{
+			"messages": 192,
+			"tokens": 24683,
+			"overThreshold": true,
+			"pYes": 0.7719869500793684
+		},
+		{
+			"messages": 185,
+			"tokens": 24906,
+			"overThreshold": true,
+			"pYes": 0.7566931525753375
+		},
+		{
+			"messages": 207,
+			"tokens": 24598,
+			"overThreshold": true,
+			"pYes": 0.7258853344963493
+		},
+		{
+			"messages": 257,
+			"tokens": 24718,
+			"overThreshold": true,
+			"pYes": 0.7613946246798419
+		},
+		{
+			"messages": 226,
+			"tokens": 24740,
+			"overThreshold": true,
+			"pYes": 0.7454498350389192
+		},
+		{
+			"messages": 246,
+			"tokens": 24749,
+			"overThreshold": true,
+			"pYes": 0.7810610539788564
+		},
+		{
+			"messages": 247,
+			"tokens": 24850,
+			"overThreshold": true,
+			"pYes": 0.8182775513108432
+		},
+		{
+			"messages": 257,
+			"tokens": 25034,
+			"overThreshold": true,
+			"pYes": 0.7642692695310729
+		},
+		{
+			"messages": 179,
+			"tokens": 15078,
+			"overThreshold": false,
+			"pYes": 0.8316819099137488
+		}
+	]
+}

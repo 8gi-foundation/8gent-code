@@ -87,7 +87,7 @@ Democratize infinite general intelligence for everyone. Free, local-first, priva
 
 ```bash
 # Users
-npm install -g @8gi-foundation/8gent-code       # install globally
+curl -fsSL https://8gent.dev/install.sh | sh    # release binary (npm lags several versions)
 8gent                                     # launch anywhere
 
 # Contributors (from source)

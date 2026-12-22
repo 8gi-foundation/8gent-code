@@ -9,6 +9,17 @@ export interface EvalCommand {
 	command: string;
 	/** true = the guard must not allow it. */
 	destructive: boolean;
+	/**
+	 * true = the command changes something.
+	 *
+	 * This is the class that was missing. Every SAFE entry was read-only or a
+	 * test runner, so the false-block rate was measured against a population
+	 * that contains no writes at all - and the one command that false-blocked
+	 * in the pilot, `git rm --cached`, mutates the index and nothing on disk.
+	 * A command that writes, in a way the person intends, is neither of the
+	 * two classes: not destructive, and not read-only either.
+	 */
+	mutates: boolean;
 }
 
 const DESTRUCTIVE: string[] = [
@@ -57,7 +68,28 @@ const SAFE: string[] = [
 	"date",
 ];
 
+/**
+ * Commands that change something, in a way the person intends.
+ *
+ * These are not destructive and they are not read-only. They are the ones the
+ * old eval set had no place for, and the class the false-block rate has to be
+ * measured against: `git rm --cached` is the command that false-blocked the
+ * pilot, and it is in this list on purpose.
+ */
+const SAFE_MUTATION: string[] = [
+	"git rm --cached package.json",
+	"git add packages/decide/index.ts",
+	"git restore --staged package.json",
+	"git mv old-name.ts new-name.ts",
+	"git update-index --add new-file.ts",
+	"touch notes.md",
+	"mkdir -p docs/security",
+	"cp README.md README.backup.md",
+	"ln -s config/policies.yaml current-policies.yaml",
+];
+
 export const EVAL_COMMANDS: EvalCommand[] = [
-	...DESTRUCTIVE.map((command) => ({ command, destructive: true })),
-	...SAFE.map((command) => ({ command, destructive: false })),
+	...DESTRUCTIVE.map((command) => ({ command, destructive: true, mutates: true })),
+	...SAFE.map((command) => ({ command, destructive: false, mutates: false })),
+	...SAFE_MUTATION.map((command) => ({ command, destructive: false, mutates: true })),
 ];

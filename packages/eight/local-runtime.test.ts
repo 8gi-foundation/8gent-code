@@ -23,6 +23,7 @@ import {
 	type StartDeps,
 	isLocalDefaultHost,
 	isOurs,
+	kvCacheArgs,
 	keyPath,
 	llamaServerArgs,
 	logPath,
@@ -320,6 +321,13 @@ describe("ollama fallback start", () => {
 });
 
 describe("pid and log files: O_NOFOLLOW and 0600", () => {
+	// NOT guarded on Windows, and that is deliberate: this is a PRODUCT GAP, not a
+	// platform fact. `openPrivate` opens with `fsc.O_NOFOLLOW ?? 0`, and Windows has no
+	// O_NOFOLLOW, so the flag degrades to 0 and the symlink IS followed - the promise
+	// "never through a symlink" does not hold there. Guarding it would turn a real
+	// security gap into a green Windows run (NTFS symlinks and junctions are creatable).
+	// So this test stays RED on Windows until the module uses
+	// FILE_FLAG_OPEN_REPARSE_POINT (or an equivalent). Do not "fix" it by skipping.
 	test("a symlinked log is refused and its target is untouched", () => {
 		const dir = tmp();
 		const victim = join(dir, "victim.txt");
@@ -330,7 +338,11 @@ describe("pid and log files: O_NOFOLLOW and 0600", () => {
 		expect(readFileSync(victim, "utf-8")).toBe("keep");
 	});
 
-	test("an existing file with wider rights is tightened to 0600, not only a new one", () => {
+	// POSIX semantics: a file's mode bits are tightened to 0600. Windows has no POSIX mode
+	// bits (measured: expected 384 = 0o600, received 438 = 0o666), so the promise cannot
+	// be expressed there. The guard is at TEST level: the third test in this describe
+	// ("a directory is not a file we will write") does run on Windows.
+	test.skipIf(process.platform === "win32")("an existing file with wider rights is tightened to 0600, not only a new one", () => {
 		const dir = tmp();
 		const f = join(dir, "state", "ollama.pid");
 		mkdirSync(join(dir, "state"));
@@ -533,4 +545,26 @@ describe("real spawn, real files: production call shape", () => {
 
 test("LLAMA_URL is loopback on the fixed port", () => {
 	expect(LLAMA_URL).toBe("http://127.0.0.1:8091");
+});
+
+describe("EIGHT_KV_CACHE", () => {
+	const base = llamaServerArgs("/m/j.gguf", "/s/k", {});
+	test("unset adds no flags", () => {
+		expect(llamaServerArgs("/m/j.gguf", "/s/k", { EIGHT_KV_CACHE: "" })).toEqual(base);
+		expect(base).not.toContain("--cache-type-k");
+	});
+	test("q8_0 and q4_0 add the stock flags", () => {
+		for (const v of ["q8_0", "q4_0"]) {
+			const a = llamaServerArgs("/m/j.gguf", "/s/k", { EIGHT_KV_CACHE: v });
+			expect(a).toEqual([...base, "--cache-type-k", v, "--cache-type-v", v]);
+		}
+	});
+	test("an invalid value adds no flags and warns once", () => {
+		const msgs: string[] = [];
+		const w = (m: string) => msgs.push(m);
+		expect(kvCacheArgs("q2_k", w)).toEqual([]);
+		expect(kvCacheArgs("q2_k", w)).toEqual([]);
+		expect(msgs).toHaveLength(1);
+		expect(msgs[0]).toContain("q2_k");
+	});
 });

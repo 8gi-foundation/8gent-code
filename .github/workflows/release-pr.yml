@@ -69,10 +69,10 @@ jobs:
       mode: ${{ steps.decide.outputs.mode }}
       version: ${{ steps.decide.outputs.version }}
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-
       - name: Decide
         id: decide
         run: |
@@ -104,6 +104,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
@@ -113,11 +114,6 @@ jobs:
           # pull_request workflows for a PR that token created, so CI on the
           # release PR has to be started by hand (close and reopen it).
           token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
-
       - name: Compute the next version
         id: next
         env:
@@ -131,8 +127,10 @@ jobs:
         env:
           NEXT: ${{ steps.next.outputs.next }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Release commits are authored and committed by the maintainer, not
+          # the bot (12 Nov 2026). Author and committer both come from here.
+          git config user.name "James Spalding"
+          git config user.email "podjamz@gmail.com"
           git checkout -B release/next
           bun scripts/release-version.ts apply "$NEXT"
           # Hand-written notes still under [Unreleased] (from before #3575) are
@@ -175,14 +173,10 @@ jobs:
       contents: write
       actions: write
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
-
       - name: Tag the release commit
         env:
           VERSION: ${{ needs.decide.outputs.version }}
@@ -218,9 +212,6 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
       - name: Open or update the release-failure issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -139,7 +139,8 @@ describe("meBlockForTurn (the assembled block per turn)", () => {
 	});
 });
 
-describe("symlinks are never followed", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("symlinks are never followed", () => {
 	test("import skips a symlink in src that points outside src", () => {
 		const outside = fs.mkdtempSync(path.join(os.tmpdir(), "me-out-"));
 		const src = fs.mkdtempSync(path.join(os.tmpdir(), "me-src-"));

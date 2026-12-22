@@ -263,10 +263,17 @@ test("flag off: legacy servers connect with the handshake and no probe is sent",
 	expect(c.listServers().map((x) => x.toolCount)).toEqual([1, 1]);
 });
 
-test("flag off: a modern-only server is still unreachable (the gap this flag closes)", async () => {
+test("flag off: a modern-only server IS reachable - a refused handshake is retried as modern", async () => {
+	// This test used to assert the opposite ("the gap this flag closes"). pi 1.8.0 speaks the
+	// stateless revision to servers that reject initialize, and so do we now: the refusal is
+	// the signal, not the end. Kept as a sentence so the change is visible in the diff.
 	const s = stdio("modern");
-	const { c } = await connect([s.cfg, http("mh", modernUrl)], false);
-	expect(c.isConnected()).toBe(false);
+	const { c, errors } = await connect([s.cfg, http("mh", modernUrl)], false);
+	expect(errors).toEqual([]);
+	expect(c.isConnected()).toBe(true);
+	expect(s.methods()).toEqual(["initialize", "server/discover", "tools/list"]);
+	expect(c.listServers().map((x) => x.era)).toEqual(["modern", "modern"]);
+	expect(c.listServers().map((x) => x.protocolVersion)).toEqual([MODERN, MODERN]);
 });
 
 // ── Flag on: the 4-cell matrix ───────────────────────────────────

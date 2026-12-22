@@ -561,7 +561,8 @@ describe.skipIf(process.env.EIGHT_RENDER_E2E !== "1")(
 	},
 );
 
-describe("chrome finder never picks the user's own browser (#4313)", () => {
+// POSIX only: it asserts POSIX shell behaviour.
+describe.skipIf(process.platform === "win32")("chrome finder never picks the user's own browser (#4313)", () => {
 	test("isUserGuiApp flags /Applications and ~/Applications only", async () => {
 		const { isUserGuiApp } = await import("./chrome");
 		expect(isUserGuiApp("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")).toBe(true);
