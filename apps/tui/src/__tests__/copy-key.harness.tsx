@@ -23,8 +23,8 @@ async function main() {
 	const rawFrom = app.raw().length;
 	m = app.mark();
 	app.feed("\x15");
-	const said = /(Copied \d+ lines? \(terminal may block\)|Not copied: \d+ lines?, too long)/;
-	await waitFor(() => /(Copied|Not copied)/.test(app.since(m)), "Ctrl+U reply", 20000);
+	const said = /(Sent \d+ lines? \(terminal may block\)|Not copied: \d+ lines?, too long)/;
+	await waitFor(() => /(Sent|Copied|Not copied)/.test(app.since(m)), "Ctrl+U reply", 20000);
 	await waitFor(() => app.frame().some((r) => said.test(r)), "Ctrl+U line on screen", 20000);
 	app.emit({
 		phase: "copied",

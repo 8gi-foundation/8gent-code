@@ -29,7 +29,7 @@ test("Ctrl+U sends the last message as base64 OSC 52 and says how many lines", a
 	expect(events.find((e) => e.phase === "error")).toBeUndefined();
 	expect(events.find((e) => e.phase === "empty")?.ok).toBeTrue();
 	const copied = events.find((e) => e.phase === "copied");
-	expect(copied?.line).toBe("Copied 1 line (terminal may block)");
+	expect(copied?.line).toBe("Sent 1 line (terminal may block)");
 	const raw = String(copied?.raw);
 	expect(raw).toContain(osc52(reply));
 	expect(osc52(reply)).toBe(`\x1b]52;c;${Buffer.from(reply, "utf8").toString("base64")}\x07`);
@@ -51,9 +51,9 @@ test("40 columns: the copied line keeps its warning, whole", async () => {
 	const events = await run(reply, "first line", 40);
 	expect(events.find((e) => e.phase === "error")).toBeUndefined();
 	const copied = events.find((e) => e.phase === "copied");
-	expect(copied?.line).toBe("Copied 3 lines (terminal may block)");
+	expect(copied?.line).toBe("Sent 3 lines (terminal may block)");
 	const row = String(copied?.row);
-	expect(row).toContain("Copied 3 lines (terminal may block)");
+	expect(row).toContain("Sent 3 lines (terminal may block)");
 	expect(row).not.toContain("\u2026");
 	expect(row.length).toBeLessThanOrEqual(40);
 }, 90000);

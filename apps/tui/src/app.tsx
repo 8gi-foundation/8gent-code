@@ -1122,7 +1122,7 @@ function copyLastNotice(
 	const n = text.split("\n").length;
 	const size = `${n} line${n === 1 ? "" : "s"}`;
 	if (sent.native) return `Copied the last message (${size})`;
-	if (sent.osc52) return `Copied ${size} (terminal may block)`;
+	if (sent.osc52) return `Sent ${size} (terminal may block)`;
 	return `Not copied: ${size}, too long`;
 }
 
