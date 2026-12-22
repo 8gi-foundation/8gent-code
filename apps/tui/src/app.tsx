@@ -131,6 +131,7 @@ import {
 } from "./lib/daemon-autoattach.js";
 import {
 	DaemonSessionClient,
+	LIVE_VIEW_OPEN_NOTICE,
 	liveViewUrl,
 	openLiveView,
 	surfaceLabel,
@@ -3200,7 +3201,7 @@ export function App({
 			addSystemMessage(`Live view: ${url}`);
 			openLiveView(url).then((why) => {
 				if (why) addSystemMessage(`8gent Browser did not open it (${why}). Open the URL above.`);
-				else flashNotice("live view open in 8gent Browser");
+				else flashNotice(LIVE_VIEW_OPEN_NOTICE);
 			});
 			return;
 		}

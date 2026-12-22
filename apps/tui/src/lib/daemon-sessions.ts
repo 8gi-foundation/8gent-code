@@ -193,6 +193,9 @@ export function liveViewUrl(env: Record<string, string | undefined> = process.en
 	return u.toString();
 }
 
+/** The footer notice when 8gent Browser opened the live page. */
+export const LIVE_VIEW_OPEN_NOTICE = "live view open in 8gent Browser";
+
 /**
  * Open the live page in 8gent Browser over its control channel, the path
  * browser_open uses. The daemon token, when set, rides in the fragment, which

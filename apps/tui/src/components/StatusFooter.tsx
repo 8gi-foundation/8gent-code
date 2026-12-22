@@ -761,10 +761,13 @@ export function fitFooterToast(
  * or absent: segments that fit in the room it leaves, so the row never shows
  * "mode Pl" cut under it. The perm segment stays: the footer is the only place
  * the focused tab's mode shows. With a perm segment the row walks the same
- * shorter rows as without a notice and takes the first that keeps its word
- * ("Planning │ Infinite" beside "copied 22 chars" at 40 columns), else the
- * first that fits, else the perm's glyph alone. A notice too wide for the row
- * and that glyph ends in an ellipsis instead of overflowing.
+ * shorter rows as without a notice, sized to the room the notice leaves, so
+ * below 60 columns of room the perm drops its "[⇧Tab]" cap before its word.
+ * It takes the first row that keeps the perm word ("Planning │ Plan" beside
+ * "Copied 22 characters" at 40 columns), else the perm word alone
+ * ("Infinite"), else the first row that fits, else the perm's glyph alone.
+ * A notice too wide for the row and that glyph ends in an ellipsis instead
+ * of overflowing.
  */
 export function fitFooterNotice(
 	all: FooterSegment[],
@@ -779,11 +782,15 @@ export function fitFooterNotice(
 	const room = width - text.length - HINTS_MARGIN;
 	const fits = (s: FooterSegment[]) => s.length > 0 && segmentsWidth(s, leading) <= room;
 	if (room <= 0) return { text, segments: [] };
-	const rows = [all, ...(perm ? shorterRows(all, width) : [])]
+	const rows = [all, ...(perm ? shorterRows(all, room) : [])]
 		.map((list) => fitFooterSegments(list, room, leading))
 		.filter(fits);
 	const named = rows.find((r) => r.some((s) => s.key === "perm" && s.value === perm?.value));
-	return { text, segments: named ?? rows[0] ?? (fits(alone) ? alone : []) };
+	const word = perm ? [permWord(perm)] : [];
+	return {
+		text,
+		segments: named ?? (fits(word) ? word : undefined) ?? rows[0] ?? (fits(alone) ? alone : []),
+	};
 }
 
 /** Click spans for the footer row (#3239): the segment keys and the hint caps. */

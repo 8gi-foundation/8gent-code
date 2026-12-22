@@ -9,6 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { render } from "ink";
+import { LIVE_VIEW_OPEN_NOTICE } from "../../lib/daemon-sessions.js";
+import { copiedNotice, notCopiedNotice } from "../../lib/text-selection.js";
 import { BottomBar } from "../BottomBar.js";
 import {
 	FOOTER_HINTS,
@@ -1089,33 +1091,49 @@ describe("the perm segment never leaves the row unless the mode is Ask (8SO on #
 		});
 	}
 
-	test("at 40 columns a notice leaves the perm word beside it (8DO on #264)", async () => {
-		// The header chip (#266) is not in, so with "copied 22 chars" in the hint
+	/** The notices the app really shows, from the functions and constant it uses: never typed copies. */
+	const NOTICES = [copiedNotice(22), notCopiedNotice(80_000), LIVE_VIEW_OPEN_NOTICE];
+	/** True when the drawn row has the mode's word as a whole segment, not only inside "Planning". */
+	const namesWord = (row: string, perm: (typeof PERMS)[number]) =>
+		new RegExp(`(?:^|\\s)${NAME[perm]}(?:\\s|$)`).test(row);
+
+	test("at 40 columns the perm word stays beside the copy line (8DO on #264)", async () => {
+		// The header chip (#266) is not in, so with the copy line in the hint
 		// slot the footer is still the only place that names the mode.
+		const notice = copiedNotice(22);
 		for (const perm of PERMS) {
-			const row = (await frame(40, 30, { permissions: perm, notice: "copied 22 chars" }))[0] ?? "";
-			expect(row, perm).toContain("copied 22 chars");
+			const row = (await frame(40, 30, { permissions: perm, notice }))[0] ?? "";
+			expect(row, perm).toContain(notice);
 			expect(permsRead(row), `${perm}: "${row}"`).toEqual([perm]);
-			expect(row, perm).toContain(NAME[perm]);
+			expect(namesWord(row, perm), `${perm}: "${row}"`).toBe(true);
 			expect(row.length, perm).toBeLessThanOrEqual(40);
 		}
 	});
 
-	test("beside any notice, at any width, the perm segment stays and the row fits", () => {
-		const notices = [
-			"copied 22 chars",
-			"not copied: over the clipboard cap, select less and try again",
-		];
+	test("at 40 columns beside the live view line, Plan reads as its word, not P (8DO on #264)", async () => {
+		const row =
+			(await frame(40, 30, { permissions: "plan", notice: LIVE_VIEW_OPEN_NOTICE }))[0] ?? "";
+		expect(row).toContain(LIVE_VIEW_OPEN_NOTICE);
+		expect(permsRead(row), `"${row}"`).toEqual(["plan"]);
+		expect(namesWord(row, "plan"), `"${row}"`).toBe(true);
+	});
+
+	test("beside any notice, 24 to 160 columns: the perm stays, the row fits, and the word shows wherever it fits", () => {
 		const wrong: string[] = [];
 		for (const perm of PERMS)
 			for (const state of STATES)
-				for (const notice of notices)
+				for (const notice of NOTICES)
 					for (let w = 24; w <= 160; w++) {
 						const fit = fitFooterNotice(build(perm, w, state), w, notice);
 						const at = `${perm}, flag ${state.flag}, sandbox ${state.sandbox}, ${w} columns, "${fit.text}"`;
-						if (!fit.segments.some((s) => s.key === "perm")) wrong.push(`no perm: ${at}`);
+						const seg = fit.segments.find((s) => s.key === "perm");
+						if (!seg) wrong.push(`no perm: ${at}`);
 						if (segmentsWidth(fit.segments) + fit.text.length + 1 > w)
 							wrong.push(`too wide: ${at}`);
+						// The word alone, with the hint gap (3), fits beside the notice as drawn:
+						// the glyph is the last resort, never the answer when the word fits.
+						if (NAME[perm].length + 3 + fit.text.length <= w && seg?.value !== NAME[perm])
+							wrong.push(`glyph where the word fits: ${at}, perm "${seg?.value}"`);
 					}
 		expect(wrong.slice(0, 12), `${wrong.length} wrong`).toEqual([]);
 	});
