@@ -214,6 +214,23 @@ describe("ActivityRail", () => {
 		expect(rows.props.flexDirection).toBe("column");
 	});
 
+	test("8GENTS lists sub-8gents only; the lone idle main session is the header's job, so the section leaves the rail", () => {
+		const titles = (props: ActivityRailProps) =>
+			flatten(expand(render(props)))
+				.filter((el) => el.type === Text)
+				.map((el) => React.Children.toArray(el.props.children as React.ReactNode).join(""));
+		const lone = titles({ ...baseProps, agents: [{ name: "main", state: "idle" }] });
+		expect(lone).not.toContain("8GENTS");
+		expect(lone.some((t) => t.includes("main"))).toBe(false);
+		const none = titles({ ...baseProps, agents: [] });
+		expect(none).not.toContain("8GENTS");
+		const working = titles({ ...baseProps, agents: [{ name: "main", state: "active" }] });
+		expect(working).toContain("8GENTS");
+		const crowd = titles(baseProps);
+		expect(crowd).toContain("8GENTS");
+		expect(crowd).toContain("● Core");
+	});
+
 	test("MEMORY renders only rows a source reports, and not at all without one (#3070)", () => {
 		const titles = (props: ActivityRailProps) =>
 			flatten(expand(render(props)))

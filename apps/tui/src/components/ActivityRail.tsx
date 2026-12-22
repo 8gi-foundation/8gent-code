@@ -182,6 +182,17 @@ interface ActivityRailProps {
 export const RAIL_CHROME_ROWS = 9;
 
 /** Free rows left in the rail for the LOOPS block at a given terminal height. */
+/**
+ * The 8GENTS section names sub-8gents. With none, deriveAgents hands back one
+ * idle `main` row, which only repeats the session the header already names,
+ * so the section leaves the rail. A working main session still shows.
+ */
+export function railShowsAgents(agents: ReadonlyArray<AgentRow>): boolean {
+	if (agents.length === 0) return false;
+	if (agents.length === 1 && agents[0].name === "main" && agents[0].state === "idle") return false;
+	return true;
+}
+
 export function railSpareRows(
 	height: number,
 	p: Pick<ActivityRailProps, "tasks" | "providers" | "agents" | "memory" | "bodyParts">,
@@ -205,7 +216,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(railShowsAgents(p.agents) ? 2 + p.agents.length : 0) +
 		(p.bodyParts ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -464,15 +475,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{railShowsAgents(agents) ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyParts ? (
 				<RailSection title="BODY">
