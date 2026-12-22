@@ -144,9 +144,11 @@ describe("BottomBar renders one footer row, hints included (#3130, #3238)", () =
 		expect((await frame(160, 48, { adhd: false }))[0]).not.toContain("adhd");
 	});
 
-	test("durable turns are a segment only while on", async () => {
-		expect((await frame(160, 48, { durable: true }))[0]).toContain("durable on");
-		expect((await frame(160, 48, { durable: false }))[0]).not.toContain("durable");
+	test("durable is quiet while on, and a segment only when off (#318)", async () => {
+		// On is the default every session runs in: drawing it on every screen is noise.
+		expect((await frame(160, 48, { durable: true }))[0]).not.toContain("durable");
+		// Off is the state a person must not miss: a killed turn is not written down.
+		expect((await frame(160, 48, { durable: false }))[0]).toContain("durable off");
 	});
 
 	test("unknown values are not shown", async () => {

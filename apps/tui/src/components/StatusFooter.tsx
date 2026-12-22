@@ -271,8 +271,16 @@ export function buildFooterSegments(d: FooterData): FooterSegment[] {
 	if (d.adhd) {
 		out.push({ key: "adhd", label: "adhd", value: "on", color: ui.teal, priority: 3 });
 	}
-	if (d.durable) {
-		out.push({ key: "durable", label: "durable", value: "on", color: ui.teal, priority: 3 });
+	// On is the quiet default and is not drawn. Off is the exception a person must see:
+	// turns are no longer written down before and after each tool call.
+	if (d.durable === false) {
+		out.push({
+			key: "durable",
+			label: "durable",
+			value: "off",
+			color: ui.orange,
+			priority: 3,
+		});
 	}
 	if (known(d.user)) {
 		out.push({ key: "user", label: "user", value: d.user, color: ui.cream, priority: 7 });
