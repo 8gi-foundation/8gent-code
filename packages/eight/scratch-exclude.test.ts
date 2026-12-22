@@ -35,7 +35,12 @@ const gitFiles = (d: string): string => {
 	return out.join("\n");
 };
 
-describe("ensureScratchExcluded (#4236, #4316)", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("ensureScratchExcluded (#4236, #4316)", () => {
 	it("hides .tmp from git status and leaves .git byte-identical", () => {
 		const d = dir();
 		git(d, "init", "-q");

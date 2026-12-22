@@ -685,6 +685,8 @@ async function handlePlanCommands(trimmed: string, agent: Agent): Promise<boolea
 		console.log(`  Model: ${agent.getModel()}`);
 		console.log(`  Working Dir: ${process.cwd()}`);
 		console.log(`  History: ${agent.getHistoryLength()} messages`);
+		console.log("  Roles:");
+		for (const line of agent.describeRoles()) console.log(`    ${line}`);
 		return true;
 	}
 
@@ -772,14 +774,20 @@ function handleMCPCommands(trimmed: string): boolean {
 	return false;
 }
 
+const LSP_REQUIRED_TYPESCRIPT =
+	// local-first-gate: fallback /lsp lists the servers a person may install; this command installs nothing
+	"    - typescript: typescript-language-server (npm install -g typescript-language-server typescript)";
+// local-first-gate: fallback as above
+const LSP_REQUIRED_PYTHON = "    - python: pyright (pip install pyright)";
+
 function handleLSPCommands(trimmed: string): boolean {
 	if (trimmed === "/lsp") {
 		console.log(`
 \x1b[36mLSP Status:\x1b[0m
   Supported languages: typescript, python, rust
   Required servers:
-    - typescript: typescript-language-server (npm install -g typescript-language-server typescript)
-    - python: pyright (pip install pyright)
+${LSP_REQUIRED_TYPESCRIPT}
+${LSP_REQUIRED_PYTHON}
     - rust: rust-analyzer (rustup component add rust-analyzer)
 
   LSP Tools:

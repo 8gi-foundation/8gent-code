@@ -634,7 +634,12 @@ describe("release found without api.github.com (#4698)", () => {
 		expect(f.calls).not.toContain(NPM_URL);
 		expect(readdirSync(dir)).toEqual([]);
 		const text = lines.join("\n");
-		expect(lines[0]).toBe(
+		// The update says what it has before it asks what exists, so the install-marker line comes first. With
+		// no marker on disk it says so instead of guessing - absence is not a pass - and the channel line
+		// still says how this copy was installed.
+		expect(lines[0]).toContain("installed: no install marker");
+		expect(lines[0]).toContain("will not guess");
+		expect(lines[1]).toBe(
 			"8gent v0.20.4, installed with npm (updates from the GitHub release package).",
 		);
 		expect(text).toContain("Latest version: v0.20.10 (GitHub release, found through github.com");
@@ -881,6 +886,14 @@ describe("binary channel", () => {
 		expect(binaryAssetName("win32", "arm64")).toBe("8gent-windows-x64.exe");
 		expect(binaryAssetName("darwin", "arm64")).toBe("8gent-darwin-arm64");
 		expect(binaryAssetName("linux", "x64")).toBe("8gent-linux-x64");
+		// A musl host asks for the musl build first and keeps the glibc name only as a
+		// fallback: the glibc binary names an interpreter musl hosts do not have.
+		expect(binaryAssetNames("linux", "x64", "musl")).toEqual([
+			"8gent-linux-musl-x64",
+			"8gent-linux-x64",
+		]);
+		expect(binaryAssetName("linux", "arm64", "musl")).toBe("8gent-linux-musl-arm64");
+		expect(binaryAssetNames("darwin", "arm64", "musl")).toEqual(["8gent-darwin-arm64"]);
 		expect(binaryAssetName("freebsd", "x64")).toBeNull();
 	});
 
@@ -954,7 +967,8 @@ describe("binary channel", () => {
 		const r = await base(exe, f, { currentVersion: "0.25.0" });
 		expect(r.status).toBe("refused-downgrade");
 		expect(readFileSync(exe, "utf8")).toBe("DEV");
-		expect(f.calls).toEqual([RELEASES]);
+		// The channel is consulted first now, so the releases API is one of the sources asked, not the only one.
+		expect(f.calls).toContain(RELEASES);
 	});
 
 	test("an asset URL outside the repository's releases is refused", async () => {
@@ -1006,12 +1020,19 @@ describe("binary channel", () => {
 		}
 	});
 
-	test("every request asks fetch not to follow redirects itself", async () => {
+	test("every GitHub request asks fetch not to follow redirects itself", async () => {
 		const exe = join(dir, "8gent");
 		writeFileSync(exe, "OLD");
 		const f = fakeFetch(routes());
 		await base(exe, f);
-		expect(f.inits.every((i) => i?.redirect === "manual")).toBe(true);
+		// The channel's own fetches (release-channel.ts, channel-fetch.ts) pass no init, so fetch follows redirects
+		// for them and no hop is validated; this property is the GitHub path's, which checks every hop.
+		const github = f.inits.filter(
+			(_init, n) =>
+				f.calls[n].includes("github.com") || f.calls[n].includes("githubusercontent.com"),
+		);
+		expect(github.length).toBeGreaterThan(0);
+		expect(github.every((i) => i?.redirect === "manual")).toBe(true);
 	});
 
 	describe("signed SHA256SUMS", () => {

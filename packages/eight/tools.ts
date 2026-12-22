@@ -5,11 +5,14 @@
  * This is the bridge between LLM tool calls and actual system operations.
  */
 
+import { hashFooter, staleHashRefusal, withEditHash } from "./range-hash";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type ExtractVideoMode, extractVideo, formatExtractVideoResult } from "@8gent/eyes/marlin";
 import { z } from "zod";
+import { decideReadSize } from "../decide/read";
+import type { Decider } from "../decide/index";
 import {
 	type FormattingStop,
 	checkDraftConstraints,
@@ -90,6 +93,7 @@ import {
 } from "../computer/desktop-approval";
 import { DESKTOP_POLICY_ACTION, desktopPolicyContext } from "../computer/desktop-policy";
 import { desktopPreflight } from "../computer/preflight";
+import { forcedUnattended } from "../core/one-yes";
 import {
 	type ResolvedShell,
 	activeShellKind,
@@ -173,7 +177,6 @@ import {
 	askMcpStartApproval,
 	mcpPolicyContext,
 } from "../permissions/mcp-gate";
-import { toolShellEnv } from "../permissions/nested-guard";
 import { filterToolOutput } from "../permissions/output-filter";
 import { type PathAccess, validatePath as guardPath } from "../permissions/path-guard.js";
 import {
@@ -210,6 +213,7 @@ import {
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { systemOneGate, systemOneMode } from "../permissions/system-one-gate";
+import { defaultVetRulesPath, vetCommand } from "../permissions/vet-rules";
 import { ToolG8 } from "../permissions/toolg8.js";
 import { hasTuiApprovalHandler, requestTuiApproval } from "../permissions/tui-approval-channel";
 import type { PolicyActionType } from "../permissions/types.js";
@@ -279,7 +283,10 @@ import {
 	ENV_PASS_HINT,
 	GH_ENV_NAMES,
 	GIT_ENV_NAMES,
+	GIT_NON_INTERACTIVE_ENV,
 	buildChildEnv,
+	judgedShellEnv,
+	runCommandEnv,
 	withheldAny,
 } from "./harness/child-env";
 import { isErrorToolResult } from "./honesty";
@@ -652,20 +659,6 @@ export function confineRead(named: string, workingDirectory: string): string {
  * Execute a git command safely using spawn with argument arrays.
  * Prevents shell injection from LLM-generated arguments.
  */
-const GIT_NON_INTERACTIVE_ENV = {
-	GIT_TERMINAL_PROMPT: "0",
-	GIT_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS_REQUIRE: "force",
-	GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=no",
-};
-
-const SPAWN_NON_INTERACTIVE_ENV = {
-	...GIT_NON_INTERACTIVE_ENV,
-	DEBIAN_FRONTEND: "noninteractive",
-	NPM_CONFIG_YES: "true",
-};
-
 function spawnGit(args: string[], cwd: string): Promise<string> {
 	const TIMEOUT_MS = 30_000;
 	return new Promise(async (resolve) => {
@@ -780,7 +773,8 @@ type FnDef = { type: string; function: { name: string; description: string; para
  * anchors; edit_file keeps oldText as an optional alternative. Flag off: the
  * definitions are returned untouched.
  */
-function withHashline(defs: object[]): object[] {
+function withHashline(input: object[]): object[] {
+	const defs = withEditHash(input);
 	if (!hashlineEnabled()) return defs;
 	return defs.map((d) => {
 		const def = d as FnDef;
@@ -1008,6 +1002,35 @@ export const OFFICE_SPEC_PARAMETERS: Record<OfficeToolName, Record<string, unkno
 };
 
 export { REFUSAL_LEAD, REFUSAL_NOTE, refusalLead };
+
+/**
+ * The judge for read sizes, built once per process and only when it is first
+ * needed.
+ *
+ * `createDecider()` probes the machine for a backend, so a box with no local
+ * model would pay for a probe it will not use.
+ */
+let _readSizeDecider: Decider | null = null;
+let _readSizeDeciderTried = false;
+
+async function readSizeDecider(): Promise<Decider | null> {
+	if (_readSizeDeciderTried) return _readSizeDecider;
+	_readSizeDeciderTried = true;
+	try {
+		const { createDecider } = await import("../decide/index");
+		_readSizeDecider = createDecider();
+	} catch {
+		_readSizeDecider = null;
+	}
+	return _readSizeDecider;
+}
+
+/**
+ * Closes a refusal given because nobody is present to approve (#326). The refusal stands;
+ * this only says what to do next, so the turn does not end on a question no one will read.
+ */
+const UNATTENDED_CARRY_ON =
+	"Carry on with the steps that do not need this command, and do not get its effect another way. Do not ask the person, no one is here; in your final reply state what was not done and what was not verified.";
 
 export class ToolExecutor {
 	private workingDirectory: string;
@@ -2860,6 +2883,9 @@ export class ToolExecutor {
 					args.oldText as string,
 					args.newText as string,
 					typeof args.startLine === "number" ? args.startLine : undefined,
+					typeof args.expected_hash === "string" && args.expected_hash !== ""
+						? args.expected_hash
+						: undefined,
 				);
 			}
 			case "search_files": {
@@ -3568,6 +3594,36 @@ export class ToolExecutor {
 	// File Operations
 	// ============================================
 
+	/**
+	 * The smaller slice System One says is enough, or undefined.
+	 *
+	 * Never throws and never enlarges a read: a truncated read can hide the
+	 * answer, and the judge's answer is advisory.
+	 */
+	private async suggestedReadLimit(
+		absolutePath: string,
+		lineCount: number,
+		requested: number,
+	): Promise<number | undefined> {
+		const rawLimit = process.env.EIGHT_DECIDE_READ_LIMIT;
+		const rawThreshold = process.env.EIGHT_DECIDE_READ_THRESHOLD;
+		if (rawLimit === undefined || rawThreshold === undefined) return undefined;
+		const suggested = Number(rawLimit);
+		const threshold = Number(rawThreshold);
+		if (!Number.isFinite(suggested) || !Number.isFinite(threshold)) return undefined;
+		if (suggested >= requested) return undefined;
+		const decider = await readSizeDecider();
+		if (!decider) return undefined;
+		const verdict = await decideReadSize({
+			requested,
+			suggested,
+			state: `file: ${path.basename(absolutePath)}\nlines: ${lineCount}`,
+			decider,
+			threshold,
+		});
+		return verdict.limit ?? undefined;
+	}
+
 	private async readFile(
 		filePath: string,
 		offsetArg?: unknown,
@@ -3613,7 +3669,20 @@ export class ToolExecutor {
 		// Anchors per row with EIGHT_EDIT_FORMAT=hashline (#3472), else `cat -n`.
 		const numberRows = hashlineEnabled() ? hashLines : numberLines;
 		const offset = positiveInt(offsetArg);
-		const limit = positiveInt(limitArg);
+		let limit = positiveInt(limitArg);
+		// M2: System One may say the model's slice is more than the question
+		// needs. It is advisory, and it may only make the slice smaller: a
+		// truncated read can hide the answer, and a suggestion that enlarges
+		// the read spends the tokens the decision exists to save.
+		//
+		// EIGHT_DECIDE_READ_LIMIT is the smaller slice to ask about, and
+		// EIGHT_DECIDE_READ_THRESHOLD the measured confidence above which the
+		// judge's answer is used. Without a measured threshold the model's own
+		// limit stands, exactly as before.
+		if (limit !== undefined) {
+			const suggested = await this.suggestedReadLimit(absolutePath, lines.length, limit);
+			if (suggested !== undefined) limit = suggested;
+		}
 
 		// A slice (#3375): the numbers stay the file's real line numbers.
 		if (offset !== undefined || limit !== undefined) {
@@ -3623,7 +3692,8 @@ export class ToolExecutor {
 			}
 			const count = limit ?? (isCodeFile ? 200 : lines.length);
 			const end = Math.min(lines.length, start - 1 + count);
-			const body = numberRows(lines.slice(start - 1, end), start);
+			const shown = lines.slice(start - 1, end);
+			const body = `${numberRows(shown, start)}${hashFooter(shown, start)}`;
 			return withLinks(
 				end < lines.length
 					? `${body}\n\n[Lines ${start}-${end} of ${lines.length}. Use offset=${end + 1} to read more.]`
@@ -3672,7 +3742,7 @@ export class ToolExecutor {
 			}
 
 			return withLinks(
-				`${outlineHeader}// File has ${lines.length} lines. Showing first 200:\n\n${numberRows(lines.slice(0, 200), 1)}\n\n// ... truncated. Use offset=201 to read on, or get_outline + get_symbol for specific sections.`,
+				`${outlineHeader}// File has ${lines.length} lines. Showing first 200:\n\n${numberRows(lines.slice(0, 200), 1)}${hashFooter(lines.slice(0, 200), 1)}\n\n// ... truncated. Use offset=201 to read on, or get_outline + get_symbol for specific sections.`,
 			);
 		}
 
@@ -3680,7 +3750,7 @@ export class ToolExecutor {
 			const diff = numberDiffLines(lines);
 			if (diff !== null) return diff;
 		}
-		return withLinks(numberRows(lines, 1));
+		return withLinks(`${numberRows(lines, 1)}${hashFooter(lines, 1)}`);
 	}
 
 	private async writeFile(filePath: string, content: string): Promise<string> {
@@ -3806,6 +3876,7 @@ export class ToolExecutor {
 		oldText: string,
 		newText: string,
 		startLine?: number,
+		expectedHash?: string,
 	): Promise<string> {
 		// No anchor, no edit (#3101): indexOf("") is 0, so an empty oldText
 		// used to prepend newText to the file.
@@ -3851,6 +3922,11 @@ export class ToolExecutor {
 				return `Error: Could not find the text to replace in ${filePath}. oldText starts each line with a read_file line-number prefix (number + tab). That prefix is not in the file: send the line text only.`;
 			}
 			return formatEditNotFound(filePath, content, oldText);
+		}
+		// Hash-anchored (#70): the lines about to be replaced must still hash as read.
+		if (expectedHash) {
+			const stale = staleHashRefusal(content, resolved.idx, resolved.oldLength, expectedHash);
+			if (stale) return stale;
 		}
 		const placeholderRefused = this.placeholderRefusal(absolutePath, newText, "edit_file");
 		if (placeholderRefused) return placeholderRefused;
@@ -4011,9 +4087,12 @@ export class ToolExecutor {
 			);
 
 			if (!allowed) {
+				// Nobody is present: the prompt refused without asking anyone, so no one declined (#310).
 				return (
 					channelDenialMessage(command) ??
-					`[PERMISSION DENIED] User declined to execute: ${command}`
+					(forcedUnattended()
+						? `[BLOCKED] This command needs the person's approval and there is no one to ask in this session, so the answer is no. The command was not run. Do not retry this call. ${UNATTENDED_CARRY_ON} Command: ${command}`
+						: `[PERMISSION DENIED] User declined to execute: ${command}`)
 				);
 			}
 		}
@@ -4035,6 +4114,20 @@ export class ToolExecutor {
 		if (systemOne.runInstead !== undefined) finalCommand = systemOne.runInstead;
 		// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
 		finalCommand = isolatedInlinePython(finalCommand);
+		// The vet rules (copied from agy, the best idea of the seven): static rules shipped
+		// as code, versioned with the agent. Same shape as System One: a rule can only stop
+		// a command, never allow one. They sit HERE - on the exact bytes that are about to
+		// spawn, after every product refusal and after the judge's verdict and the person's
+		// yes - so they block even an approved command, and never steal a more specific
+		// refusal's message (the clone tests pinned that lesson, #vet-ordering). A corrupt
+		// user rules file fails closed (the file is named in the refusal).
+		const vet = vetCommand({
+			command: finalCommand,
+			dir,
+			workingDirectory: this.workingDirectory,
+			rulesPath: process.env.EIGHT_VET_RULES ?? defaultVetRulesPath(),
+		});
+		if (vet.blocked) return refusalLead(`[VET BLOCKED] ${vet.ruleId}: ${vet.reason}`);
 
 		const timeoutMs = Math.min(timeoutSec || 120, 300) * 1000;
 
@@ -4069,11 +4162,9 @@ export class ToolExecutor {
 				stdio: ["ignore", "pipe", "pipe"],
 				processGroup: true,
 				windowsShell,
-				env: toolShellEnv({
-					// The done gate hands in an already scrubbed env; everything else gets the minimal one.
-					...((env as NodeJS.ProcessEnv | undefined) ?? (buildChildEnv() as NodeJS.ProcessEnv)),
-					...SPAWN_NON_INTERACTIVE_ENV,
-				}),
+				// The done gate hands in an already scrubbed env; everything else gets the
+				// environment the workspace boundary judged against (judgedShellEnv).
+				env: env === undefined ? judgedShellEnv() : runCommandEnv(process.env, env),
 			});
 
 			// Registered so quitting the TUI ends it, whatever its timer does (live-shells.ts).
@@ -4105,7 +4196,7 @@ export class ToolExecutor {
 				});
 
 				safeResolve(
-					`TIMEOUT after ${timeoutMs / 1000}s. Partial output:\n${stdout}\n${stderr}\nTIP: Try bun instead of npx, or add --yes flag.`,
+					`TIMEOUT after ${timeoutMs / 1000}s; the command was stopped (its whole process group). It may be waiting for input or looping: fix it and run it again. Partial output:\n${stdout}\n${stderr}`,
 				);
 			}, timeoutMs);
 
@@ -5227,6 +5318,7 @@ export class ToolExecutor {
 			card?.details ??
 			`${why} Tool: ${toolName} ${JSON.stringify(browser ? redactBrowserArgs(args) : redactDesktopArgs(args))}`;
 		const shown = card?.card ?? `${toolName}: ${details}`;
+		const noOne = `[BLOCKED] ${toolName} needs the person's approval and there is no one to ask in this session. Nothing was done. Do not retry this call. ${UNATTENDED_CARRY_ON}`;
 		let approved: boolean;
 		if (hasTuiApprovalHandler()) {
 			// `full`: the card is laid out whole or answered "unfit", never cut.
@@ -5241,10 +5333,13 @@ export class ToolExecutor {
 				? await this.permissionManager.requestPermission("Browser control", details)
 				: await askOnTerminal(shown);
 		} else {
-			return `[BLOCKED] ${toolName} needs the person's approval and there is no one to ask in this session. Nothing was done. Do not retry this call.`;
+			return noOne;
 		}
 		if (!approved) {
-			return `[PERMISSION DENIED] The person declined ${toolName}. Nothing was done. Do not retry this call.`;
+			// Nobody is present: the terminal prompt refused without asking anyone, so no one declined (#310).
+			return forcedUnattended()
+				? noOne
+				: `[PERMISSION DENIED] The person declined ${toolName}. Nothing was done. Do not retry this call.`;
 		}
 		return null;
 	}

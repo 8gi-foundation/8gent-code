@@ -5,9 +5,7 @@
 # It also compiles the standalone Windows binary (bun-windows-x64) and uploads
 # it as a workflow artifact with its sha256, so a Windows user without Bun can
 # be handed a single .exe. This workflow never creates a release or a tag.
-
 name: Windows Smoke
-
 on:
   pull_request:
     branches: [main]
@@ -21,17 +19,16 @@ on:
       - "bun.lock"
       - ".gitattributes"
   workflow_dispatch:
-
 concurrency:
   group: windows-smoke-${{ github.ref }}
   cancel-in-progress: true
-
 permissions:
   contents: read
-
 jobs:
   windows:
     name: Windows (source + binary)
+    # Runs on GitHub only: this forge has no runner for it (check-ci-capabilities).
+    if: github.server_url == 'https://github.com'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -43,15 +40,16 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
-
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
       - name: Install dependencies
-        run: bun install
-
+        run: bun install --frozen-lockfile
       - name: Version
         run: bun bin/8gent.ts --version
 

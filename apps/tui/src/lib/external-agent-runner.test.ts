@@ -11,11 +11,13 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
+	ensureInstalled,
 	getPreset,
 	presetEnv,
 	presetPath,
 	resolvePresetBinary,
 	runExternalAgent,
+	type ExternalAgentPreset,
 } from "./external-agent-runner";
 
 // #4769: a repo must not get its own `pi` run by /term pi, "run pi" or /spawn.
@@ -161,5 +163,65 @@ describe("runExternalAgent PATH hand-off", () => {
 			process.chdir(savedCwd);
 			process.env.PATH = savedPath;
 		}
+	});
+});
+
+describe("ensureInstalled asks before it installs (#389)", () => {
+	const missing = "8gent-spawn-missing-389";
+
+	const preset = (installCommand: string): ExternalAgentPreset => ({
+		id: "probe-389",
+		label: "Probe 389",
+		command: missing,
+		promptMode: "arg",
+		args: [],
+		install: { command: installCommand },
+	});
+
+	test("no answer installs nothing and names the manual step", async () => {
+		const marker = join(dir("spawn-389-"), "installed");
+		const lines: string[] = [];
+		let asked = "";
+		const ok = await ensureInstalled(preset(`touch "${marker}"`), (line) => lines.push(line), {
+			ask: async (question) => {
+				asked = question;
+				return false;
+			},
+		});
+		expect(ok).toBe(false);
+		expect(existsSync(marker)).toBe(false);
+		expect(asked).toContain("Probe 389 is not installed.");
+		expect(asked).toContain(`touch "${marker}"`);
+		expect(asked.endsWith("? [y/N]")).toBe(true);
+		expect(lines.join("\n")).toContain("Install it yourself with");
+	});
+
+	test("a typed yes runs the recipe", async () => {
+		const marker = join(dir("spawn-389-"), "installed");
+		const lines: string[] = [];
+		await ensureInstalled(preset(`touch "${marker}"`), (line) => lines.push(line), {
+			ask: async () => true,
+		});
+		expect(existsSync(marker)).toBe(true);
+		expect(lines.join("\n")).toContain("Installing Probe 389");
+	});
+
+	test("unattended installs nothing, even when the ask would say yes", async () => {
+		const marker = join(dir("spawn-389-"), "installed");
+		const lines: string[] = [];
+		const ok = await ensureInstalled(preset(`touch "${marker}"`), (line) => lines.push(line), {
+			unattended: true,
+			ask: async () => true,
+		});
+		expect(ok).toBe(false);
+		expect(existsSync(marker)).toBe(false);
+		expect(lines.join("\n")).toContain("Install it yourself with");
+	});
+
+	test("no gate at all installs nothing", async () => {
+		const marker = join(dir("spawn-389-"), "installed");
+		const ok = await ensureInstalled(preset(`touch "${marker}"`));
+		expect(ok).toBe(false);
+		expect(existsSync(marker)).toBe(false);
 	});
 });

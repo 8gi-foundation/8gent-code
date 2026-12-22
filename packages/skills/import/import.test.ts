@@ -196,14 +196,17 @@ describe("consent then ingest", () => {
 			opened.every((p) => !/\.env|settings\.json|credentials|auth\.json|\.claude\.json$/.test(p)),
 		).toBe(true);
 		const deploy = fs.readFileSync(
-			path.join(importedRoot(home), "claude", "skills", "deploy", "SKILL.md"),
+			path.join(importedRoot(home), "agents", "skills", "deploy", "SKILL.md"),
 			"utf-8",
 		);
-		expect(deploy).toContain("source-tool: claude");
-		expect(deploy).toContain(`source-path: ${path.join(home, ".claude/skills/Deploy/SKILL.md")}`);
+		// The shared AGENTS.md convention wins the same-named skill, because no
+		// harness wins by who made it. Both .claude and .agents carry a "Deploy".
+		expect(deploy).toContain("source-tool: agents");
+		expect(deploy).toContain(`source-path: ${path.join(home, ".agents/skills/Deploy/SKILL.md")}`);
+		expect(deploy).toContain("agents copy");
 		expect(deploy).toContain("imported-at: 2026-10-25T13:00:00.000Z");
 		expect(deploy).not.toContain("needs-edit");
-		expect(fs.existsSync(path.join(importedRoot(home), "agents", "skills", "deploy"))).toBe(false);
+		expect(fs.existsSync(path.join(importedRoot(home), "claude", "skills", "deploy"))).toBe(false);
 		expect(r.deduped.map((d) => d.name)).toEqual(["Deploy"]);
 		expect(r.coreWon.map((c) => c.name)).toEqual(["CreateSkill"]);
 		expect(fs.existsSync(path.join(importedRoot(home), "claude", "skills", "createskill"))).toBe(
@@ -240,7 +243,7 @@ describe("consent then ingest", () => {
 		await m.loadSkills();
 		expect(m.getSkill("legacy")).toBeUndefined();
 		expect(m.getUnavailable().find((u) => u.name === "legacy")?.reason).toContain("$PAI_DIR");
-		expect(m.getSkill("deploy")?.filePath).toContain(path.join(".8gent", "imported", "claude"));
+		expect(m.getSkill("deploy")?.filePath).toContain(path.join(".8gent", "imported", "agents"));
 	});
 });
 

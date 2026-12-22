@@ -372,6 +372,16 @@
         "typescript": "^5.3.0",
       },
     },
+    "packages/registry": {
+      "name": "@8gent/registry",
+      "version": "0.18.0",
+      "dependencies": {
+        "better-sqlite3": "^12.8.0",
+      },
+      "devDependencies": {
+        "typescript": "^5.3.0",
+      },
+    },
     "packages/reporting": {
       "name": "@8gent/reporting",
       "version": "0.18.0",
@@ -482,6 +492,8 @@
     "@8gent/proxy": ["@8gent/proxy@workspace:apps/proxy"],
 
     "@8gent/qdrant-client": ["@8gent/qdrant-client@workspace:packages/qdrant-client"],
+
+    "@8gent/registry": ["@8gent/registry@workspace:packages/registry"],
 
     "@8gent/reporting": ["@8gent/reporting@workspace:packages/reporting"],
 

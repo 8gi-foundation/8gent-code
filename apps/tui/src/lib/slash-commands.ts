@@ -42,6 +42,7 @@ export type SlashCommand =
 	| "compact"
 	| "stack"
 	| "context"
+	| "diff"
 	| "update"
 	| "judge"
 	| "bring-it-home"
@@ -409,8 +410,8 @@ export const BUILT_IN_SLASH_COMMANDS: BuiltInSlashCommandDef[] = [
 	{
 		name: "history",
 		aliases: ["hist"],
-		description: "Browse all past sessions",
-		usage: "/history",
+		description: "Browse past sessions, or search them (local only)",
+		usage: "/history [search <words>|open <id>]",
 	},
 	{
 		name: "continue",
@@ -454,6 +455,12 @@ export const BUILT_IN_SLASH_COMMANDS: BuiltInSlashCommandDef[] = [
 		aliases: ["ctx"],
 		description: "Show what fills the context window, by kind",
 		usage: "/context",
+	},
+	{
+		name: "diff",
+		aliases: [],
+		description: "Show the file changes made in this session",
+		usage: "/diff",
 	},
 	{
 		name: "stack",

@@ -28,15 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.3
-
+          fetch-depth: 1
+      - name: Fetch the base ref (shallow)
+        # The gate reads three files from the BASE ref with `git archive`. A
+        # full-history checkout downloads the whole repository to read three
+        # files; fetching the one ref it needs, shallowly, is the same shape
+        # GitHub is rebuilding for agents - per-branch agreement.
+        run: git fetch --no-tags --depth 1 origin "$BASE_REF"
       # The probe runs each row under bash and zsh; the runner has no zsh by default.
       - name: Install zsh
         run: sudo apt-get install -y --no-install-recommends zsh
