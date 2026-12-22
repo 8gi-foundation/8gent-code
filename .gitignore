@@ -141,3 +141,7 @@ packaging/linux/staged-8gent
 
 # Failure ledger (#3420), written only with EIGHT_FAILURE_LEDGER=1
 benchmarks/autoresearch/failure-ledger.jsonl
+
+# The corpus of long histories is the seat's own session transcripts.
+# It is measured on this box and never committed.
+records/conversations.jsonl

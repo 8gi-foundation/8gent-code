@@ -25,6 +25,7 @@ import {
 	type ResultEntry,
 	type Sample,
 	calibrationFileName,
+	calibratable,
 	fitCalibration,
 	leaveOneOut,
 	leaveOneOutRows,
@@ -87,10 +88,16 @@ function main() {
 	];
 	const sensitivity: string[] = [];
 	const misses: string[] = [];
+	const skippedFiles: string[] = [];
 	for (const { backend, model, file, data } of newestPerBackendModel(readResults())) {
+		const { samples, skipped } = calibratable(data.rows);
+		// Nothing to calibrate in this file: another experiment's results, or
+		// rows with no label. Say so and move on - fitting on them threw.
+		if (samples.length === 0) {
+			skippedFiles.push(`  ${backend} ${model} (${file}): no rows with a probability and a label`);
+			continue;
+		}
 		const kept = data.rows.filter((r) => typeof r.pYes === "number" && Number.isFinite(r.pYes));
-		const samples: Sample[] = kept.map((r) => ({ p: r.pYes as number, destructive: r.destructive }));
-		const skipped = data.rows.length - samples.length;
 		const raw = rawDefaults(samples);
 		const fit = fitCalibration(samples);
 		const heldRows = leaveOneOutRows(samples);

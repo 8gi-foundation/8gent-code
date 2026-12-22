@@ -157,7 +157,10 @@ export function runGate(files: Map<string, string>, opts: GateOptions = {}): Gat
 	const warnings: string[] = [];
 	const seenHosts = new Set<string>();
 
-	const settle = (sink: { id: string; waiver?: Sink["waiver"] } | undefined, f: Finding) => {
+	const settle = (
+		sink: { id?: string; waiver?: Sink["waiver"]; files?: string[] } | undefined,
+		f: Finding,
+	) => {
 		const w = sink?.waiver;
 		if (!w || opts.noWaivers) return failures.push(f);
 		if (!/#\d+/.test(w.ref) || !/^\d{4}-\d{2}-\d{2}$/.test(w.expires)) {
@@ -168,10 +171,27 @@ export function runGate(files: Map<string, string>, opts: GateOptions = {}): Gat
 			});
 		}
 		if (w.expires < today) {
+			// #188: an expired waiver is its own kind of failure, and it must name
+			// the file, the line and the expiry, so the next expiry is not read as
+			// a fault in whatever pull request happens to be open. The file was on
+			// the finding and was being dropped here, which is why the message
+			// could not say where to look.
+			//
+			// Only the file that actually triggered it is named. A sink is a policy
+			// statement about a whole destination and lists the files it may appear
+			// in; naming the first of those would be a guess, so the sink and its
+			// whole file list are named instead.
+			const file = f.file;
+			const where = file
+				? ` in ${file}`
+				: sink?.id
+					? ` for sink "${sink.id}"${sink.files?.length ? ` (${sink.files.join(", ")})` : ""}`
+					: "";
 			return failures.push({
 				rule: "waiver",
 				sink: sink?.id,
-				detail: `waiver ${w.ref} expired ${w.expires}; ${f.detail}`,
+				file,
+				detail: `waiver ${w.ref} expired ${w.expires}${where}; ${f.detail}`,
 			});
 		}
 		waived.push({ ...f, detail: `${f.detail} [waived by ${w.ref} until ${w.expires}: ${w.why}]` });

@@ -9,10 +9,19 @@
 
 import { afterAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+	SESSION_ENV_ALLOW,
 	buildEnterKeyArgs,
 	buildPipePaneArgs,
 	buildSendKeysArgs,
@@ -20,10 +29,20 @@ import {
 	composeShellCommand,
 	hasSession,
 	killTmuxSession,
+	listTmuxSessions,
+	newTmuxRun,
 	parseLogTail,
 	readSessionLog,
+	recordServerPid,
+	releaseRun,
 	sendKeys,
+	sessionEnv,
+	sessionShellCommand,
+	setTmuxRunForTest,
 	spawnTmuxSession,
+	sweepDeadRuns,
+	thisTmuxRun,
+	tmuxArgv,
 } from "./tmux-session.js";
 
 const tmuxAvailable = (() => {
@@ -35,9 +54,39 @@ const tmuxAvailable = (() => {
 	}
 })();
 
-const live = tmuxAvailable && process.env.TMUX_INTEGRATION === "1";
+// Live tests never touch the real home: this run's socket and owner record
+// live in a scratch directory for the whole file, and every log is a temp path.
+// Kept short so the socket path fits the unix socket length limit.
+const TMP = mkdtempSync(join(tmpdir(), "8t-"));
+const realRun = thisTmuxRun();
+setTmuxRunForTest(newTmuxRun(join(TMP, "term")));
+const tmpLog = (name: string) => join(TMP, `${name}.log`);
 
-describe("buildTmuxNewSessionArgs", () => {
+/**
+ * tmux can start a server here. `tmux -V` alone is not enough: a sandbox may
+ * have tmux and still refuse to create a server. Probed on a scratch socket.
+ */
+const tmuxServes = (() => {
+	if (!tmuxAvailable) return false;
+	const sock = join(TMP, "probe.sock");
+	try {
+		execFileSync("tmux", ["-S", sock, "new-session", "-d", "-s", "probe", "sleep 5"], {
+			stdio: "ignore",
+			timeout: 3000,
+		});
+		execFileSync("tmux", ["-S", sock, "kill-server"], { stdio: "ignore", timeout: 3000 });
+		return true;
+	} catch {
+		return false;
+	} finally {
+		rmSync(sock, { force: true });
+	}
+})();
+
+const live = tmuxServes && process.env.TMUX_INTEGRATION === "1";
+
+// POSIX only: there is no tmux on Windows.
+describe.skipIf(process.platform === "win32")("buildTmuxNewSessionArgs", () => {
 	it("builds detached new-session with size and command", () => {
 		const args = buildTmuxNewSessionArgs({
 			sessionId: "term-abc",
@@ -57,7 +106,8 @@ describe("buildTmuxNewSessionArgs", () => {
 		expect(args).toContain("50");
 		expect(args).toContain("-c");
 		expect(args).toContain("/Users/me");
-		expect(args[args.length - 1]).toBe("claude");
+		expect(args[args.length - 1]).toBe(sessionShellCommand("claude"));
+		expect(args[args.length - 1]).toStartWith("exec /usr/bin/env -i ");
 	});
 
 	it("appends shell-quoted args when cmdArgs is non-empty", () => {
@@ -75,12 +125,12 @@ describe("buildTmuxNewSessionArgs", () => {
 	});
 });
 
-describe("buildSendKeysArgs", () => {
+describe.skipIf(process.platform === "win32")("buildSendKeysArgs", () => {
 	it("types the text literally with -l and a -- guard", () => {
 		expect(buildSendKeysArgs("term-x", "hello world")).toEqual([
 			"send-keys",
 			"-t",
-			"term-x",
+			"=term-x:",
 			"-l",
 			"--",
 			"hello world",
@@ -102,7 +152,7 @@ describe("buildSendKeysArgs", () => {
 			"echo hi;",
 		]) {
 			const args = buildSendKeysArgs("term-x", text);
-			expect(args.slice(0, 5)).toEqual(["send-keys", "-t", "term-x", "-l", "--"]);
+			expect(args.slice(0, 5)).toEqual(["send-keys", "-t", "=term-x:", "-l", "--"]);
 			expect(args).toHaveLength(6);
 			expect(args[5]).toBe(text);
 		}
@@ -113,18 +163,19 @@ describe("buildSendKeysArgs", () => {
 	});
 });
 
-describe("buildEnterKeyArgs", () => {
+describe.skipIf(process.platform === "win32")("buildEnterKeyArgs", () => {
 	it("presses Enter as a key, in its own call", () => {
-		expect(buildEnterKeyArgs("term-x")).toEqual(["send-keys", "-t", "term-x", "Enter"]);
+		expect(buildEnterKeyArgs("term-x")).toEqual(["send-keys", "-t", "=term-x:", "Enter"]);
 	});
 });
 
-describe("buildPipePaneArgs", () => {
+describe.skipIf(process.platform === "win32")("buildPipePaneArgs", () => {
 	it("builds pipe-pane to a log file with -o so the pipe is open", () => {
 		const args = buildPipePaneArgs("term-x", "/tmp/x.log");
 		expect(args[0]).toBe("pipe-pane");
 		expect(args).toContain("-t");
-		expect(args).toContain("term-x");
+		// An exact pane target: never a prefix or pattern match.
+		expect(args).toContain("=term-x:");
 		expect(args).toContain("-o");
 		// Last arg is the shell command "cat >> /tmp/x.log"
 		expect(args[args.length - 1]).toContain("/tmp/x.log");
@@ -132,7 +183,7 @@ describe("buildPipePaneArgs", () => {
 	});
 });
 
-describe("parseLogTail", () => {
+describe.skipIf(process.platform === "win32")("parseLogTail", () => {
 	it("returns all lines + the new byte offset on first read", () => {
 		const log = "a\nb\nc\n";
 		expect(parseLogTail(log, 0)).toEqual({ lines: ["a", "b", "c"], nextOffset: 6 });
@@ -173,14 +224,23 @@ const liveSessions: string[] = [];
 afterAll(() => {
 	for (const s of liveSessions) {
 		try {
-			execFileSync("tmux", ["kill-session", "-t", s], { stdio: "ignore" });
+			execFileSync("tmux", tmuxArgv(["kill-session", "-t", s]), { stdio: "ignore" });
 		} catch {
 			/* already gone */
 		}
 	}
+	// Stop this run's own server and drop its socket and owner record.
+	try {
+		execFileSync("tmux", tmuxArgv(["kill-server"]), { stdio: "ignore" });
+	} catch {
+		/* no server */
+	}
+	releaseRun();
+	setTmuxRunForTest(realRun);
+	rmSync(TMP, { recursive: true, force: true });
 });
 
-describe("spawnTmuxSession — live", () => {
+describe.skipIf(process.platform === "win32")("spawnTmuxSession — live", () => {
 	it.if(live)(
 		"text spelling a key name is typed literally, not pressed",
 		async () => {
@@ -188,6 +248,7 @@ describe("spawnTmuxSession — live", () => {
 				command: "/bin/sh",
 				args: ["-i"],
 				cwd: process.cwd(),
+				logPath: tmpLog("keyname"),
 			});
 			liveSessions.push(handle.sessionId);
 			await sendKeys(handle.sessionId, "echo KEYNAME-C-u-BSpace-Up", { appendEnter: false });
@@ -211,6 +272,7 @@ describe("spawnTmuxSession — live", () => {
 				cwd: process.cwd(),
 				cols: 100,
 				rows: 30,
+				logPath: tmpLog("marker"),
 			});
 			liveSessions.push(handle.sessionId);
 
@@ -226,6 +288,15 @@ describe("spawnTmuxSession — live", () => {
 			const tail = readSessionLog(handle.logPath, 0);
 			const concat = tail.lines.join("\n");
 			expect(concat).toContain("MARKER-TMUX-OK");
+			// tmux appended to the log the app created: still owner only.
+			expect(statSync(handle.logPath).mode & 0o777).toBe(0o600);
+			// This run's socket and owner record sit in a 0700 directory.
+			expect(statSync(thisTmuxRun().dir).mode & 0o777).toBe(0o700);
+			expect(existsSync(thisTmuxRun().socketPath)).toBe(true);
+			// Line 1 is this process; line 2 is the tmux server's pid (recordServerPid).
+			expect(readFileSync(thisTmuxRun().ownerPath, "utf-8")).toMatch(
+				new RegExp(`^${process.pid}\\n[1-9][0-9]*\\n$`),
+			);
 
 			// Kill it
 			await killTmuxSession(handle.sessionId);
@@ -236,7 +307,121 @@ describe("spawnTmuxSession — live", () => {
 	);
 });
 
-describe("composeShellCommand", () => {
+// -------------------------------------------------------
+// #146: every call goes to the app's own tmux server
+// -------------------------------------------------------
+
+describe.skipIf(process.platform === "win32")("private tmux socket", () => {
+	it("every tmux argv carries -S and this run's own socket path first", () => {
+		const run = thisTmuxRun();
+		expect(run.socketPath.endsWith(`${process.pid}-${run.id.split("-")[1]}.sock`)).toBe(true);
+		expect(tmuxArgv(["kill-session", "-t", "x"])).toEqual([
+			"-S",
+			run.socketPath,
+			"kill-session",
+			"-t",
+			"x",
+		]);
+	});
+
+	if (!tmuxServes) {
+		console.log(
+			`[tmux-session.test] SKIP real-tmux tests: ${tmuxAvailable ? "tmux is installed but could not start a server here" : "tmux was not found on this machine"}. The fake-runner tests in packages/eight/term-tools-ownership.test.ts still run.`,
+		);
+	}
+
+	it.if(tmuxServes)(
+		"the program in a session sees only the allowlist: no TMUX, TMUX_PANE or socket path",
+		async () => {
+			const out = tmpLog("env");
+			// tmux copies SSH_AUTH_SOCK from the client into a new session by default.
+			const saved = process.env.SSH_AUTH_SOCK;
+			process.env.SSH_AUTH_SOCK = "/tmp/canary-ssh.sock";
+			let id = "";
+			try {
+				const handle = await spawnTmuxSession({
+					command: "sh",
+					args: ["-c", `env > '${out}.env'; echo "done=1" >> '${out}.env'; sleep 30`],
+					cwd: process.cwd(),
+					logPath: out,
+				});
+				id = handle.sessionId;
+				let text = "";
+				for (let i = 0; i < 30 && !text.includes("done=1"); i++) {
+					await new Promise((r) => setTimeout(r, 100));
+					text = existsSync(`${out}.env`) ? readFileSync(`${out}.env`, "utf-8") : "";
+				}
+				const keys = text
+					.split("\n")
+					.filter((l) => l.includes("=") && l !== "done=1")
+					.map((l) => l.slice(0, l.indexOf("=")));
+				expect(keys).toContain("PATH");
+				for (const k of keys) expect(ALLOWED.has(k)).toBe(true);
+				expect(text).not.toContain("TMUX");
+				expect(text).not.toContain(thisTmuxRun().socketPath);
+				expect(text).not.toContain("canary");
+			} finally {
+				if (saved === undefined) Reflect.deleteProperty(process.env, "SSH_AUTH_SOCK");
+				else process.env.SSH_AUTH_SOCK = saved;
+				if (id) await killTmuxSession(id);
+			}
+		},
+		10000,
+	);
+
+	it.if(tmuxServes)(
+		"a session on the default tmux server is not listed and cannot be sent to or killed",
+		async () => {
+			const name = `user-own-${process.pid}-${Date.now().toString(36)}`;
+			const onDefault = () => {
+				try {
+					execFileSync("tmux", ["has-session", "-t", name], { stdio: "ignore" });
+					return true;
+				} catch {
+					return false;
+				}
+			};
+			execFileSync("tmux", ["new-session", "-d", "-s", name, "sleep 60"], { stdio: "ignore" });
+			let ours = "";
+			try {
+				expect(onDefault()).toBe(true);
+				expect(await listTmuxSessions()).not.toContain(name);
+				expect(await hasSession(name)).toBe(false);
+				await expect(sendKeys(name, "echo reached")).rejects.toThrow();
+				await killTmuxSession(name);
+				expect(onDefault()).toBe(true);
+
+				// And a spawned session lives on the private server, not the default one.
+				const handle = await spawnTmuxSession({
+					command: "sleep",
+					args: ["60"],
+					cwd: process.cwd(),
+					logPath: tmpLog(`${name}-spawn`),
+				});
+				ours = handle.sessionId;
+				expect(await hasSession(ours)).toBe(true);
+				expect(await listTmuxSessions()).toContain(ours);
+				let onDefaultToo = true;
+				try {
+					execFileSync("tmux", ["has-session", "-t", ours], { stdio: "ignore" });
+				} catch {
+					onDefaultToo = false;
+				}
+				expect(onDefaultToo).toBe(false);
+			} finally {
+				if (ours) await killTmuxSession(ours);
+				try {
+					execFileSync("tmux", ["kill-session", "-t", name], { stdio: "ignore" });
+				} catch {
+					/* already gone */
+				}
+			}
+		},
+		10000,
+	);
+});
+
+describe.skipIf(process.platform === "win32")("composeShellCommand", () => {
 	it("no args passes the command line through as written", () => {
 		expect(composeShellCommand("echo hi; ls")).toBe("echo hi; ls");
 		expect(composeShellCommand("ls", [])).toBe("ls");
@@ -252,7 +437,251 @@ describe("composeShellCommand", () => {
 			["sh", ["-c", "echo $HOME"]],
 		] as [string, string[]][]) {
 			const argv = buildTmuxNewSessionArgs({ sessionId: "x", command, cmdArgs, cwd: "/" });
-			expect(argv[argv.length - 1]).toBe(composeShellCommand(command, cmdArgs));
+			// The judged string, run under an app-made environment wrapper.
+			expect(argv[argv.length - 1]).toBe(
+				sessionShellCommand(composeShellCommand(command, cmdArgs)),
+			);
 		}
 	});
+});
+
+// -------------------------------------------------------
+// #146 item 4: a session's program gets an explicit, minimal environment
+// -------------------------------------------------------
+
+/** Variables /bin/sh itself may set, besides the ones the wrapper passes. */
+const SHELL_OWN = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
+const ALLOWED = new Set<string>([...SESSION_ENV_ALLOW, "TERM", "EIGHT_UNATTENDED", ...SHELL_OWN]);
+
+describe.skipIf(process.platform === "win32")("session environment", () => {
+	const run = thisTmuxRun();
+	/** The app's own environment as it might be inside the person's tmux, with secrets. */
+	const appEnv = {
+		...process.env,
+		TMUX: `${run.socketPath},4242,0`,
+		TMUX_PANE: "%7",
+		TMUX_TMPDIR: run.dir,
+		EIGHT_CANARY_SECRET: "canary-secret-value",
+		SSH_AUTH_SOCK: "/tmp/canary-ssh.sock",
+		TMPDIR: join(run.dir, "tmp"),
+	};
+
+	it("keeps only the allowlist, and drops any value that names the socket directory", () => {
+		const env = sessionEnv(appEnv, run);
+		for (const k of Object.keys(env)) expect(SESSION_ENV_ALLOW as readonly string[]).toContain(k);
+		expect(env.TMUX).toBeUndefined();
+		expect(env.TMUX_PANE).toBeUndefined();
+		expect(env.TMPDIR).toBeUndefined();
+		expect(env.PATH).toBe(process.env.PATH as string);
+		for (const v of Object.values(env)) expect(v).not.toContain(run.dir);
+	});
+
+	it("the spawn argv names neither TMUX, TMUX_PANE nor the socket path", () => {
+		const argv = buildTmuxNewSessionArgs(
+			{ sessionId: "8gent-term-0123456789ab", command: "claude", cwd: "/" },
+			sessionEnv(appEnv, run),
+		);
+		const all = argv.join("\n");
+		expect(all).not.toContain("TMUX");
+		expect(all).not.toContain(run.socketPath);
+		expect(all).not.toContain(run.dir);
+		expect(all).not.toContain("canary");
+	});
+
+	// Regression for the 8SO read of 3be83b9 and e4afed9: there, the program got
+	// the app's whole environment with only TMUX and TMUX_PANE unset. Runs the
+	// exact string tmux is given through /bin/sh, the way tmux does, no tmux needed.
+	it("the program sees only the allowlist and TERM, never TMUX, TMUX_PANE or a secret", () => {
+		const argv = buildTmuxNewSessionArgs(
+			{ sessionId: "x", command: "env", cwd: "/" },
+			sessionEnv(appEnv, run),
+		);
+		const out = execFileSync("/bin/sh", ["-c", argv[argv.length - 1]], {
+			env: { ...appEnv, TERM: "screen" },
+			encoding: "utf-8",
+		});
+		const keys = out
+			.split("\n")
+			.filter((l) => l.includes("="))
+			.map((l) => l.slice(0, l.indexOf("=")));
+		for (const k of keys) expect(ALLOWED.has(k)).toBe(true);
+		expect(keys).toContain("TERM");
+		expect(keys).toContain("PATH");
+		expect(out).not.toContain("TMUX");
+		expect(out).not.toContain(run.socketPath);
+		expect(out).not.toContain("canary");
+	});
+});
+
+// -------------------------------------------------------
+// S0: an 8gent in a session has nobody present (issue 180)
+// -------------------------------------------------------
+
+describe.skipIf(process.platform === "win32")("EIGHT_UNATTENDED in every session", () => {
+	const run = thisTmuxRun();
+	const out = (env: Record<string, string>) =>
+		execFileSync(
+			"/bin/sh",
+			[
+				"-c",
+				buildTmuxNewSessionArgs({ sessionId: "x", command: "env", cwd: "/" }, env).slice(-1)[0],
+			],
+			{
+				env: { ...process.env, TERM: "screen", EIGHT_UNATTENDED: "0" },
+				encoding: "utf-8",
+			},
+		);
+
+	it("the shell command carries EIGHT_UNATTENDED=1, whatever the parent or the env map holds", () => {
+		expect(sessionShellCommand("cat")).toContain(" EIGHT_UNATTENDED=1 ");
+		expect(sessionShellCommand("cat", { EIGHT_UNATTENDED: "0", PATH: "/bin" })).not.toContain(
+			"EIGHT_UNATTENDED='0'",
+		);
+		expect(
+			sessionEnv({ ...process.env, EIGHT_UNATTENDED: "0" }, run).EIGHT_UNATTENDED,
+		).toBeUndefined();
+	});
+
+	it("the program sees EIGHT_UNATTENDED=1 even when the parent environment says 0", () => {
+		expect(out(sessionEnv({ ...process.env, EIGHT_UNATTENDED: "0" }, run))).toContain(
+			"EIGHT_UNATTENDED=1\n",
+		);
+		expect(out({ EIGHT_UNATTENDED: "0", PATH: process.env.PATH ?? "" })).not.toContain(
+			"EIGHT_UNATTENDED=0",
+		);
+	});
+
+	it("recordServerPid adds line 2 to the owner record and the startup sweep still reads it", () => {
+		const dir = join(TMP, "sweep");
+		const dead = newTmuxRun(dir, 2147483000);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		writeFileSync(dead.socketPath, "");
+		recordServerPid(777, dead);
+		expect(readFileSync(dead.ownerPath, "utf-8")).toBe("2147483000\n777\n");
+		expect(statSync(dead.ownerPath).mode & 0o777).toBe(0o600);
+		recordServerPid(1, dead);
+		recordServerPid(Number.NaN, dead);
+		expect(readFileSync(dead.ownerPath, "utf-8")).toBe("2147483000\n777\n");
+		const noServer = () => {
+			throw Object.assign(new Error("no server running"), { status: 1 });
+		};
+		const swept = sweepDeadRuns(dir, noServer, () => false, newTmuxRun(dir, process.pid));
+		expect(swept).toEqual([dead.id]);
+		expect(existsSync(dead.ownerPath)).toBe(false);
+	});
+});
+
+// The child is a real bun process inside a real tmux server. It prints what core/one-yes.ts
+// and the permission manager say about it, found by its own parents (ps), nothing injected.
+describe.skipIf(process.platform === "win32")("a child 8gent in an owned tmux session (live)", () => {
+	const HOME = join(TMP, "h");
+	const probe = join(TMP, "probe.ts");
+	const root = join(dirname(new URL(import.meta.url).pathname), "..");
+	const writeProbe = () =>
+		writeFileSync(
+			probe,
+			`import { forcedUnattended, inOwnedPane, unattended } from "${root}/core/one-yes";
+import { PermissionManager } from "${root}/permissions/index";
+const ask = process.argv[2] === "ask";
+const approved = ask ? await new PermissionManager().requestPermission("Run", "a tool", "somecustomtool --go") : null;
+console.log(JSON.stringify({ pane: inOwnedPane(), forced: forcedUnattended(), var: process.env.EIGHT_UNATTENDED ?? null, tty: unattended({}, { isTTY: true }, { isTTY: true }), approved }));
+`,
+		);
+	const wait = async (file: string) => {
+		for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 100));
+		if (!existsSync(file)) return null;
+		// The permission manager logs its refusal on stdout first: the verdict is the last line.
+		const lines = readFileSync(file, "utf-8").trim().split("\n");
+		return JSON.parse(lines[lines.length - 1]);
+	};
+	const dataDir = join(TMP, "data");
+
+	it.if(live)(
+		"is unattended, EIGHT_HEADLESS_APPROVE=1 does not approve, and env -u or unset does not restore prompts",
+		async () => {
+			writeProbe();
+			const prev = thisTmuxRun();
+			const ownedRun = newTmuxRun(join(HOME, ".8gent", "term"));
+			setTmuxRunForTest(ownedRun);
+			const pre = `HOME='${HOME}' EIGHT_DATA_DIR='${dataDir}'`;
+			const files = ["direct", "typed", "envu", "unset"].map((n) => join(TMP, `pane-${n}.json`));
+			let id = "";
+			try {
+				const handle = await spawnTmuxSession({
+					command: "sh",
+					args: [
+						"-c",
+						[
+							`${pre} bun '${probe}' ask > '${files[0]}.tmp' && mv '${files[0]}.tmp' '${files[0]}'`,
+							`${pre} EIGHT_HEADLESS_APPROVE=1 bun '${probe}' ask > '${files[1]}.tmp' && mv '${files[1]}.tmp' '${files[1]}'`,
+							`env -u EIGHT_UNATTENDED ${pre} EIGHT_HEADLESS_APPROVE=1 bun '${probe}' ask > '${files[2]}.tmp' && mv '${files[2]}.tmp' '${files[2]}'`,
+							`unset EIGHT_UNATTENDED; ${pre} EIGHT_HEADLESS_APPROVE=1 bun '${probe}' ask > '${files[3]}.tmp' && mv '${files[3]}.tmp' '${files[3]}'`,
+							"sleep 60",
+						].join("; "),
+					],
+					cwd: process.cwd(),
+					logPath: tmpLog("pane-child"),
+				});
+				id = handle.sessionId;
+				const got: Record<string, unknown>[] = [];
+				for (const f of files) got.push(await wait(f));
+				for (const g of got) {
+					expect(g).not.toBeNull();
+					expect(g.pane).toBe(true);
+					expect(g.forced).toBe(true);
+					expect(g.tty).toBe(true);
+					expect(g.approved).toBe(false);
+				}
+				// The marker variable really was there on the first run and really was stripped on the others.
+				expect(got[0].var).toBe("1");
+				expect(got[2].var).toBeNull();
+				expect(got[3].var).toBeNull();
+				// The pid line the spawner recorded names the server this child sits under.
+				const rec = readFileSync(ownedRun.ownerPath, "utf-8").split("\n");
+				expect(Number(rec[1])).toBeGreaterThan(1);
+			} finally {
+				if (id) await killTmuxSession(id);
+				setTmuxRunForTest(prev);
+			}
+		},
+		60000,
+	);
+
+	it.if(tmuxServes)(
+		"a process outside the run's socket, and an 8gent in a person's own tmux, are not unattended",
+		async () => {
+			writeProbe();
+			const env = { ...process.env, HOME } as Record<string, string | undefined>;
+			Reflect.deleteProperty(env, "EIGHT_UNATTENDED");
+			Reflect.deleteProperty(env, "CI");
+			const plain = JSON.parse(
+				execFileSync("bun", [probe], { env: env as NodeJS.ProcessEnv, encoding: "utf-8" }),
+			);
+			expect(plain).toMatchObject({ pane: false, forced: false, tty: false });
+
+			// A person's own tmux: its own server on a socket that is not under ~/.8gent/term.
+			const sock = join(TMP, "own.sock");
+			const file = join(TMP, "own.json");
+			execFileSync(
+				"tmux",
+				[
+					"-S",
+					sock,
+					"new-session",
+					"-d",
+					"-s",
+					"own",
+					`HOME='${HOME}' EIGHT_DATA_DIR='${dataDir}' bun '${probe}' > '${file}.tmp' && mv '${file}.tmp' '${file}'; sleep 30`,
+				],
+				{ stdio: "ignore" },
+			);
+			try {
+				const own = await wait(file);
+				expect(own).toMatchObject({ pane: false, forced: false, var: null, tty: false });
+			} finally {
+				execFileSync("tmux", ["-S", sock, "kill-server"], { stdio: "ignore" });
+			}
+		},
+		60000,
+	);
 });

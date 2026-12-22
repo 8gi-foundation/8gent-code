@@ -4,6 +4,8 @@ For a phone running Termux, either in Termux itself or inside a proot distro (ka
 
 ## What applies where
 
+The npm package `@8gi-foundation/8gent-code` is withdrawn; the npm-by-name commands below are historical and must not be used.
+
 - **Termux proper** (the Termux shell, `PREFIX` under `com.termux`): 8gent loads its `termux-exec` support automatically. The launcher turns it on when the platform is `android` or `PREFIX` contains `/com.termux/` (`bin/termux-exec.js:20-22`).
 - **Inside a proot** (kali, arch): this is plain Linux on arm64. The `termux-exec` support stays off, which is correct. Install and update as on any Linux box.
 - **Node 22.5 or newer is required** (`bin/node-version.js:3`, `node:sqlite`). Kali's `apt` has shipped Node 20, so check first.
@@ -38,13 +40,7 @@ Voice input stays on the phone. Ctrl+R (or `/voice record`) starts recording wit
    bash /tmp/nodesource.sh && apt-get install -y nodejs
    ```
 
-3. If you changed Node in step 2, or `8gent` was not found, install 8gent directly:
-
-   ```bash
-   npm install -g @8gi-foundation/8gent-code@0.20.13 --force
-   ```
-
-   Otherwise run `8gent update`.
+3. If you changed Node in step 2, or `8gent` was not found: the npm package is withdrawn, so use a published release tarball or a source checkout; if `8gent` is already installed, run `8gent update`.
 
 4. Confirm the version: `8gent --version`
 5. Start it: `8gent`, then type `/help`.
@@ -63,13 +59,7 @@ Voice input stays on the phone. Ctrl+R (or `/voice record`) starts recording wit
    pacman -Syu --noconfirm nodejs npm
    ```
 
-3. If you changed Node in step 2, or `8gent` was not found, install 8gent directly:
-
-   ```bash
-   npm install -g @8gi-foundation/8gent-code@0.20.13 --force
-   ```
-
-   Otherwise run `8gent update`.
+3. If you changed Node in step 2, or `8gent` was not found: the npm package is withdrawn, so use a published release tarball or a source checkout; if `8gent` is already installed, run `8gent update`.
 
 4. Confirm the version: `8gent --version`
 5. Start it: `8gent`, then type `/help`.
@@ -78,4 +68,4 @@ Voice input stays on the phone. Ctrl+R (or `/voice record`) starts recording wit
 
 If the program 8gent starts is killed by a signal (SIGILL inside a proot is one example), 8gent prints the signal and exits 1. Run `EIGHT_RUNTIME=node 8gent` to skip Bun and use the Node build. Add `export EIGHT_RUNTIME=node` to `~/.bashrc` to keep it.
 
-The pinned version above is the release current on 22 Oct 2026. Newer ones are listed on the [releases page](https://github.com/8gi-foundation/8gent-code/releases); once 8gent is installed, `8gent update` fetches the newest.
+Newer releases are listed on the [releases page](https://github.com/8gi-foundation/8gent-code/releases); once 8gent is installed, `8gent update` fetches the newest.

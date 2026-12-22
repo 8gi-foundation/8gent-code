@@ -293,6 +293,7 @@ import {
 } from "./lib/compaction-view.js";
 import { runConsultCommand } from "./lib/consult-command.js";
 import { classifyContext, formatContextReport } from "./lib/context-view.js";
+import { SessionChanges } from "./lib/session-changes.js";
 import {
 	type ContextWindow,
 	UNKNOWN_WINDOW,
@@ -311,7 +312,7 @@ import { showStepsWhileWorking } from "./lib/folded-trace.js";
 import {
 	formatSessionTime,
 	formatTokens,
-	hudTokens,
+	hudContextTokens,
 	msUntilSessionTimeChanges,
 } from "./lib/format.js";
 import { openInHerdrPane } from "./lib/herdr-open.js";
@@ -330,6 +331,8 @@ import {
 	replyPlan,
 	settlePlan,
 } from "./lib/plan-state.js";
+import { buildResumeCommand } from "./lib/program-resume-command.js";
+import { createProgramResumeReporter } from "./lib/program-resume.js";
 import {
 	createProgramStatusEmitter,
 	deriveProgramState,
@@ -385,6 +388,7 @@ import {
 	isAndroidEnv,
 } from "./lib/slash-commands.js";
 import { getSkillSummary, getSlashRegistry } from "./lib/slash-registry.js";
+import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { effectiveWindow, loadOverrides, saveOverride } from "./lib/tab-context-window.js";
 import { approvalTab, nextUnread } from "./lib/tab-lamps.js";
 import { resolveTabWindow } from "./lib/tab-window-resolve.js";
@@ -539,6 +543,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as pathMod from "node:path";
 import { bootTrace } from "./lib/boot-trace.js";
+import {
+	HISTORY_USAGE,
+	forgetTrashedSession,
+	formatHits,
+	parseHistoryArgs,
+	runHistorySearch,
+	withHistoryIndex,
+} from "./lib/history-search.js";
 import { createFallbackNoticeGate } from "./lib/fallback-notice-once.js";
 import {
 	type CliTabPin,
@@ -1134,6 +1146,8 @@ export function App({
 	// Core state
 	// Per-tab message storage (tab-aware logic wired after workspaceTabs hook below)
 	const tabMessagesRef = useRef<Map<string, Message[]>>(new Map());
+	// Files each tab's turns changed, for the inline diff and /diff.
+	const sessionChangesRef = useRef<Map<string, SessionChanges>>(new Map());
 	// Stable goal-loop client (one per app instance). Uses the in-process
 	// transport so /goal works without a separately-running daemon. When
 	// a real WebSocket transport ships, swap the constructor here.
@@ -1580,6 +1594,30 @@ export function App({
 	/** One no per session: after it, /dj play stops asking and shows the command as before. */
 	const djInstallDeclinedRef = useRef(false);
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+	// OSC 7577: tell the terminal how to bring this session back. The command is
+	// read at report time, so a session switch replaces the old command, and the
+	// flags the session was started with are repeated as typed - a terminal must
+	// not be able to resume a session with more access than it had.
+	const programResumeReporter = React.useMemo(
+		() =>
+			createProgramResumeReporter({
+				token: programResumeToken,
+				command: () => {
+					const argv = buildResumeCommand({
+						sessionId: activeSessionId ?? undefined,
+						argv: process.argv.slice(2),
+					});
+					if (!argv) return undefined;
+					return { argv, cwd: process.cwd() };
+				},
+				write: (text: string) => process.stdout.write(text),
+			}),
+		[],
+	);
+	React.useEffect(() => {
+		programResumeReporter.report();
+	}, [activeSessionId, programResumeReporter]);
+
 	// State value is read in render or feeds a derived value used in render — useRef would break visible output.
 	// react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers
 	const [historyConversations, setHistoryConversations] = useState<ConversationEntry[]>([]);
@@ -2668,15 +2706,10 @@ export function App({
 			stopBangRuns();
 		};
 	}, [stopBangRuns]);
-	// Per-tab "agent currently running" guard. Replaces the legacy global
-	// boolean - now keyed by tab id so concurrent tabs no longer block each
-	// other on the same flag.
-	const agentRunningTabsRef = useRef<Set<string>>(new Set());
-	const isAgentRunningOnTab = (tabId: string) => agentRunningTabsRef.current.has(tabId);
-	const setAgentRunningOnTab = (tabId: string, val: boolean) => {
-		if (val) agentRunningTabsRef.current.add(tabId);
-		else agentRunningTabsRef.current.delete(tabId);
-	};
+	// Per-tab "a turn is running" guard. It is the same state the status row
+	// shows (usePerTabAgents), so submit routing and the row cannot disagree (#178).
+	const isAgentRunningOnTab = perTabAgents.isTabRunning;
+	const setAgentRunningOnTab = perTabAgents.setTabProcessing;
 
 	// Multi-agent orchestration
 	const orchestration = useAgentOrchestration();
@@ -3028,6 +3061,8 @@ export function App({
 			// Stop the turn first, then unmount, then a hard exit backstop: a turn
 			// waiting on a slow model must not hold the process open (break 13).
 			quitNow({
+				onQuit: () => programResumeReporter.clear(),
+
 				abortAll: () => {
 					agent?.abort();
 					perTabAgents.abortAll();
@@ -3738,6 +3773,14 @@ export function App({
 	const retriesByTabRef = useRef(new Map<string, number>());
 	const [, setRoutedTick] = useState(0);
 	const getTabAgent = perTabAgents.getAgent;
+	const changesFor = (tabId: string): SessionChanges => {
+		let c = sessionChangesRef.current.get(tabId);
+		if (!c) {
+			c = new SessionChanges(() => getTabAgent(tabId)?.getWorkingDirectory() ?? process.cwd());
+			sessionChangesRef.current.set(tabId, c);
+		}
+		return c;
+	};
 	const buildEventsForTab = useCallback(
 		(tabId: string, tabTitle: string): AgentEventCallbacks => ({
 			onRetry: (event) => {
@@ -3797,6 +3840,11 @@ export function App({
 			},
 			onToolStart: (event: AgentToolStartEvent) => {
 				const isActive = tabId === activeTabId;
+				changesFor(tabId).begin(
+					event.toolCallId,
+					event.toolName,
+					event.args as Record<string, unknown> | undefined,
+				);
 				// update_plan carries the agent's own step statuses: the only
 				// thing that may tick, fail or mark the current plan step.
 				// A step whose box in the project's plan file is still open is
@@ -3936,6 +3984,16 @@ export function App({
 					toolSuccess: !isRealFailure,
 					toolTrail: toTrailEntry(event),
 				});
+				// The change itself, right under the "Edited" row (break: no diff after an edit).
+				const inlineDiff = changesFor(tabId).finish(event.toolCallId, !isRealFailure);
+				if (inlineDiff) {
+					appendToTab(tabId, {
+						id: `tool-diff-${event.toolCallId}`,
+						role: "system" as const,
+						content: inlineDiff,
+						timestamp: new Date(),
+					});
+				}
 			},
 			onStall: ({ silentSeconds, model }) => {
 				// Say which model is quiet, once per quiet spell (break 12).
@@ -4334,6 +4392,15 @@ export function App({
 						built();
 						return;
 					}
+					// The rebuild ends the turn on the old agent: steers it never took go
+					// to the next turn, and the tab is idle until then (#178).
+					const undelivered = _existing.takeQueuedSteers();
+					if (undelivered.length > 0)
+						pendingSteersRef.current.set(_initTabId, [
+							...(pendingSteersRef.current.get(_initTabId) ?? []),
+							...undelivered,
+						]);
+					chatStartedTabsRef.current.delete(_initTabId);
 					perTabAgents.removeTabAgent(_initTabId);
 				}
 
@@ -4592,6 +4659,7 @@ export function App({
 											`  ${m.ocrSpecialized ? "[OCR]" : "[VIS]"} ${m.displayName} ${m.free ? "(free)" : ""}`,
 									)
 									.join("\n")
+							// local-first-gate: optin /vision status names a model the person can pull; nothing is installed here
 							: "  None found locally. Try: ollama pull qwen2.5-vl"
 					}\n\nCommands:\n  /vision model <name>   Set default vision model\n  /vision ocr <name>     Set OCR model (or "auto")\n  /vision on|off         Enable/disable vision\n  /vision pull           Show recommended models to pull`,
 				);
@@ -4621,12 +4689,15 @@ export function App({
 				addSystemMessage("Vision set to cloud (OpenRouter). Includes free models.");
 			} else if (sub === "pull") {
 				const recommended = getRecommendedOCRModels();
+				// local-first-gate: optin /vision pull lists the models a person can pull; the person asked for the list and nothing is installed here
+				const GENERAL_VISION_PULLS = `\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`;
 				addSystemMessage(
 					`Recommended vision/OCR models to pull:\n\n${recommended
+						// local-first-gate: optin as above
 						.map((m: any) => `  ollama pull ${m.model}  ${m.description} (${m.size})`)
 						.join(
 							"\n",
-						)}\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`,
+						)}${GENERAL_VISION_PULLS}`,
 				);
 			} else {
 				addSystemMessage(
@@ -5326,6 +5397,9 @@ export function App({
 								setMessages((prev) => settleSetupTranscript(prev));
 							}
 						}
+					} else {
+						// Not in setup: say so, so the command is never a silent no-op.
+						addSystemMessage("Nothing to skip. Setup is not running.");
 					}
 					break;
 
@@ -5558,6 +5632,31 @@ export function App({
 
 				case "history": {
 					historyPickDaemonRef.current = false;
+					const hist = parseHistoryArgs(args);
+					if (hist.kind === "usage") {
+						addSystemMessage(HISTORY_USAGE);
+						break;
+					}
+					if (hist.kind === "open") {
+						const target = sessionMgr.resume(hist.id);
+						if (!target) addSystemMessage(`Session "${hist.id}" not found. /history search finds them.`);
+						else openStoredSession(target.id);
+						break;
+					}
+					if (hist.kind === "search") {
+						try {
+							// Same local memory file as the agent's global store; nothing leaves the device.
+							addSystemMessage(
+								formatHits(
+									hist.query,
+									withHistoryIndex((db) => runHistorySearch(db, sessionMgr, hist.query)),
+								),
+							);
+						} catch (err) {
+							addSystemMessage(`History search failed: ${err instanceof Error ? err.message : String(err)}`);
+						}
+						break;
+					}
 					// Show local session history screen
 					const localSessions = sessionMgr.list(50);
 					if (localSessions.length === 0) {
@@ -5738,6 +5837,11 @@ export function App({
 							},
 						),
 					);
+					break;
+
+				case "diff":
+					// The session's file changes against where each file started. Local, read-only.
+					addSystemMessage(changesFor(activeTabId).report());
 					break;
 
 				case "stack":
@@ -6135,12 +6239,13 @@ export function App({
 
 				case "spawn": {
 					// /spawn <preset> [install] — open a chat tab whose backing brain is an external CLI.
-					// If the binary is not on $PATH, kick off the auto-install recipe before spawning.
+					// A missing binary is never installed on its own: the person is asked first and the
+					// answer defaults to No (#389). `/spawn <id> install` is the person saying yes.
 					const presetId = (args[0] || "").toLowerCase().trim();
 					const subCommand = (args[1] || "").toLowerCase().trim();
 					if (!presetId) {
 						addSystemMessage(
-							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (auto-installs if missing)\n         /spawn hermes install   (force re-install)`,
+							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (asks before installing if missing)\n         /spawn hermes install   (force re-install)`,
 						);
 						break;
 					}
@@ -6163,20 +6268,31 @@ export function App({
 							);
 							break;
 						}
-						addSystemMessage(
-							`Installing ${preset.label} via \`${preset.install.command}\`. This may take 30-90 seconds...`,
+						const ok = await ensureInstalled(
+							preset,
+							(line, source) => {
+								if (source === "info") {
+									addSystemMessage(`[install] ${line}`);
+								}
+								// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
+								// We only surface the summary lines via `source: "info"`.
+							},
+							{
+								// `/spawn <id> install` typed by the person is the yes (#389).
+								preApproved: force,
+								unattended: refuseIfUnattended("spawn-install"),
+								ask: (question) => {
+									const { promise, resolve } = Promise.withResolvers<boolean>();
+									// Enter is No, and so is anything but y or yes.
+									djInstallDefaultRef.current = false;
+									djInstallAnswerRef.current = resolve;
+									addSystemMessage(question);
+									return promise;
+								},
+							},
 						);
-						const ok = await ensureInstalled(preset, (line, source) => {
-							if (source === "info") {
-								addSystemMessage(`[install] ${line}`);
-							}
-							// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
-							// We only surface the summary lines via `source: "info"`.
-						});
 						if (!ok) {
-							addSystemMessage(
-								`Install of ${preset.label} did not complete. ${preset.install.notes ?? ""}`.trim(),
-							);
+							// ensureInstalled already said why: declined, unattended, or a failed install.
 							break;
 						}
 						addSystemMessage(
@@ -8339,6 +8455,7 @@ export function App({
 					role: "system" as const,
 					content:
 						"[No model available] No Ollama models detected.\n" +
+						// local-first-gate: fallback a notice telling the person what to run; nothing is installed by it
 						"Pull a model first: ollama pull qwen3:14b\n" +
 						"Or switch provider with /provider",
 					timestamp: new Date(),
@@ -8831,6 +8948,11 @@ export function App({
 						}}
 						onDelete={(id) => {
 							if (trashSession(id)) {
+								try {
+									forgetTrashedSession(id);
+								} catch {
+									// the next /history search prunes it from the index anyway
+								}
 								if (id === activeSessionId) setActiveSessionId(null);
 								addSystemMessage(`Session ${id} moved to the sessions trash folder.`);
 							}
@@ -9215,7 +9337,7 @@ export function App({
 	// is held in useState (line 686) so the value is captured once at
 	// mount and never persisted across restarts.
 	const sessionTime = formatSessionTime(Date.now() - startTime.getTime());
-	const tokenStr = hudTokens(totalTokens);
+	const tokenStr = hudContextTokens(contextUsed);
 	const micOn =
 		Boolean(voice?.isAvailable) && (voice?.state === "recording" || voiceChat?.isActive);
 	const isApprovalPending = approvalPending !== null;

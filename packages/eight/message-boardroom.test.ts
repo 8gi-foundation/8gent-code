@@ -32,7 +32,12 @@ beforeEach(() => {
 });
 const ctx = (over = {}) => ({ session: "s1", task: "fix\nthe  thing", ...over });
 
-describe("message_boardroom", () => {
+// POSIX only: file modes 0600 have no meaning on Windows.
+
+// POSIX only: file modes 0600 have no meaning on Windows.
+
+// POSIX only: file modes 0600 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("message_boardroom", () => {
 	test("appends one JSON line with ts, id, session, task, text, needs_reply", async () => {
 		const out = await messageBoardroom({ text: "  which port?  " }, ctx());
 		expect(out).toContain("Sent to the boardroom");
