@@ -1110,7 +1110,10 @@ applySettingsToEnv();
 // Main App
 // ============================================
 
-/** The footer line after Ctrl+U: what was copied, in lines, and plainly when it was not. */
+/**
+ * The footer line after Ctrl+U: what was copied, in lines, and plainly when it was not.
+ * Every line fits 38 columns, so a 40-column pane shows it whole, warning and reason included.
+ */
 function copyLastNotice(
 	text: string | null,
 	sent: { osc52: boolean; native: string | null },
@@ -1119,9 +1122,8 @@ function copyLastNotice(
 	const n = text.split("\n").length;
 	const size = `${n} line${n === 1 ? "" : "s"}`;
 	if (sent.native) return `Copied the last message (${size})`;
-	if (sent.osc52)
-		return `Sent ${size} to the terminal clipboard. If nothing pastes, this terminal blocks it`;
-	return `Not copied: ${size} is too long for the terminal clipboard`;
+	if (sent.osc52) return `Copied ${size} (terminal may block)`;
+	return `Not copied: ${size}, too long`;
 }
 
 // Splitting this component changes prop surface and file structure; tracked separately from the lint sweep.

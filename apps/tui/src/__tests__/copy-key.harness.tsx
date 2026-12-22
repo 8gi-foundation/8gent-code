@@ -8,7 +8,8 @@ const REPLY = process.env.FAKE_REPLY ?? "";
 const FIRST = process.env.FAKE_FIRST ?? "";
 
 async function main() {
-	const app = await bootApp(160, 60);
+	const cols = Number(process.env.COPY_COLS ?? "160");
+	const app = await bootApp(cols, 60);
 	let m = app.mark();
 	app.feed("\x15");
 	await waitFor(() => app.since(m).includes("Nothing to copy yet"), "Ctrl+U with no answer");
@@ -22,12 +23,15 @@ async function main() {
 	const rawFrom = app.raw().length;
 	m = app.mark();
 	app.feed("\x15");
-	await waitFor(() => /(Sent|Not copied)/.test(app.since(m)), "Ctrl+U reply", 20000);
+	const said = /(Copied \d+ lines? \(terminal may block\)|Not copied: \d+ lines?, too long)/;
+	await waitFor(() => /(Copied|Not copied)/.test(app.since(m)), "Ctrl+U reply", 20000);
+	await waitFor(() => app.frame().some((r) => said.test(r)), "Ctrl+U line on screen", 20000);
 	app.emit({
 		phase: "copied",
-		line: app
-			.since(m)
-			.match(/(Sent \d+ lines? to the terminal clipboard|Not copied: \d+ lines? is too long)/)?.[0],
+		line: app.since(m).match(said)?.[0],
+		// The drawn row that holds the line, so a test can check it is whole at this width.
+		row: app.frame().find((r) => said.test(r)),
+		cols,
 		raw: app.raw().slice(rawFrom),
 		replyLength: REPLY.length,
 	});
