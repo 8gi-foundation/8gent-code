@@ -205,7 +205,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(agentsHaveNews(p.agents) ? 2 + p.agents.length : 0) +
 		(bodyHasNews(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -313,6 +313,16 @@ const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }
 export function bodyHasNews(bodyParts: BodyPartsRow | undefined): bodyParts is BodyPartsRow {
 	if (!bodyParts) return false;
 	return BODY_PART_LABELS.some(({ key }) => bodyParts[key] !== "idle");
+}
+
+/**
+ * The 8GENTS section is drawn only while an agent is running or blocked. At
+ * rest the pool is a lone idle `main` stand-in, or idle agents waiting on
+ * nothing, and a row that says "idle" tells a person nothing the header does
+ * not. The section returns the moment one agent needs attention.
+ */
+export function agentsHaveNews(agents: ReadonlyArray<AgentRow>): boolean {
+	return agents.some((agent) => agent.state !== "idle");
 }
 
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
@@ -474,15 +484,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{agentsHaveNews(agents) ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyHasNews(bodyParts) ? (
 				<RailSection title="BODY">

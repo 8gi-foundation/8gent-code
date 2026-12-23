@@ -203,6 +203,40 @@ describe("ActivityRail", () => {
 		}
 	});
 
+	describe("8GENTS section says something or is not drawn", () => {
+		const draw = (agents: ActivityRailProps["agents"]) =>
+			renderToString(<ActivityRail {...baseProps} agents={agents} />, { columns: 34 });
+
+		test("the resting stand-in row alone: no 8GENTS heading and no idle row", () => {
+			const out = draw([{ name: "main", state: "idle" }]);
+			expect(out).not.toContain("8GENTS");
+			expect(out).not.toContain("○ main");
+			// The sections either side are still there.
+			expect(out).toContain("PROVIDERS");
+		});
+
+		test("every agent idle: the section leaves the rail", () => {
+			const out = draw([
+				{ name: "Research", state: "idle" },
+				{ name: "Reviewer", state: "idle" },
+			]);
+			expect(out).not.toContain("8GENTS");
+			expect(out).not.toContain("Research");
+		});
+
+		test("an agent running brings the section back with its row", () => {
+			const out = draw([{ name: "Core", state: "active" }]);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("● Core");
+		});
+
+		test("a blocked agent brings the section back", () => {
+			const out = draw([{ name: "Tester", state: "blocked" }]);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("■ Tester");
+		});
+	});
+
 	describe("BODY section says something or is not drawn", () => {
 		const draw = (bodyParts: ActivityRailProps["bodyParts"]) =>
 			renderToString(<ActivityRail {...baseProps} bodyParts={bodyParts} />, { columns: 34 });
