@@ -222,14 +222,16 @@ describe("ActivityRail", () => {
 			expect(out).toContain("BODY");
 			expect(out).toContain("◉ eyes");
 			expect(out).toContain("● hands");
-			expect(out).toContain("● handeyes");
+			expect(out).toContain("● hands + eyes");
+			expect(out).not.toContain("handeyes");
 		});
 
 		test("a part that is off is still shown as off", () => {
+			const labels = { hands: "hands", eyes: "eyes", handeyes: "hands + eyes" } as const;
 			for (const part of ["hands", "eyes", "handeyes"] as const) {
 				const out = draw({ ...ready, [part]: "disabled" });
 				expect(out).toContain("BODY");
-				expect(out).toContain(`○ ${part}`);
+				expect(out).toContain(`○ ${labels[part]}`);
 			}
 		});
 
