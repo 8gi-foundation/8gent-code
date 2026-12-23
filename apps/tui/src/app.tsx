@@ -9451,7 +9451,9 @@ export function App({
 		name: a.name,
 		status: a.status,
 	}));
-	const agentRows = deriveAgents(orchestrationAgents);
+	// No sub-8gent running: no rows, so the rail draws no 8GENTS section (it
+	// used to name the main session as a fake "main" row here).
+	const agentRows = orchestrationAgents.length > 0 ? deriveAgents(orchestrationAgents) : [];
 	// The header's braille 8 lives only on the plain HUD: motion on, the chat
 	// view up, nothing over it. Anything that asks for attention (the palette,
 	// an approval card, setup) gets a still mark. A scrolled chat holds it from
