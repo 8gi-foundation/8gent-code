@@ -15,6 +15,7 @@ import {
 	requestTuiApproval,
 } from "../../../../packages/permissions/tui-approval-channel";
 import { ModelFailover } from "../../../../packages/providers/failover";
+import { ActivityRail } from "../components/ActivityRail";
 import { type GitRunner, computeGitSync, gitView } from "../hooks/useGitSync";
 import {
 	deriveActiveTasks,
@@ -284,8 +285,20 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents returns no rows when no agent runs, never a stand-in named main", () => {
+		expect(deriveAgents([])).toEqual([]);
+	});
+
+	test("the 8GENTS section is absent from the rail when no agent runs", () => {
+		const railFor = (agents: ReadonlyArray<{ name: string; state: "idle" | "active" | "blocked" }>) =>
+			JSON.stringify(
+				ActivityRail({ tasks: [], tools: [], providers: [], agents }),
+			);
+		expect(railFor([])).not.toContain('"8GENTS"');
+		expect(railFor([{ name: "Core", state: "active" }])).toContain('"8GENTS"');
+	});
+
+	test("deriveAgents collapses statuses", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
