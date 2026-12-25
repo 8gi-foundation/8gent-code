@@ -205,7 +205,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(2 + Math.max(1, p.agents.length)) +
 		(bodyHasNews(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -475,13 +475,17 @@ export function ActivityRail({
 			) : null}
 
 			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
+				{agents.length === 0 ? (
+					<NamedRow name="none running" color={t.muted} />
+				) : (
+					agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))
+				)}
 			</RailSection>
 
 			{bodyHasNews(bodyParts) ? (
