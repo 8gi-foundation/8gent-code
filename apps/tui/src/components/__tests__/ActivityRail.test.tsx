@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { Text, renderToString } from "ink";
 import React from "react";
 import { getProviderManager } from "../../../../../packages/providers/index.js";
+import { deriveAgents } from "../../lib/activity-rail-derivation.js";
 import { bodyPartForToolName, detectDefaultBodyPartsState } from "../../hooks/useBodyParts.js";
 import { t } from "../../theme.js";
 import {
@@ -201,6 +202,30 @@ describe("ActivityRail", () => {
 			expect(el.props.overflow).toBeUndefined();
 			expect(el.props.overflowY).toBeUndefined();
 		}
+	});
+
+	describe("8GENTS section lists real agents or is not drawn", () => {
+		const draw = (agents: ActivityRailProps["agents"]) =>
+			renderToString(<ActivityRail {...baseProps} agents={agents} />, { columns: 34 });
+
+		test("no agents wired: no 8GENTS heading and no placeholder row", () => {
+			const out = draw([]);
+			expect(out).not.toContain("8GENTS");
+			expect(out).not.toContain("main");
+			// The sections either side are still there.
+			expect(out).toContain("PROVIDERS");
+		});
+
+		test("real agents: the heading and every row stay", () => {
+			const out = draw(baseProps.agents);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("Core");
+			expect(out).toContain("Tester");
+		});
+
+		test("deriveAgents has no placeholder: an empty orchestration is an empty list", () => {
+			expect(deriveAgents([])).toEqual([]);
+		});
 	});
 
 	describe("BODY section says something or is not drawn", () => {
