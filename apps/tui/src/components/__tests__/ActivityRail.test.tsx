@@ -203,6 +203,26 @@ describe("ActivityRail", () => {
 		}
 	});
 
+	describe("8GENTS section lists real agents or is not drawn", () => {
+		const draw = (agents: ActivityRailProps["agents"]) =>
+			renderToString(<ActivityRail {...baseProps} agents={agents} />, { columns: 34 });
+
+		test("no agent running: no 8GENTS heading and no stand-in row", () => {
+			const out = draw([]);
+			expect(out).not.toContain("8GENTS");
+			// The stand-in name the rail used to draw when the list was empty.
+			expect(out).not.toContain("○ main");
+			// The sections either side are still there.
+			expect(out).toContain("PROVIDERS");
+		});
+
+		test("an agent running: the heading and its row are drawn", () => {
+			const out = draw([{ name: "Core", state: "active" }]);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("Core");
+		});
+	});
+
 	describe("BODY section says something or is not drawn", () => {
 		const draw = (bodyParts: ActivityRailProps["bodyParts"]) =>
 			renderToString(<ActivityRail {...baseProps} bodyParts={bodyParts} />, { columns: 34 });
