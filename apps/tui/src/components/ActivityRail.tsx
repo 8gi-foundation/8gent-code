@@ -205,7 +205,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(agentsHaveNews(p.agents) ? 2 + p.agents.length : 0) +
 		(bodyHasNews(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -304,6 +304,15 @@ const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }
 	{ key: "eyes", label: "eyes" },
 	{ key: "handeyes", label: "handeyes" },
 ];
+
+/**
+ * The 8GENTS section is drawn only when an 8gent has something to say. With
+ * nothing running, deriveAgents reports one idle main, and that row repeats
+ * the session the header and tab already name, so the section leaves the rail.
+ */
+export function agentsHaveNews(agents: ReadonlyArray<AgentRow>): boolean {
+	return agents.some((a) => !(a.name === "main" && a.state === "idle"));
+}
 
 /**
  * The BODY section is drawn only when a part has something to say: it is in
@@ -474,15 +483,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{agentsHaveNews(agents) ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyHasNews(bodyParts) ? (
 				<RailSection title="BODY">
