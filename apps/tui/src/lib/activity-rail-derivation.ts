@@ -171,10 +171,10 @@ export interface OrchestrationAgentSnapshot {
 export function deriveAgents(
 	agents: ReadonlyArray<OrchestrationAgentSnapshot>,
 ): ActivityRailAgentRow[] {
-	if (agents.length === 0) {
-		// No real agents wired - return a quiet idle row instead of stub names.
-		return [{ name: "main", state: "idle" }];
-	}
+	// No agents wired: an empty list. A placeholder row ("main") would be an
+	// agent nobody started, drawn as if it were real. The rail leaves the
+	// 8GENTS section out instead.
+	if (agents.length === 0) return [];
 	return agents.map((a) => {
 		const s = (a.status || "").toLowerCase();
 		let state: ActivityRailAgentRow["state"] = "idle";

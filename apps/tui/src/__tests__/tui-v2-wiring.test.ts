@@ -26,6 +26,7 @@ import {
 	planStepsFromText,
 	queuedToolCount,
 } from "../lib/activity-rail-derivation";
+import { railSpareRows } from "../components/ActivityRail";
 import { turnEndedInError } from "../lib/turn-outcome";
 
 function msg(partial: {
@@ -284,8 +285,8 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents collapses statuses and invents no row when none are wired", () => {
+		expect(deriveAgents([])).toEqual([]);
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
@@ -294,6 +295,16 @@ describe("activity-rail-derivation", () => {
 		expect(rows[0]).toEqual({ name: "Core", state: "active" });
 		expect(rows[1]).toEqual({ name: "Tester", state: "blocked" });
 		expect(rows[2]).toEqual({ name: "Other", state: "idle" });
+	});
+
+	test("the 8GENTS rows are counted as spare only when the section is drawn", () => {
+		const base = { tasks: [], providers: [], memory: undefined, bodyParts: undefined };
+		const none = railSpareRows(40, { ...base, agents: deriveAgents([]) });
+		const one = railSpareRows(40, {
+			...base,
+			agents: deriveAgents([{ id: "1", name: "Core", status: "running" }]),
+		});
+		expect(none - one).toBe(3);
 	});
 
 	test("TASKS reads the plan: the active step with the real done/total bar", () => {
