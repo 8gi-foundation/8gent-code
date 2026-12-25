@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import type { HarnessCapability, HarnessHostContract } from "@8gent/types";
 import { buildContract } from "@8gent/runtime";
+import { DAEMON_GIT_CONFIG, assertDaemonGit, daemonGitEnv, readWorkTree } from "./daemon-git";
 
 const execFileAsync = promisify(execFile);
 
@@ -153,8 +154,12 @@ async function createWorktree(scope: SpawnScope, taskId: string): Promise<Worktr
 	fs.mkdirSync(dir, { recursive: true });
 
 	// SEC-S1: Use execFile (no shell) — argument array prevents injection
-	await execFileAsync("git", ["worktree", "add", wtPath, "-b", branch], {
+	// #93: no hooks, fsmonitor or lazy fetch, no credential. Residual: the checkout still
+	// applies smudge filters that attributes select, so wire spawn() only inside the sandbox.
+	assertDaemonGit();
+	await execFileAsync("git", [...DAEMON_GIT_CONFIG, "worktree", "add", wtPath, "-b", branch], {
 		cwd: scope.projectRoot,
+		env: daemonGitEnv(),
 		timeout: 15_000,
 	});
 
@@ -164,17 +169,21 @@ async function createWorktree(scope: SpawnScope, taskId: string): Promise<Worktr
 async function removeWorktree(scope: SpawnScope, handle: WorktreeHandle): Promise<void> {
 	try {
 		// SEC-S1: No shell — argument arrays only
-		await execFileAsync("git", ["worktree", "remove", handle.path, "--force"], {
-			cwd: scope.projectRoot,
-			timeout: 10_000,
-		});
+		assertDaemonGit();
+		await execFileAsync(
+			"git",
+			[...DAEMON_GIT_CONFIG, "worktree", "remove", handle.path, "--force"],
+			{ cwd: scope.projectRoot, env: daemonGitEnv(), timeout: 10_000 },
+		);
 	} catch {
 		/* best-effort */
 	}
 
 	try {
-		await execFileAsync("git", ["branch", "-D", handle.branch], {
+		assertDaemonGit();
+		await execFileAsync("git", [...DAEMON_GIT_CONFIG, "branch", "-D", handle.branch], {
 			cwd: scope.projectRoot,
+			env: daemonGitEnv(),
 			timeout: 5_000,
 		});
 	} catch {
@@ -184,12 +193,9 @@ async function removeWorktree(scope: SpawnScope, handle: WorktreeHandle): Promis
 
 async function getChangedFiles(wtPath: string): Promise<string[]> {
 	try {
-		// SEC-S1: No shell — argument array
-		const { stdout } = await execFileAsync("git", ["diff", "--name-only", "HEAD"], {
-			cwd: wtPath,
-			timeout: 5_000,
-		});
-		return stdout.trim().split("\n").filter(Boolean);
+		// #93: no diff (it runs clean filters); tracked paths that differ from HEAD.
+		const wt = readWorkTree(wtPath);
+		return wt ? [...new Set([...wt.staged.keys(), ...wt.unstaged.keys()])] : [];
 	} catch {
 		return [];
 	}

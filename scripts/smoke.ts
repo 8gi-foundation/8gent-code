@@ -859,29 +859,33 @@ async function testVisualiserParamsHash(): Promise<SmokeResult> {
 async function testSkillCreator(): Promise<SmokeResult> {
 	return timeIt("skill-creator/round-trip", async () => {
 		_resetSkillCreator();
-		const skillsDir = path.join(import.meta.dir, "..", "packages", "skills");
+		const home = process.env.HOME;
+		const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "smoke-skill-"));
+		process.env.HOME = tmpHome;
 		const name = `smoke-test-${Date.now().toString(36)}`;
-		const created = path.join(skillsDir, name);
 		try {
-			const r1 = createAutoSkill(
+			const r1 = await createAutoSkill(
 				{
 					name,
 					description: "Smoke harness probe — temporary skill, will be removed",
 					body: "# Smoke Test\n\nThis is a temporary smoke-test skill body.\n\nIt should be deleted immediately after creation by the harness.",
 				},
-				{ sessionId: "smoke" },
+				{ sessionId: "smoke", agree: async () => null },
 			);
 			assert(r1.ok === true, `create failed: ${r1.reason}`);
-			assert(fs.existsSync(path.join(created, "SKILL.md")), "SKILL.md missing");
+			assert(
+				fs.existsSync(path.join(tmpHome, ".8gent", "skills", `${name}.md`)),
+				"skill file missing",
+			);
 
 			// Collision check
-			const r2 = createAutoSkill(
+			const r2 = await createAutoSkill(
 				{
 					name,
 					description: "duplicate attempt",
 					body: "# Dup\n\nshould fail with name-collision per skill-creator guard.",
 				},
-				{ sessionId: "smoke" },
+				{ sessionId: "smoke", agree: async () => null },
 			);
 			assert(r2.ok === false, "duplicate should be blocked");
 			assert(r2.reason === "name-collision", `reason=${r2.reason}`);
@@ -891,9 +895,9 @@ async function testSkillCreator(): Promise<SmokeResult> {
 				detail: `created+blocked-dup; cap=${MAX_AUTO_SKILLS_PER_SESSION}`,
 			};
 		} finally {
-			if (fs.existsSync(created)) {
-				fs.rmSync(created, { recursive: true, force: true });
-			}
+			if (home === undefined) Reflect.deleteProperty(process.env, "HOME");
+			else process.env.HOME = home;
+			fs.rmSync(tmpHome, { recursive: true, force: true });
 			_resetSkillCreator();
 		}
 	});
@@ -902,18 +906,18 @@ async function testSkillCreator(): Promise<SmokeResult> {
 async function testSkillCreatorValidation(): Promise<SmokeResult> {
 	return timeIt("skill-creator/validation", async () => {
 		_resetSkillCreator();
-		const r1 = createAutoSkill(
+		const r1 = await createAutoSkill(
 			{ name: "x", description: "short", body: "tiny" },
-			{ sessionId: "smoke" },
+			{ sessionId: "smoke", agree: async () => null },
 		);
 		assert(r1.ok === false, "should reject invalid name");
-		const r2 = createAutoSkill(
+		const r2 = await createAutoSkill(
 			{
 				name: "valid-name",
 				description: "short",
 				body: "x".repeat(50),
 			},
-			{ sessionId: "smoke" },
+			{ sessionId: "smoke", agree: async () => null },
 		);
 		assert(r2.ok === false, "should reject short description");
 		assert(r2.reason === "description-too-short", `got ${r2.reason}`);
@@ -954,7 +958,7 @@ async function testFailoverMarkDown(): Promise<SmokeResult> {
 async function testFailoverAllDown(): Promise<SmokeResult> {
 	return timeIt("failover/all-down", async () => {
 		// Custom chain so we know the last entry deterministically.
-		const fo = new ModelFailover({
+		const chains = {
 			text: {
 				"x:1": {
 					models: [
@@ -965,21 +969,32 @@ async function testFailoverAllDown(): Promise<SmokeResult> {
 				},
 			},
 			computer: {},
-		});
-		fo.markDown("x:1", "ollama");
-		fo.markDown("x:2", "ollama");
-		fo.markDown("hail-mary:free", "openrouter");
-		const r = fo.resolve("x:1");
+		};
+		const allDown = (fo: ModelFailover) => {
+			fo.markDown("x:1", "ollama");
+			fo.markDown("x:2", "ollama");
+			fo.markDown("hail-mary:free", "openrouter");
+			const r = fo.resolve("x:1");
+			assert(
+				fo.drainEvents().some((e) => e.reason === "all-tiers-down"),
+				"all-tiers-down event missing",
+			);
+			return r;
+		};
+		// Local by default (#3710): no EIGHT_ALLOW_HOSTED, so the hosted entry is dropped
+		// and the last resort is the last local entry, never a hosted one.
+		const local = allDown(new ModelFailover(chains, { allow: null, allowHosted: false }));
 		assert(
-			r.model === "hail-mary:free" && r.provider === "openrouter",
-			`got ${r.provider}::${r.model}`,
+			local.model === "x:2" && local.provider === "ollama",
+			`default: got ${local.provider}::${local.model}`,
 		);
-		const events = fo.drainEvents();
+		// Opted in to hosted providers: the hail mary is the chain's last entry.
+		const hosted = allDown(new ModelFailover(chains, { allow: null, allowHosted: true }));
 		assert(
-			events.some((e) => e.reason === "all-tiers-down"),
-			"all-tiers-down event missing",
+			hosted.model === "hail-mary:free" && hosted.provider === "openrouter",
+			`allowHosted: got ${hosted.provider}::${hosted.model}`,
 		);
-		return { ok: true, detail: "hail-mary returned, event recorded" };
+		return { ok: true, detail: "local last resort by default, hail-mary when hosted is allowed" };
 	});
 }
 

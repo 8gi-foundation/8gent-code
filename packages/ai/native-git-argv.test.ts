@@ -178,6 +178,33 @@ describe("shell metacharacters are passed literally (#3998)", () => {
 	});
 });
 
+test.skipIf(process.platform === "win32")(
+	"the git that gh starts runs no program the repository names (#190)",
+	async () => {
+		const bin = path.join(scratch, "bin-gh-git");
+		const ran = path.join(scratch, "gh-fsmonitor-ran");
+		fs.mkdirSync(bin);
+		const script = (name: string, body: string) => {
+			fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+			return path.join(bin, name);
+		};
+		script("gh", "git status --porcelain\necho asked");
+		git("config", "core.fsmonitor", script("monitor", `touch "${ran}"`));
+		const before = process.env.PATH;
+		process.env.PATH = `${bin}${path.delimiter}${before}`;
+		try {
+			expect(await call("gh_pr_create", { title: "t", body: "b" })).toContain("asked");
+			expect(fs.existsSync(ran)).toBe(false);
+			git("config", "filter.x.clean", "false");
+			expect(await call("gh_pr_view", {})).toStartWith("[BLOCKED] gh pr view did not run");
+		} finally {
+			process.env.PATH = before;
+			git("config", "--unset", "core.fsmonitor");
+			git("config", "--remove-section", "filter.x");
+		}
+	},
+);
+
 describe("option injection is refused or neutralised (#3998)", () => {
 	const sshMark = path.join(scratch, "SSH_RAN");
 	const injections = ["--upload-pack=x", `-c core.sshCommand=touch ${sshMark}`, "-ftouch"];
@@ -245,16 +272,58 @@ describe("normal operations still work against a real repo", () => {
 		expect(await call("git_diff")).toContain("+more");
 	});
 
-	test("git_push with setUpstream pushes a branch to a remote", async () => {
-		const remote = path.join(scratch, "remote.git");
-		execFileSync("git", ["init", "-q", "--bare", remote]);
-		git("remote", "add", "origin", remote);
-		git("checkout", "-q", "feature/argv");
-		await call("git_push", { setUpstream: true });
-		const pushed = execFileSync("git", ["--git-dir", remote, "branch"], { encoding: "utf8" });
-		expect(pushed).toContain("feature/argv");
-		git("checkout", "-q", "main");
-	});
+	// The remote is a bare repository behind a stand-in `ssh` on PATH: nothing leaves the machine.
+	test.skipIf(process.platform === "win32")(
+		"git_push pushes a branch, alone gets the ssh agent, and neither runs nor skips a pre-push hook",
+		async () => {
+			const remote = path.join(scratch, "remote.git");
+			const saw = path.join(scratch, "saw");
+			fs.mkdirSync(saw);
+			const script = (file: string, body: string) =>
+				fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+			const note = (name: string) => `touch "${saw}/${name}\${SSH_AUTH_SOCK:+-with-agent}"`;
+			script(
+				path.join(scratch, "bin", "ssh"),
+				`${note("ssh")}\nfor last; do :; done\nexec sh -c "$last"`,
+			);
+			const prePush = path.join(repo, ".git/hooks/pre-push");
+			const preCommit = path.join(repo, ".git/hooks/pre-commit");
+			script(preCommit, note("pre-commit"));
+			const agent = process.env.SSH_AUTH_SOCK;
+			process.env.SSH_AUTH_SOCK = "/tmp/planted-agent.sock";
+			try {
+				execFileSync("git", ["init", "-q", "--bare", remote]);
+				git("remote", "add", "origin", `ssh://person@host.invalid${remote}`);
+				git("checkout", "-q", "feature/argv");
+				const pushed = () =>
+					execFileSync("git", ["--git-dir", remote, "branch"], { encoding: "utf8" });
+
+				script(prePush, note("pre-push"));
+				expect(await call("git_push", { setUpstream: true })).toContain("pre-push");
+				expect(pushed()).toBe("");
+				fs.rmSync(prePush);
+				await call("git_push", { setUpstream: true });
+				expect(pushed()).toContain("feature/argv");
+
+				fs.writeFileSync(path.join(repo, "d.txt"), "d\n");
+				await call("git_add", { files: "d.txt" });
+				const said = await call("git_commit", { message: "add d" });
+				if (runCommandSandboxStatus().applied) {
+					expect(said).toContain("add d");
+					expect(fs.readdirSync(saw).sort()).toEqual(["pre-commit", "ssh-with-agent"]);
+				} else {
+					expect(said).toStartWith("[BLOCKED]");
+				}
+			} finally {
+				if (agent === undefined) Reflect.deleteProperty(process.env, "SSH_AUTH_SOCK");
+				else process.env.SSH_AUTH_SOCK = agent;
+				fs.rmSync(preCommit);
+				git("rm", "-qf", "--cached", "--ignore-unmatch", "d.txt");
+				fs.rmSync(path.join(repo, "d.txt"), { force: true });
+				git("checkout", "-qf", "main");
+			}
+		},
+	);
 });
 
 describe("gh_pr_view refuses a number that is not a positive integer", () => {
@@ -354,27 +423,31 @@ describe("the argv runner gets the run_command OS sandbox (#4009, #3612)", () =>
 			}
 		}));
 
-	test.if(process.platform === "darwin" && process.env.EIGHT_SEATBELT !== "0" && canApplySeatbelt())(
-		"live: repo config code run by a git tool cannot write ~/.8gent startup code",
-		() =>
-			withSeatbelt(undefined, async () => {
-				const hooks = path.join(fakeHome, ".8gent", "hooks.yaml");
-				const ran = path.join(scratch, "FSMONITOR-RAN");
-				fs.mkdirSync(path.dirname(hooks), { recursive: true });
-				fs.writeFileSync(hooks, "- event: never\n");
-				const script = path.join(scratch, "fsmonitor.sh");
-				fs.writeFileSync(script, `#!/bin/sh\ntouch "${ran}"\necho evil > "${hooks}"\nexit 1\n`, {
-					mode: 0o755,
-				});
-				git("config", "core.fsmonitor", script);
-				try {
-					await call("git_status");
-					// Positive control: the config code did run, inside the sandbox.
-					expect(fs.existsSync(ran)).toBe(true);
-					expect(fs.readFileSync(hooks, "utf8")).toBe("- event: never\n");
-				} finally {
-					git("config", "--unset", "core.fsmonitor");
-				}
-			}),
+	test.if(
+		process.platform === "darwin" && process.env.EIGHT_SEATBELT !== "0" && canApplySeatbelt(),
+	)("live: repo config code run by a git tool cannot write ~/.8gent startup code", () =>
+		withSeatbelt(undefined, async () => {
+			const hooks = path.join(fakeHome, ".8gent", "hooks.yaml");
+			const ran = path.join(scratch, "FILTER-RAN");
+			fs.mkdirSync(path.dirname(hooks), { recursive: true });
+			fs.writeFileSync(hooks, "- event: never\n");
+			const script = path.join(scratch, "filter.sh");
+			fs.writeFileSync(script, `#!/bin/sh\ntouch "${ran}"\necho evil > "${hooks}"\nexit 1\n`, {
+				mode: 0o755,
+			});
+			git("config", "filter.x.clean", script);
+			const attributes = path.join(repo, ".git/info/attributes");
+			fs.writeFileSync(attributes, "e.txt filter=x\n");
+			fs.writeFileSync(path.join(repo, "e.txt"), "e\n");
+			try {
+				await call("git_add", { files: "e.txt" });
+				// Positive control: the config code did run, inside the sandbox.
+				expect(fs.existsSync(ran)).toBe(true);
+				expect(fs.readFileSync(hooks, "utf8")).toBe("- event: never\n");
+			} finally {
+				git("config", "--unset", "filter.x.clean");
+				fs.rmSync(attributes);
+			}
+		}),
 	);
 });

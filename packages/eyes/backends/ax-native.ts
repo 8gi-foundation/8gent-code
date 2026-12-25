@@ -24,11 +24,11 @@
  * packages/eyes/native/NOTICE.
  */
 
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { logAccess } from "@8gent/audit";
+import { newModelId } from "../../core/model-id";
 import { AnnotationCache, annotationKey } from "../cache.js";
 import {
 	checkPerceptionRemote,
@@ -164,7 +164,7 @@ export interface AxNativeBackendOpts extends BackendOpts {
 const PLATFORM: Frame["platform"] = "darwin";
 
 function newFrameId(): string {
-	return `frm_${createHash("sha1").update(`${Date.now()}_${Math.random()}`).digest("hex").slice(0, 12)}`;
+	return newModelId("frm_", 12);
 }
 
 function ensureDir(p: string): void {

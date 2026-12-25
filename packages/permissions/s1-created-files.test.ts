@@ -374,7 +374,8 @@ describe("a redirect target that no longer holds the created file is not recorde
 		},
 	);
 
-	test.skipIf(WIN_CMD)(
+	// Runs the real `zip -m`; a host without zip cannot (reported as a skip, never a pass).
+	test.skipIf(WIN_CMD || !Bun.which("zip"))(
 		"an archive command that removes its source escalates, and rm of its output is judged",
 		async () => {
 			userFile();

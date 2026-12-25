@@ -19,6 +19,7 @@ import {
 	ensureSqliteSupportsExtensions,
 	loadSqliteVec,
 } from "./sqlite-vec.js";
+import { SYNCED_NOTE } from "./synced-note.js";
 import { trackStatements } from "./tracked-db.js";
 import {
 	type Entity,
@@ -179,6 +180,9 @@ CREATE INDEX IF NOT EXISTS idx_relationships_target ON relationships(target_id);
 CREATE INDEX IF NOT EXISTS idx_relationships_type ON relationships(type);
 CREATE INDEX IF NOT EXISTS idx_versions_memory ON memory_versions(memory_id, version DESC);
 `;
+
+/** Every recall query carries this unless the caller asked for synced notes (#146). */
+const SYNCED_OUT = ` AND m.source != '${SYNCED_NOTE}'`;
 
 // ── MemoryStore ───────────────────────────────────────────────────────
 
@@ -855,6 +859,7 @@ export class MemoryStore {
     `;
 		const params: import("bun:sqlite").SQLQueryBindings[] = [ftsQuery];
 
+		if (!options.includeSynced) sql += SYNCED_OUT;
 		if (options.types && options.types.length > 0) {
 			sql += ` AND m.type IN (${options.types.map(() => "?").join(",")})`;
 			params.push(...options.types);
@@ -932,6 +937,7 @@ export class MemoryStore {
 			maxDistance,
 		];
 
+		if (!options.includeSynced) sql += SYNCED_OUT;
 		if (options.types && options.types.length > 0) {
 			sql += ` AND m.type IN (${options.types.map(() => "?").join(",")})`;
 			params.push(...options.types);
@@ -990,6 +996,7 @@ export class MemoryStore {
     `;
 		const params: import("bun:sqlite").SQLQueryBindings[] = [];
 
+		if (!options.includeSynced) sql += SYNCED_OUT;
 		if (options.types && options.types.length > 0) {
 			sql += ` AND m.type IN (${options.types.map(() => "?").join(",")})`;
 			params.push(...options.types);

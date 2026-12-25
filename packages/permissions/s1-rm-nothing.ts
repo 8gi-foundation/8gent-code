@@ -91,6 +91,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { GIT_READ_CONFIG, GIT_READ_ENV, gitReadIncomplete } from "../core/git-read";
 import { promptControlText } from "../decide/guard";
 import { decideRules } from "../decide/rules";
 import { validatePath } from "./path-guard";
@@ -256,13 +257,14 @@ function absentInTemp(p: string): boolean {
  */
 function noneTracked(root: string, rels: string[]): boolean {
 	if (rels.length === 0) return true;
-	const r = spawnSync("git", ["-C", root, "ls-files", "-z", "--", ...rels], {
+	const r = spawnSync("git", [...GIT_READ_CONFIG, "-C", root, "ls-files", "-z", "--", ...rels], {
 		encoding: "utf8",
 		timeout: 5_000,
 		stdio: ["ignore", "pipe", "pipe"],
+		env: { ...process.env, ...GIT_READ_ENV },
 	});
 	if (r.error) return false;
-	if (r.status === 0) return r.stdout.length === 0;
+	if (r.status === 0) return r.stdout.length === 0 && !gitReadIncomplete(r.stderr);
 	return r.status === 128 && /not a git repository/i.test(r.stderr ?? "");
 }
 

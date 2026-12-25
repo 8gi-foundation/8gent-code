@@ -59,7 +59,10 @@ describe("batch", () => {
 			const out = await ex.execute("batch", {
 				calls: [
 					{ tool: "read_file", args: { path: "a.txt" } },
-					{ tool, args: { path: "z.txt", content: "x", command: "touch z.txt", url: "https://x.test" } },
+					{
+						tool,
+						args: { path: "z.txt", content: "x", command: "touch z.txt", url: "https://x.test" },
+					},
 				],
 			});
 			expect(out).toContain(`batch only runs read-only tools, and ${tool} is not one`);
@@ -136,18 +139,27 @@ describe("inner calls take the agent's item gate", () => {
 		executor: ToolExecutor;
 		turnProvider?: { name: string; model: string; apiKey?: string };
 		recentFilePaths: string[];
-		sessionWriter: { writeToolCall: (row: { toolCallId: string; name: string }, ...r: unknown[]) => void };
+		sessionWriter: {
+			writeToolCall: (row: { toolCallId: string; name: string }, ...r: unknown[]) => void;
+		};
 	};
 	const mk = async (root: string, runtime = "ollama") => {
 		const { Agent } = await import("./agent");
-		return new Agent({ model: "x/y", runtime, workingDirectory: root } as never) as unknown as AgentInternals;
+		return new Agent({
+			model: "x/y",
+			runtime,
+			workingDirectory: root,
+		} as never) as unknown as AgentInternals;
 	};
 
 	test("a mode's deniedTools entry blocks that tool inside a batch; the others still run", async () => {
 		const root = project();
 		const data = fs.mkdtempSync(path.join(os.tmpdir(), "batch-modes-"));
 		made.push(data);
-		fs.writeFileSync(path.join(data, "modes.yaml"), "modes:\n  nolist:\n    deniedTools: [list_files]\n");
+		fs.writeFileSync(
+			path.join(data, "modes.yaml"),
+			"modes:\n  nolist:\n    deniedTools: [list_files]\n",
+		);
 		setEnv("EIGHT_DATA_DIR", data);
 		const modes = await import("./modes");
 		modes.resetModeManager();
@@ -171,7 +183,10 @@ describe("inner calls take the agent's item gate", () => {
 		const script = path.join(home, "block.sh").replace(/\\/g, "/");
 		fs.writeFileSync(script, `echo '{"block": true, "reason": "searches are frozen"}'\n`);
 		const hooks = path.join(home, "hooks.yaml");
-		fs.writeFileSync(hooks, `- event: PreToolUse\n  matcher: search_files\n  command: sh ${script}\n`);
+		fs.writeFileSync(
+			hooks,
+			`- event: PreToolUse\n  matcher: search_files\n  command: sh ${script}\n`,
+		);
 		setEnv("EIGHT_HOOKS_YAML", hooks);
 		(await import("../hooks")).resetHookManager();
 		const a = await mk(root);
@@ -186,7 +201,9 @@ describe("inner calls take the agent's item gate", () => {
 		expect(out).not.toContain("b.txt:1");
 	});
 
-	test("a .env read inside a batch on a hosted provider forces the turn local", async () => {
+	// #131: a secrets read on a hosted provider is refused before it runs, as a direct read is
+	// (run-batch.test.ts says the same for run_batch). The force-local path stays for writes.
+	test("a .env read inside a batch on a hosted provider is refused, nothing read", async () => {
 		const root = project();
 		fs.writeFileSync(path.join(root, ".env"), "SECRET_TOKEN=hunter2\n");
 		const a = await mk(root, "openrouter");
@@ -194,10 +211,9 @@ describe("inner calls take the agent's item gate", () => {
 		const out = await a.executor.execute("batch", {
 			calls: [{ tool: "read_file", args: { path: ".env" } }],
 		});
+		expect(out).toContain("Not read: .env looks like a secrets file");
 		expect(out).not.toContain("hunter2");
-		expect(a.recentFilePaths).toContain(".env");
-		expect(a.turnProvider?.name).not.toBe("openrouter");
-		expect(a.turnProvider?.apiKey).toBeUndefined();
+		expect(a.recentFilePaths).not.toContain(".env");
 	});
 
 	test("each inner call writes its own session row", async () => {

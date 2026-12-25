@@ -30,12 +30,14 @@ export interface TimeTravelAgent {
 	listTimeTravelCheckpoints(): CheckpointMeta[];
 	rewindTimeTravel(steps?: number): TimeTravelRestored | null;
 	adoptTimeTravelFork(sourceSessionId: string, checkpointId: string): TimeTravelRestored;
+	/** This session may never read synced notes, so neither may its forks (#148). */
+	neverReadsSyncedNotes(): boolean;
 }
 
 /** The slice of AgentPool the verbs need. */
 export interface TimeTravelPool {
 	hasSession(sessionId: string): boolean;
-	createSession(sessionId: string, channel: string): void;
+	createSession(sessionId: string, channel: string, overrides?: { syncedNotes?: boolean }): void;
 	getAgent(sessionId: string): TimeTravelAgent | null;
 }
 
@@ -95,6 +97,8 @@ export interface TimeTravelDeps {
 	activeSessionId: string | null;
 	/** Channel forked sessions are created on when the message omits one. */
 	channel?: string;
+	/** The gateway's word that this client is the terminal on this computer (#148). Absent: no. */
+	syncedNotes?: boolean;
 	/** Injectable for tests; defaults to the gateway-style `s_` id format. */
 	generateSessionId?: () => string;
 }
@@ -180,7 +184,8 @@ export function handleTimeTravel(msg: TimeTravelInbound, deps: TimeTravelDeps): 
 
 				const newSessionId = (deps.generateSessionId ?? defaultGenerateSessionId)();
 				const channel = msg.channel ?? deps.channel ?? "api";
-				deps.pool.createSession(newSessionId, channel);
+				const notes = deps.syncedNotes === true && !agent.neverReadsSyncedNotes();
+				deps.pool.createSession(newSessionId, channel, notes ? { syncedNotes: true } : undefined);
 				const forkAgent = deps.pool.getAgent(newSessionId);
 				if (!forkAgent) {
 					return {

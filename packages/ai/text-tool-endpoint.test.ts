@@ -123,6 +123,46 @@ describe("buildTextToolCall onUsage (#2805)", () => {
 	});
 });
 
+describe("buildTextToolCall: a session's own key (8gi-ops#95)", () => {
+	const KEY = "rented-model-key-for-tests-0123456789";
+	const seen: Array<{ auth: string | null; redirect: string | undefined }> = [];
+	function capture(reply: () => Response): void {
+		seen.length = 0;
+		globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+			const headers = new Headers(init?.headers);
+			seen.push({ auth: headers.get("authorization"), redirect: init?.redirect });
+			return reply();
+		}) as unknown as typeof fetch;
+	}
+
+	it("sends the key as a bearer and refuses redirects", async () => {
+		capture(() => Response.json({ choices: [{ message: { content: "ok" } }] }));
+		const call = buildTextToolCall({ provider: "lmstudio", model: "m", apiKey: KEY, idleMs: null });
+		expect(await call([{ role: "user", content: "hi" }])).toBe("ok");
+		expect(seen).toEqual([{ auth: `Bearer ${KEY}`, redirect: "error" }]);
+	});
+
+	it("no key: no Authorization header, as before", async () => {
+		capture(() => Response.json({ choices: [{ message: { content: "ok" } }] }));
+		const call = buildTextToolCall({ provider: "lmstudio", model: "m", idleMs: null });
+		await call([{ role: "user", content: "hi" }]);
+		expect(seen).toEqual([{ auth: null, redirect: undefined }]);
+	});
+
+	it("an error body that echoes the key never carries it onward", async () => {
+		capture(() => new Response(`bad key ${KEY}`, { status: 401 }));
+		const call = buildTextToolCall({ provider: "lmstudio", model: "m", apiKey: KEY, idleMs: null });
+		let err = "";
+		try {
+			await call([{ role: "user", content: "hi" }]);
+		} catch (e) {
+			err = String(e instanceof Error ? `${e.message} ${e.stack ?? ""}` : e);
+		}
+		expect(err).toContain("401");
+		expect(err).not.toContain(KEY);
+	});
+});
+
 describe("extractUsage (#2805)", () => {
 	it("returns null for missing or non-object usage", () => {
 		expect(extractUsage(null)).toBeNull();
@@ -1344,4 +1384,40 @@ describe("streamed reply size caps (#3671)", () => {
 		);
 		expect(out.response).toBe("hi there");
 	});
+});
+
+describe("a busy service (429 with Retry-After)", () => {
+	const hi = [{ role: "user" as const, content: "hi" }];
+	const answers = (replies: Response[]) => {
+		let calls = 0;
+		globalThis.fetch = (async () => replies[Math.min(calls++, replies.length - 1)].clone()) as unknown as typeof fetch;
+		return () => calls;
+	};
+	const busy = (after?: string) =>
+		new Response("busy", { status: 429, headers: after ? { "retry-after": after } : {} });
+	const ok = Response.json({ choices: [{ message: { content: "ok" } }] });
+	const ask = (signal?: AbortSignal) =>
+		buildTextToolCall({ provider: "lmstudio", model: "m", idleMs: null, signal })(hi);
+
+	it("waits as long as it is told and asks again", async () => {
+		const calls = answers([busy("0.01"), busy("0.01"), ok]);
+		expect(await ask()).toBe("ok");
+		expect(calls()).toBe(3);
+	});
+
+	it("ends when it is never told how long, told too long, or still busy after five waits", async () => {
+		for (const [reply, times] of [[busy(), 1], [busy("3600"), 1], [busy("0.001"), 6]] as const) {
+			const calls = answers([reply]);
+			await expect(ask()).rejects.toThrow("429");
+			expect(calls()).toBe(times);
+		}
+	});
+
+	it("a stopped turn does not sit out the wait", async () => {
+		answers([busy("50"), ok]);
+		const stop = new AbortController();
+		const asked = ask(stop.signal);
+		setTimeout(() => stop.abort(), 20);
+		await expect(asked).rejects.toThrow();
+	}, 2_000);
 });

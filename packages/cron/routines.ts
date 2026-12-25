@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { eightCliPath, safeBunFlags } from "../core/bun-flags";
 import { resolveHome } from "../core/home";
+import { newModelId } from "../core/model-id";
 import { cronMatches, dueSince } from "./index";
 import {
 	type Ask,
@@ -250,7 +251,7 @@ export class RoutineManager {
 	}): Routine {
 		const now = new Date().toISOString();
 		const routine: Routine = {
-			id: crypto.randomUUID().slice(0, 8),
+			id: newModelId("", 12),
 			name: opts.name,
 			description: opts.description,
 			prompt: opts.prompt,
@@ -289,7 +290,7 @@ export class RoutineManager {
 		if ((await ask(consentLine(opts.name, opts.schedule, spec), false)) !== true) return null;
 		const now = new Date().toISOString();
 		const routine: Routine = {
-			id: crypto.randomUUID().slice(0, 8),
+			id: newModelId("", 12),
 			name: opts.name,
 			description: opts.description,
 			prompt: "scout",

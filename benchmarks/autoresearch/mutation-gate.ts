@@ -35,6 +35,8 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { pruneCandidates } from "../../packages/decide/mutation";
+import type { Decider } from "../../packages/decide/index";
 
 export type Scores = Record<string, number>;
 
@@ -56,6 +58,15 @@ export interface GateResult extends GateDecision {
 	kept: string[];
 	discarded: string[];
 	after: Scores;
+	/**
+	 * What the judge did, if it was asked.
+	 *
+	 * `judged: false` means the judge was not asked - no threshold had been
+	 * measured, or no judge was available - and the batch was tried whole.
+	 * That is a different fact from "the judge dropped them", and a reader of
+	 * this record needs to tell them apart.
+	 */
+	pruned?: { dropped: number; judged: boolean };
 }
 
 export function isGateEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -176,6 +187,18 @@ export async function gateCandidates(opts: {
 	apply: (mutations: string[]) => void;
 	rerun: () => Promise<Scores>;
 	minGain?: number;
+	/**
+	 * A judge that says which candidates are worth trying, and the measured
+	 * threshold above which it says so.
+	 *
+	 * The judge reads a candidate's **text** and never executes it: the
+	 * execution of model-written code stays behind the execution boundary.
+	 * It is advisory - it prunes the batch, and the verdict below still comes
+	 * from the re-run. Without a measured threshold nothing is pruned and the
+	 * batch is exactly what it was.
+	 */
+	decider?: Decider;
+	judgeThreshold?: number;
 }): Promise<GateResult> {
 	const { candidates, accepted, before, split, apply, rerun, minGain } = opts;
 	const none = decide(before, before, split, minGain);
@@ -187,9 +210,21 @@ export async function gateCandidates(opts: {
 			kept: [],
 			discarded: [],
 			after: before,
+			pruned: { dropped: 0, judged: false },
 		};
 	}
-	apply([...accepted, ...candidates]);
+
+	// The judge prunes the batch before anything is applied and before the
+	// re-run, which is the expensive part. A candidate it says will not help
+	// is not tried; the rest are tried together, and the gate's verdict is
+	// still the re-run's.
+	const pruned = await pruneCandidates(candidates, {
+		decider: opts.decider,
+		threshold: opts.judgeThreshold,
+	});
+	const tried = pruned.kept;
+
+	apply([...accepted, ...tried]);
 	let after: Scores;
 	try {
 		after = await rerun();
@@ -202,15 +237,17 @@ export async function gateCandidates(opts: {
 			kept: [],
 			discarded: [...candidates],
 			after: {},
+			pruned: { dropped: pruned.dropped.length, judged: pruned.judged },
 		};
 	}
 	const d = decide(before, after, split, minGain);
 	if (!d.keep) apply(accepted);
 	return {
 		...d,
-		kept: d.keep ? [...candidates] : [],
-		discarded: d.keep ? [] : [...candidates],
+		kept: d.keep ? [...tried] : [],
+		discarded: d.keep ? [...pruned.dropped] : [...candidates],
 		after,
+		pruned: { dropped: pruned.dropped.length, judged: pruned.judged },
 	};
 }
 

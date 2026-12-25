@@ -159,6 +159,8 @@ interface RunningTask {
 	/** Default status message. */
 	status?: StatusRun;
 	originalText: string;
+	/** A voice note's text: a retry keeps it on this computer too (#141). */
+	stayLocal?: boolean;
 	typingTimer?: ReturnType<typeof setInterval>;
 	/** Stack of step ids per tool name - tool:result pops the most recent. */
 	stepStackByTool: Map<string, string[]>;
@@ -224,6 +226,7 @@ export class TelegramBridgeAdapter {
 		text: string,
 		promptPrefix = "",
 		starter: RunStarter = {},
+		stayLocal = false,
 	): Promise<void> {
 		const session = this.sessions.getOrCreate(this.chatId);
 		session.sessionId = this.daemon.getSessionId();
@@ -249,15 +252,15 @@ export class TelegramBridgeAdapter {
 				this.runnerEvents(),
 				{ editThrottleMs: this.editThrottleMs },
 			);
-			this.current = { runner, originalText: text, stepStackByTool: new Map() };
+			this.current = { runner, originalText: text, stayLocal, stepStackByTool: new Map() };
 			this.sessions.linkTask(this.chatId, runner.task.id);
 			await runner.start(taskRunningKeyboard(runner.task.id));
 		} else {
 			const status = await this.startStatus(text, starter);
-			this.current = { status, originalText: text, stepStackByTool: new Map() };
+			this.current = { status, originalText: text, stayLocal, stepStackByTool: new Map() };
 			this.sessions.linkTask(this.chatId, status.id);
 		}
-		this.daemon.sendPrompt(promptPrefix ? `${promptPrefix}\n\n${text}` : text);
+		this.daemon.sendPrompt(promptPrefix ? `${promptPrefix}\n\n${text}` : text, stayLocal);
 	}
 
 	/** Cancel the in-flight task (callback handler). */
@@ -282,9 +285,9 @@ export class TelegramBridgeAdapter {
 	/** Retry the most-recent task (callback handler). */
 	async retryCurrent(): Promise<boolean> {
 		if (!this.current) return false;
-		const text = this.current.originalText;
+		const { originalText: text, stayLocal } = this.current;
 		await this.cancelCurrent("Retrying");
-		await this.handleUserMessage(text);
+		await this.handleUserMessage(text, "", {}, stayLocal);
 		return true;
 	}
 

@@ -6,9 +6,9 @@
  * (the SIGI nothing-committed digest hashes config, hooks, info and refs).
  * Idempotent; silent no-op when `.tmp/` is absent or not inside a git work tree.
  */
-import { spawnSync } from "node:child_process";
 import { lstatSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { daemonGit } from "./harness/daemon-git";
 
 export const SCRATCH_DIR = ".tmp";
 export const SCRATCH_IGNORE_BODY = "*\n";
@@ -22,11 +22,7 @@ export function ensureScratchExcluded(cwd: string): boolean {
 		if (!st || !st.isDirectory()) return false;
 		const file = resolve(dir, ".gitignore");
 		// Read-only probe: rev-parse never writes to .git, unlike status (index refresh).
-		const r = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
-			cwd,
-			encoding: "utf8",
-			timeout: 5000,
-		});
+		const r = daemonGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
 		if (r.status !== 0 || r.stdout.trim() !== "true") return false;
 		// Create-exclusive: an existing file or a dangling symlink gives EEXIST, nothing is followed.
 		writeFileSync(file, SCRATCH_IGNORE_BODY, { flag: "wx" });

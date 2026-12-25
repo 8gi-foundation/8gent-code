@@ -124,14 +124,15 @@ export async function vercelSetEnv(
 		method: "POST",
 		body: JSON.stringify({ key, value, target, type: "encrypted" }),
 	});
-	if (!res.ok) return `Set env failed (${res.status}): ${await res.text()}`;
+	// The answer's own text may repeat the value.
+	if (!res.ok) return `Set env failed (${res.status}).`;
 	const env = (await res.json()) as { key: string; target: string[] };
 	return JSON.stringify({ status: "created", key: env.key, target: env.target }, null, 2);
 }
 
 export async function vercelGetEnv(projectId: string): Promise<string> {
 	const res = await vercelFetch(`/v9/projects/${projectId}/env`);
-	if (!res.ok) return `Get env failed (${res.status}): ${await res.text()}`;
+	if (!res.ok) return `Get env failed (${res.status}).`;
 	const data = (await res.json()) as {
 		envs: Array<{
 			key: string;

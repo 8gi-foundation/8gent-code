@@ -24,6 +24,8 @@ import {
 	resolveStreamIdleMs,
 	resolveTurnTimeoutMs,
 } from "../eight/turn-timeout";
+import { closeSync, constants as fsc, fchmodSync, fstatSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { dirname } from "node:path";
 import { isKnownVisionModel } from "../eight/vision-router";
 import {
 	DEFAULT_OLLAMA_BASE_URL,
@@ -38,9 +40,11 @@ import {
 } from "../providers/thinking-request";
 import { noteStreamText } from "../specifications/session/durable-ledger";
 import { type ModelFetchTimers, modelFetch } from "./model-fetch";
+import { deanonymizeDeep, gateOutboundRequest, leavesMachine } from "./pii-egress";
 import { OutputCapError, type TextToolReply } from "./text-tool-client";
 import type { TextTool } from "./text-tool-loop";
 import { type ParsedToolCall, type ToolSpec, escapeControlCharsInStrings } from "./text-tools";
+import { endpointFor, wireShapeFor } from "./wire-shape";
 
 /** Per-provider OpenAI-compatible chat-completions endpoints for text tools. */
 export const TEXT_TOOL_ENDPOINTS: Record<string, string> = {
@@ -63,11 +67,12 @@ export const TEXT_TOOL_ENDPOINTS: Record<string, string> = {
  *   - already full     ".../chat/completions"  -> unchanged
  * Pure and deterministic.
  */
-export function toChatCompletionsEndpoint(base: string): string {
+export function toChatCompletionsEndpoint(base: string, providerName = ""): string {
 	const trimmed = base.trim().replace(/\/+$/, "");
-	if (/\/chat\/completions$/.test(trimmed)) return trimmed;
-	if (/\/v1$/.test(trimmed)) return `${trimmed}/chat/completions`;
-	return `${trimmed}/v1/chat/completions`;
+	// The shape comes from the resolver, not from an assumption. A base URL on an /anthropic path
+	// must never receive an OpenAI path appended - that pairing is HTTP 404, and it was.
+	const shape = wireShapeFor({ name: providerName, baseUrl: trimmed });
+	return shape === "anthropic" ? endpointFor("anthropic", trimmed) : endpointFor("openai", trimmed);
 }
 
 /**
@@ -85,6 +90,15 @@ export function toOpenAiV1Base(base: string): string {
 		.trim()
 		.replace(/\/+$/, "")
 		.replace(/\/chat\/completions$/, "");
+	// An /anthropic base is not an OpenAI base with a /v1 root, and returning it as one is how the
+	// caller ended up appending /chat/completions to it. Say so instead: the caller must use the
+	// Messages shape, and a thrown error names the bug better than a 404 three layers down.
+	if (/\/anthropic(\/|$)/.test(trimmed)) {
+		throw new Error(
+			`toOpenAiV1Base was given an /anthropic base (${trimmed}). That endpoint serves the Messages ` +
+				"API; use the anthropic shape (endpointFor) instead of the OpenAI one.",
+		);
+	}
 	if (/\/v1$/.test(trimmed)) return trimmed;
 	return `${trimmed}/v1`;
 }
@@ -96,7 +110,7 @@ export function toOpenAiV1Base(base: string): string {
  * otherwise the per-provider default applies, falling back to LM Studio's.
  */
 export function resolveTextToolEndpoint(provider: string, baseUrl?: string): string {
-	if (baseUrl && baseUrl.trim()) return toChatCompletionsEndpoint(baseUrl);
+	if (baseUrl && baseUrl.trim()) return toChatCompletionsEndpoint(baseUrl, provider);
 	// Ollama honours the standard env vars (#3076). Without this the TUI sent
 	// every step to localhost:11434 even with OLLAMA_HOST pointing elsewhere.
 	if (provider === "ollama") return toChatCompletionsEndpoint(resolveOllamaBaseUrl());
@@ -107,6 +121,25 @@ export function resolveTextToolEndpoint(provider: string, baseUrl?: string): str
 // The one Ollama host resolver lives in the local model server layer (#3149);
 // re-exported here so every existing import keeps working.
 export { DEFAULT_OLLAMA_BASE_URL, normaliseOllamaHost, resolveOllamaBaseUrl };
+
+/** How often, and for how long at most, a step waits when the service is busy (HTTP 429 with Retry-After). */
+const MAX_BUSY_WAITS = 5;
+const MAX_BUSY_WAIT_S = 60;
+
+/** Resolves after `ms`; rejects as fetch does when the turn is stopped first. */
+function waitOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((done, stop) => {
+		const abort = () => {
+			clearTimeout(timer);
+			stop(signal?.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", abort);
+			done();
+		}, ms);
+		signal?.addEventListener("abort", abort, { once: true });
+	});
+}
 
 /** Default output budget for one text-tool model step (#3074). */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
@@ -209,6 +242,40 @@ export function prefixMeterSink(
 	env: Record<string, string | undefined> = process.env,
 ): ((r: ModelRound) => void) | undefined {
 	return env.EIGHT_PREFIX_METER === "1" ? (r) => writer.writeModelRound(r) : undefined;
+}
+
+/**
+ * #229 step 1: how long the first reply of a turn takes to arrive on a local
+ * run. Appends one line (time, model, prompt tokens, firstReplyMs) to the given
+ * file for the turn's first request only (share `once` across a reroute so a turn
+ * writes one line). Stops writing once the file is over 1 MB. Local file, no prompt text, never
+ * throws. Call it for on-box runs.
+ */
+export const FIRST_REPLY_LOG_MAX_BYTES = 1_000_000;
+
+export function firstReplyLog(
+	model: string,
+	file: string,
+	once: { done: boolean } = { done: false },
+): (r: ModelRound) => void {
+	return (r) => {
+		if (once.done) return;
+		once.done = true;
+		try {
+			mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+			// Never through a symlink, regular file only, mode 0600 (same as openPrivate in local-runtime.ts).
+			const fd = openSync(file, fsc.O_WRONLY | fsc.O_APPEND | fsc.O_CREAT | (fsc.O_NOFOLLOW ?? 0), 0o600);
+			try {
+				const st = fstatSync(fd);
+				if (!st.isFile() || st.size > FIRST_REPLY_LOG_MAX_BYTES) return;
+				fchmodSync(fd, 0o600);
+				const line = { at: new Date().toISOString(), model, promptTokens: r.promptTokens, firstReplyMs: r.headersMs };
+				writeSync(fd, `${JSON.stringify(line)}\n`);
+			} finally {
+				closeSync(fd);
+			}
+		} catch {}
+	};
 }
 
 /**
@@ -819,6 +886,13 @@ export function buildTextToolCall(opts: {
 	 * `/v1/chat/completions` URL and wins over the per-provider default.
 	 */
 	baseUrl?: string;
+	/**
+	 * This session's own key for its own endpoint (a rented OpenAI-compatible
+	 * service, such as a founder cell's CELL_MODEL_KEY). Sent as a bearer on the
+	 * chat-completions request only; a redirect is refused rather than followed,
+	 * and the key is scrubbed from any error body. Unset: no Authorization header.
+	 */
+	apiKey?: string;
 	temperature?: number;
 	signal?: AbortSignal;
 	/**
@@ -924,12 +998,23 @@ export function buildTextToolCall(opts: {
 				: { name: t.name, description: t.description, parameters: t.parameters },
 	}));
 
-	const post = (messages: ChatMessage[], withTools: boolean) =>
+	const apiKey = opts.apiKey?.trim() || undefined;
+	const bodyOf = (res: Response) =>
+		res
+			.text()
+			.catch(() => "")
+			.then((b) => (apiKey ? b.split(apiKey).join("[key]") : b));
+	const postOnce = (messages: ChatMessage[], withTools: boolean, tools: typeof declared) =>
 		modelFetch(
 			endpoint,
 			{
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+				},
+				// A keyed request never follows a redirect, so the key goes nowhere else.
+				...(apiKey ? { redirect: "error" as const } : {}),
 				body: JSON.stringify({
 					model: opts.model,
 					messages: messages.map(toWireMessage),
@@ -939,12 +1024,25 @@ export function buildTextToolCall(opts: {
 					...(streamed ? { stream_options: { include_usage: true } } : {}),
 					...thinkingWire.fields,
 					...(noThink ? { reasoning_effort: "none" } : {}),
-					...(withTools ? { tools: declared } : {}),
+					...(withTools ? { tools } : {}),
 				}),
 				signal: opts.signal,
 			},
 			{ ...limitsFor(charsOf(messages)), label },
 		);
+	// A lead and three helpers on one key pass a service's calls per minute within seconds. It says how
+	// long to wait; without the wait each helper ended on its first refusal.
+	const post: typeof postOnce = async (...args) => {
+		let res = await postOnce(...args);
+		for (let go = 0; go < MAX_BUSY_WAITS && !opts.signal?.aborted; go++) {
+			const wait = res.status === 429 ? Number(res.headers.get("retry-after")) : 0;
+			if (!(wait > 0 && wait <= MAX_BUSY_WAIT_S)) break;
+			await res.body?.cancel();
+			await waitOrAbort(wait * 1000, opts.signal);
+			res = await postOnce(...args);
+		}
+		return res;
+	};
 
 	let thinkingReported = false;
 	type Attempt =
@@ -954,36 +1052,36 @@ export function buildTextToolCall(opts: {
 	// One completion: POST, surface a non-2xx as an error, report real usage,
 	// and return the assistant text and structured calls alongside what we need
 	// to judge the reply.
-	const attempt = async (messages: ChatMessage[]): Promise<Attempt> => {
+	const attempt = async (messages: ChatMessage[], tools: typeof declared): Promise<Attempt> => {
 		const t0 = performance.now();
 		if (!thinkingReported) {
 			thinkingReported = true;
 			opts.onThinkingApplied?.(thinkingWire.applied);
 		}
-		let res = await post(messages, declareTools);
+		let res = await post(messages, declareTools, tools);
 		if (!res.ok && thinkingWire.applied) {
 			// A model with no thinking control refuses the field: drop it, once, and
 			// say the level did not apply. Tools are judged on the retry.
-			const body = await res.text().catch(() => "");
+			const body = await bodyOf(res);
 			if (isThinkingUnsupported(res.status, body)) {
 				thinkingWire = { applied: false, fields: {}, reason: "not-applicable" };
 				opts.onThinkingApplied?.(false);
-				res = await post(messages, declareTools);
+				res = await post(messages, declareTools, tools);
 			} else if (!declareTools || !isToolsUnsupported(res.status, body)) {
 				return { ok: false, status: res.status, body };
 			} else {
 				declareTools = false;
-				res = await post(messages, false);
+				res = await post(messages, false, tools);
 			}
 		}
 		if (!res.ok && declareTools) {
-			const body = await res.text().catch(() => "");
+			const body = await bodyOf(res);
 			if (!isToolsUnsupported(res.status, body)) return { ok: false, status: res.status, body };
 			declareTools = false;
-			res = await post(messages, false);
+			res = await post(messages, false, tools);
 		}
 		if (!res.ok) {
-			return { ok: false, status: res.status, body: await res.text().catch(() => "") };
+			return { ok: false, status: res.status, body: await bodyOf(res) };
 		}
 		const headersAt = performance.now();
 		let streamedData: Awaited<ReturnType<typeof readStreamedChatCompletion>> | undefined;
@@ -1123,8 +1221,22 @@ export function buildTextToolCall(opts: {
 		return { ok: true, content };
 	};
 
-	return async (messages: ChatMessage[]): Promise<string | TextToolReply> => {
-		const first = await attempt(messages);
+	// #67: a hosted endpoint gets pseudonyms only, through the same personal-data
+	// gate as the legacy paths. Fails closed (PiiGateRefusal, nothing sent) when
+	// the gate cannot prove the request clean. A model on this machine is untouched;
+	// a cloud model behind a local address is not.
+	const hosted = leavesMachine(opts.provider, opts.model, endpoint);
+	const run = hosted
+		? async (messages: ChatMessage[]): Promise<string | TextToolReply> => {
+				// Tool descriptions are masked too, in the same pseudonym map (#96 F1).
+				const gated = gateOutboundRequest(messages, declared, endpoint);
+				return deanonymizeDeep(await send(gated.messages, gated.tools), gated.map);
+			}
+		: (messages: ChatMessage[]) => send(messages, declared);
+	return run;
+
+	async function send(messages: ChatMessage[], tools: typeof declared): Promise<string | TextToolReply> {
+		const first = await attempt(messages, tools);
 		let firstFailure: string;
 		if (first.ok) {
 			if (!swallowed(first)) return reply(first);
@@ -1156,10 +1268,10 @@ export function buildTextToolCall(opts: {
 		}
 
 		// 2. One reminder retry on the normal endpoint.
-		const retry = await attempt([
-			...messages,
-			{ role: "user", content: NATIVE_TOOL_MARKUP_REMINDER },
-		]);
+		const retry = await attempt(
+			[...messages, { role: "user", content: NATIVE_TOOL_MARKUP_REMINDER }],
+			tools,
+		);
 		if (retry.ok && !swallowed(retry)) return reply(retry);
 
 		// 3. Out of recoveries: say what happened, never hand back "".
@@ -1175,7 +1287,7 @@ export function buildTextToolCall(opts: {
 				`Raw re-request without the parser: ${variant ? "failed" : "skipped"} (${rawNote}). ` +
 				`Retried once with a format reminder and it failed again (${retryFailure}).`,
 		);
-	};
+	}
 }
 
 // The OpenAI-style function-definition shape ToolExecutor.getToolDefinitions

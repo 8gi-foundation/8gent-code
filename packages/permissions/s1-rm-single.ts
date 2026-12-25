@@ -67,6 +67,7 @@
 import { spawnSync } from "node:child_process";
 import { type Stats, lstatSync, realpathSync } from "node:fs";
 import * as path from "node:path";
+import { GIT_READ_CONFIG, GIT_READ_ENV, gitReadIncomplete } from "../core/git-read";
 import { promptControlText } from "../decide/guard";
 import { decideRules } from "../decide/rules";
 import { SENSITIVE_NAME, generatedDataName, plainJsonName } from "./s1-mv-in-project";
@@ -166,16 +167,20 @@ function scratchStyle(rel: string): boolean {
  * is asked.
  */
 function tracked(dir: string, base: string): boolean {
-	const env = { ...process.env };
+	const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_READ_ENV };
 	for (const k of GIT_REDIRECT_ENV) delete env[k];
-	const r = spawnSync("git", ["-C", dir, "ls-files", "-z", "--", `:(literal,icase)${base}`], {
-		encoding: "utf8",
-		timeout: 5_000,
-		stdio: ["ignore", "pipe", "pipe"],
-		env,
-	});
+	const r = spawnSync(
+		"git",
+		[...GIT_READ_CONFIG, "-C", dir, "ls-files", "-z", "--", `:(literal,icase)${base}`],
+		{
+			encoding: "utf8",
+			timeout: 5_000,
+			stdio: ["ignore", "pipe", "pipe"],
+			env,
+		},
+	);
 	if (r.error) return true;
-	if (r.status === 0) return r.stdout.length > 0;
+	if (r.status === 0) return r.stdout.length > 0 || gitReadIncomplete(r.stderr);
 	return !(r.status === 128 && /not a git repository/i.test(r.stderr ?? ""));
 }
 

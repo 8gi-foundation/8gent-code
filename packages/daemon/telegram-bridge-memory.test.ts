@@ -43,6 +43,8 @@ async function withBridge(
 			authorizedUserIds: [String(OP)],
 			operatorUserIds: [String(OP)],
 			env,
+			// The daemon answered: a hosted model, in a conversation with no voice note in it.
+			staysHere: async () => false,
 		});
 		// biome-ignore lint/suspicious/noExplicitAny: reaching private state is the point of the test.
 		const b = bridge as any;

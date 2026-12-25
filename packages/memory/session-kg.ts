@@ -11,6 +11,7 @@ import { Database } from "bun:sqlite";
 import * as os from "node:os";
 import * as path from "node:path";
 import { KnowledgeGraph } from "./graph.js";
+import { SYNCED_NOTE } from "./synced-note.js";
 
 // Resolved per call, not at import: a path fixed at import time outlives a
 // test's temp $HOME, and recall then read the operator's real memories (#3222).
@@ -163,6 +164,7 @@ export function recallGlobalMemoriesSync(limit = 30): string {
          FROM memories
          WHERE scope = 'global'
            AND deleted_at IS NULL
+           AND source != '${SYNCED_NOTE}'
          ORDER BY importance DESC, created_at DESC
          LIMIT ${limit}`,
 			)

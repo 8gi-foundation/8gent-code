@@ -11,7 +11,11 @@
 
 import type { Database } from "bun:sqlite";
 
-export type PurgeScope = { userId: string; all?: false } | { all: true; userId?: undefined };
+export type PurgeScope =
+	| { userId: string; all?: false; ids?: undefined }
+	| { all: true; userId?: undefined; ids?: undefined }
+	/** Exactly these memories (`8gent memory sync` erasing the copies it made, #148). */
+	| { ids: string[]; all?: false; userId?: undefined };
 
 export interface PurgeResult {
 	/** Rows removed, per table. */
@@ -71,7 +75,34 @@ const ALL_TABLES = [
 	"memories",
 ];
 
+/** Purge, then rewrite the file so freed pages do not keep the text. */
 export function purgeMemory(db: Database, scope: PurgeScope): PurgeResult {
+	const result = purgeRows(db, scope);
+	rewriteFile(db);
+	return result;
+}
+
+/**
+ * Freed pages still hold the old text until the file is rewritten, and the rewrite itself goes
+ * through the write-ahead log, so the log is emptied before and after. False: another connection
+ * is reading the store, so the old text can still be in the file or the log.
+ */
+export function rewriteFile(db: Database): boolean {
+	const emptyLog = () => {
+		try {
+			const row = db.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number } | null;
+			return row?.busy !== 1;
+		} catch {
+			return false;
+		}
+	};
+	emptyLog();
+	db.exec("VACUUM");
+	return emptyLog();
+}
+
+/** The rows only, in one transaction (it nests in the caller's). Follow with rewriteFile(). */
+export function purgeRows(db: Database, scope: PurgeScope): PurgeResult {
 	const deleted: Record<string, number> = {};
 	const remaining: Record<string, number> = {};
 
@@ -101,11 +132,21 @@ export function purgeMemory(db: Database, scope: PurgeScope): PurgeResult {
 				? count(db, "memories_fts_docsize")
 				: 0;
 		} else {
-			const userId = scope.userId;
-			if (!userId) throw new Error("purge: userId is required");
-			const rows = db
-				.prepare("SELECT id, rowid AS rid FROM memories WHERE json_extract(data, '$.userId') = ?")
-				.all(userId) as Array<{ id: string; rid: number }>;
+			const { userId } = scope;
+			if (!userId && !scope.ids) throw new Error("purge: userId is required");
+			type Found = Array<{ id: string; rid: number }>;
+			const rows = scope.ids
+				? chunks(scope.ids).flatMap(
+						(c) =>
+							db
+								.prepare(`SELECT id, rowid AS rid FROM memories WHERE id IN (${marks(c.length)})`)
+								.all(...c) as Found,
+					)
+				: (db
+						.prepare(
+							"SELECT id, rowid AS rid FROM memories WHERE json_extract(data, '$.userId') = ?",
+						)
+						.all(userId as string) as Found);
 			const ids = rows.map((r) => r.id);
 			const rids = rows.map((r) => r.rid);
 
@@ -121,17 +162,19 @@ export function purgeMemory(db: Database, scope: PurgeScope): PurgeResult {
 					mentioned.add(r.e);
 			}
 			const entityIds: string[] = [];
-			const others = db.prepare(
-				"SELECT COUNT(*) AS c FROM entity_mentions WHERE entity_id = ? AND memory_id NOT IN (SELECT id FROM memories WHERE json_extract(data, '$.userId') = ?)",
-			);
+			const mine = new Set(ids);
+			const mentions = db.prepare("SELECT memory_id AS m FROM entity_mentions WHERE entity_id = ?");
 			for (const e of mentioned) {
-				if ((others.get(e, userId) as { c: number }).c === 0) entityIds.push(e);
+				if ((mentions.all(e) as Array<{ m: string }>).every((r) => mine.has(r.m)))
+					entityIds.push(e);
 			}
-			for (const r of db
-				.prepare(
-					"SELECT id FROM entities WHERE type = 'person' AND (name = ? OR json_extract(metadata, '$.userId') = ?)",
-				)
-				.all(userId, userId) as Array<{ id: string }>) {
+			for (const r of (userId
+				? db
+						.prepare(
+							"SELECT id FROM entities WHERE type = 'person' AND (name = ? OR json_extract(metadata, '$.userId') = ?)",
+						)
+						.all(userId, userId)
+				: []) as Array<{ id: string }>) {
 				if (!entityIds.includes(r.id)) entityIds.push(r.id);
 			}
 
@@ -192,13 +235,5 @@ export function purgeMemory(db: Database, scope: PurgeScope): PurgeResult {
 		}
 	});
 	run();
-
-	// Freed pages still hold the old text until the file is rewritten.
-	try {
-		db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-	} catch {
-		// in-memory and non-WAL databases have no WAL
-	}
-	db.exec("VACUUM");
 	return { deleted, remaining };
 }

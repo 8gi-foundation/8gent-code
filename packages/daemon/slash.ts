@@ -15,6 +15,7 @@ import { BUILT_IN_SLASH_COMMANDS } from "../../apps/tui/src/lib/slash-commands";
 import { DJ, bedsDir } from "../music/dj";
 import { fetchDjAudio } from "../music/dj-fetch";
 import { getJobs } from "./cron";
+import { roamSlash } from "./roam-runtime";
 
 export interface SlashContext {
 	sessionId: string;
@@ -23,6 +24,8 @@ export interface SlashContext {
 	runtime?: string;
 	messageCount?: number;
 	busy?: boolean;
+	/** The caller is a loopback client. Only the gateway sets it; /roam needs it (#143). */
+	local?: boolean;
 }
 
 export interface SlashResult {
@@ -152,6 +155,16 @@ export async function runSlash(
 	const trimmed = line.trim();
 	if (!trimmed.startsWith("/")) return { handled: false };
 	const [head, ...args] = trimmed.slice(1).split(/\s+/);
+	// /roam (#143) controls the phone listener. It is not in the TUI registry: the Mac user
+	// runs it from a loopback tui client, and nothing else (a roam socket cannot send a slash line at all).
+	if (head.toLowerCase() === "roam") {
+		if (opts.classifyOnly)
+			return { handled: true, text: "/roam is a command, not text for a model." };
+		if (ctx.local !== true || ctx.channel !== "tui") {
+			return { handled: true, text: "/roam runs only from the 8gent terminal on this Mac." };
+		}
+		return { handled: true, text: roamSlash(args, ctx) };
+	}
 	const name = resolve(head);
 	// A slash line never reaches the model: an unknown name is answered here.
 	if (!name) return { handled: true, text: `Unknown command /${head.slice(0, 40)}. Type /help.` };

@@ -8,7 +8,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,21 +58,26 @@ describe("quitByName quits the exact running process", () => {
 		if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 	});
 
-	// POSIX only: symlinks /bin/sleep and signals it by name; Windows has neither.
+	// POSIX only: symlinks a binary and signals it by name; Windows has neither.
 	test.skipIf(process.platform === "win32")(
 		"a uniquely named process is found by exact name and receives SIGTERM",
 		async () => {
-			// A symlink to sleep under a unique name: ps reports the unique name, so
-			// the test can only ever signal its own child.
+			// A symlink to this test's own runtime under a unique name: ps reports the
+			// unique name, so the test can only ever signal its own child. Not /bin/sleep:
+			// a multi-call coreutils (Ubuntu 26.04's) refuses to run under another name.
 			const name = `q8t${process.pid}`.slice(0, 15);
 			const bin = join(dir, name);
-			symlinkSync("/bin/sleep", bin);
-			child = spawn(bin, ["30"], { stdio: "ignore" });
+			symlinkSync(process.execPath, bin);
+			child = spawn(bin, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
 			const exited = new Promise<NodeJS.Signals | null>((resolve) =>
 				child?.on("exit", (_code, signal) => resolve(signal)),
 			);
-			// Wait until ps can see it.
-			await new Promise((r) => setTimeout(r, 200));
+			// Wait until ps can see it under its name (a runtime starts slower than sleep).
+			for (let i = 0; i < 50; i++) {
+				const ps = execFileSync("ps", ["-axo", "comm="], { encoding: "utf-8" });
+				if (ps.split("\n").some((l) => l.trim().split("/").pop() === name)) break;
+				await new Promise((r) => setTimeout(r, 100));
+			}
 
 			// A prefix of the name is not a match: exact names only.
 			expect(quitByName(name.slice(0, -1)).ok).toBe(false);

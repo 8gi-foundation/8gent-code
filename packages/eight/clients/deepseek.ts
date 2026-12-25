@@ -64,7 +64,7 @@ export class DeepSeekClient implements LLMClient {
 		// ── PII gate (cloud-egress boundary) ────────────────────────────────
 		// HARD RULE: no PII may reach DeepSeek. Anonymize + verify before send;
 		// de-anonymize the reply. Fail closed to a local model on any failure.
-		const gate = anonymizeOutbound(messages);
+		const gate = anonymizeOutbound(messages, tools);
 		if (!gate.clean) {
 			const local = resolveLocalFallback();
 			if (!local) {
@@ -77,7 +77,7 @@ export class DeepSeekClient implements LLMClient {
 			return local.chat(messages, tools);
 		}
 
-		const response = await this.chatRaw(gate.messages, tools);
+		const response = await this.chatRaw(gate.messages, gate.tools);
 		return deanonymizeResponse(response, gate.map);
 	}
 

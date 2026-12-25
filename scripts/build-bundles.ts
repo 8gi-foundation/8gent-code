@@ -14,6 +14,7 @@
  *
  *   bun scripts/build-bundles.ts          # both bundles
  *   bun scripts/build-bundles.ts --tui    # dist/tui.js only
+ *   bun scripts/build-bundles.ts --out d  # into the folder d instead of dist
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,11 +27,13 @@ const targets = [
 
 // fileURLToPath, not URL.pathname: on Windows the latter yields "/D:/..." which Bun.build rejects.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const at = process.argv.indexOf("--out");
+const outdir = at > 0 ? resolve(process.argv[at + 1] ?? "") : join(root, "dist");
 
 for (const t of targets) {
 	const result = await Bun.build({
 		entrypoints: [join(root, t.entry)],
-		outdir: join(root, "dist"),
+		outdir,
 		naming: `${t.name}.js`,
 		target: "bun",
 		external: t.external,
@@ -41,5 +44,7 @@ for (const t of targets) {
 		process.exit(1);
 	}
 	const size = result.outputs[0]?.size ?? 0;
-	console.log(`[build-bundles] dist/${t.name}.js ${(size / 1024 / 1024).toFixed(2)} MB`);
+	console.log(
+		`[build-bundles] ${join(outdir, `${t.name}.js`)} ${(size / 1024 / 1024).toFixed(2)} MB`,
+	);
 }

@@ -27,12 +27,14 @@ export interface RunSessionStore {
 	/** The most recently active non-empty session whose folder is `cwd`, or null. */
 	latestForCwd(cwd: string): RunSessionSummary | null;
 	/** One session by exact id, with its messages. */
-	load(id: string): (RunSessionSummary & { messages: RunSessionMessage[] }) | null;
+	load(
+		id: string,
+	): (RunSessionSummary & { messages: RunSessionMessage[]; readSyncedNotes?: boolean }) | null;
 	/** Create or overwrite the session `id`. */
 	save(
 		id: string,
 		messages: RunSessionMessage[],
-		meta: { model: string; provider: string; cwd: string },
+		meta: { model: string; provider: string; cwd: string; readSyncedNotes?: boolean },
 	): void;
 }
 

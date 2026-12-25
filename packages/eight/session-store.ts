@@ -23,6 +23,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { redactTypedTextInMessage } from "../computer/desktop-approval";
+import { couldHaveReadSyncedNotes } from "../memory/synced-notes-state";
 
 export const SESSION_FORMAT_VERSION = 1;
 
@@ -71,6 +72,8 @@ export interface SessionHeader {
 	parentSession?: { id: string; entryId: string | null };
 	/** Set by importJSONL: the id and folder the session had where it was exported. */
 	importedFrom?: { id: string; cwd: string };
+	/** The conversation read synced notes (#148). Missing: written before the flag existed. */
+	readSyncedNotes?: boolean;
 }
 
 export interface MessageEntry {
@@ -126,6 +129,7 @@ export interface InfoLine {
 	provider?: string;
 	branch?: string;
 	channel?: string;
+	readSyncedNotes?: boolean;
 }
 
 export interface LeafLine {
@@ -262,6 +266,8 @@ export class SessionStore {
 	 * this length so the new line does not get glued onto the fragment.
 	 */
 	private tornAt: number | null = null;
+	/** When an opened file was last active, until its first write decides what it does not say. */
+	private lastActive: number | undefined;
 
 	private constructor(sessionsDir: string, header: SessionHeader) {
 		this.sessionsDir = sessionsDir;
@@ -283,6 +289,7 @@ export class SessionStore {
 			/** Keep the original creation time (migration, import). */
 			createdAt?: string;
 			importedFrom?: SessionHeader["importedFrom"];
+			readSyncedNotes?: boolean;
 			/** Throw on an existing file instead of reopening it (import). */
 			exclusive?: boolean;
 		} = {},
@@ -304,6 +311,7 @@ export class SessionStore {
 			...(opts.channel ? { channel: opts.channel } : {}),
 			...(opts.parentSession ? { parentSession: opts.parentSession } : {}),
 			...(opts.importedFrom ? { importedFrom: opts.importedFrom } : {}),
+			...(opts.readSyncedNotes !== undefined ? { readSyncedNotes: opts.readSyncedNotes } : {}),
 		};
 		const store = new SessionStore(sessionsDir, header);
 		try {
@@ -339,6 +347,7 @@ export class SessionStore {
 		if (!header || header.type !== "session") throw new Error(`missing session header in ${file}`);
 		const store = new SessionStore(sessionsDir, header);
 		for (const line of lines.slice(1)) store.apply(line);
+		if (store.order.length > 0) store.lastActive = fs.statSync(file).mtimeMs;
 		if (!text.endsWith("\n")) {
 			const cut = text.lastIndexOf("\n") + 1;
 			store.tornAt = Buffer.byteLength(text.slice(0, cut));
@@ -368,6 +377,21 @@ export class SessionStore {
 	/** The surface that owns the session when shared through the daemon. */
 	get channel(): string | undefined {
 		return this.info.channel ?? this._header.channel;
+	}
+	/**
+	 * Did this conversation read synced notes (#148)? A file that does not say, because it is older
+	 * than the flag, counts as "yes" when notes were on this computer while it was active.
+	 */
+	get readSyncedNotes(): boolean {
+		const said = this.info.readSyncedNotes ?? this._header.readSyncedNotes;
+		if (said !== undefined) return this._header.readSyncedNotes === true || said !== false;
+		return this.lastActive !== undefined && couldHaveReadSyncedNotes(this.lastActive);
+	}
+	/** Record it. Once it is true, nothing sets it back. */
+	noteSyncedNotes(read: boolean): void {
+		const said = this.info.readSyncedNotes ?? this._header.readSyncedNotes;
+		const now = read || this.readSyncedNotes;
+		if (said !== now) this.setInfo({ readSyncedNotes: now });
 	}
 	/** The git branch last recorded for this session. */
 	get branchName(): string | undefined {
@@ -444,6 +468,7 @@ export class SessionStore {
 				branch: this._header.branch,
 				channel: this._header.channel,
 				parentSession: { id: this.id, entryId },
+				readSyncedNotes: this.readSyncedNotes,
 			},
 			this.sessionsDir,
 		);
@@ -781,6 +806,7 @@ export class SessionStore {
 			provider: typeof header.provider === "string" ? cleanName(header.provider) : undefined,
 			createdAt: typeof header.createdAt === "string" ? header.createdAt : undefined,
 			importedFrom: { id: originalId ?? "", cwd: cleanName(header.cwd) },
+			readSyncedNotes: importedReadNotes(lines),
 			exclusive: true,
 		};
 		let store: SessionStore;
@@ -830,6 +856,13 @@ export class SessionStore {
 			fs.truncateSync(this.file, this.tornAt);
 			this.tornAt = null;
 		}
+		// The first write moves the file's time, so an older file is decided before it.
+		if (this.lastActive !== undefined) {
+			const read = this.readSyncedNotes;
+			const silent = (this.info.readSyncedNotes ?? this._header.readSyncedNotes) === undefined;
+			this.lastActive = undefined;
+			if (silent) this.setInfo({ readSyncedNotes: read });
+		}
 		writeOwnerOnly(this.file, `${JSON.stringify(line)}\n`, "a");
 		this.apply(line);
 	}
@@ -856,6 +889,8 @@ export class SessionStore {
 				if (typeof line.provider === "string") this.info.provider = line.provider;
 				if (typeof line.branch === "string") this.info.branch = line.branch;
 				if (typeof line.channel === "string") this.info.channel = line.channel;
+				if (line.readSyncedNotes !== undefined)
+					this.info.readSyncedNotes = this.info.readSyncedNotes || line.readSyncedNotes !== false;
 				break;
 			}
 			default:
@@ -863,6 +898,15 @@ export class SessionStore {
 				break;
 		}
 	}
+}
+
+/** What an imported file says about synced notes; silent, or not a plain boolean, is never "no". */
+function importedReadNotes(lines: SessionLine[]): boolean {
+	const said = lines
+		.filter((l) => l.type === "session" || l.type === "session_info")
+		.map((l) => l.readSyncedNotes)
+		.filter((v) => v !== undefined);
+	return said.length > 0 ? said.some((v) => v !== false) : couldHaveReadSyncedNotes();
 }
 
 export const COMPACTION_SUMMARY_PREFIX = "[Context Compaction Summary]";

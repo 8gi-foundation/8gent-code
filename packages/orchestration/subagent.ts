@@ -6,6 +6,7 @@
  */
 
 import { EventEmitter } from "node:events";
+import { newModelId } from "../core/model-id";
 import type { ValidationReport } from "../validation/report";
 import type { Evidence, Step } from "../workflow/plan-validate";
 import { currentProviderPin } from "./provider-pin";
@@ -85,7 +86,6 @@ export interface SubAgentEvent {
 export class SubAgentManager extends EventEmitter {
 	private agents: Map<string, SubAgent> = new Map();
 	private eventLog: SubAgentEvent[] = [];
-	private idCounter = 0;
 	private maxConcurrent = 4;
 	private runningCount = 0;
 	private defaultConfig: SubAgentConfig;
@@ -541,8 +541,7 @@ Output ONLY the JSON array of steps:`;
 	}
 
 	private generateId(): string {
-		this.idCounter++;
-		return `subagent_${Date.now()}_${this.idCounter}`;
+		return newModelId("subagent_");
 	}
 }
 

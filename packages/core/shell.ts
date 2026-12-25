@@ -29,6 +29,7 @@ import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { loadSettings } from "../settings/store";
 import { resolveHome } from "./home";
+import { systemProgram } from "./system-program";
 import { spawnSafe } from "./win-path";
 
 export type ShellKind = "git-bash" | "powershell" | "cmd";
@@ -211,7 +212,10 @@ export type ShellInvocation = {
 	windowsVerbatimArguments: boolean;
 };
 
-/** POSIX shell and the flags that precede the command string, e.g. `["bash", "-lc"]`. */
+/**
+ * POSIX shell and the flags that precede the command string, e.g. `["bash", "-lc"]`. A bare name
+ * is taken from the system's folders, never from PATH, where a command could leave its own (#82).
+ */
 export type PosixShell = readonly [file: string, ...flags: string[]];
 
 export type ShellOptions = {
@@ -246,7 +250,11 @@ export function shellInvocation(command: string, options: ShellOptions = {}): Sh
 		};
 	}
 	const [file, ...flags] = posix;
-	return { file, args: [...flags, command], windowsVerbatimArguments: false };
+	return {
+		file: path.isAbsolute(file) ? file : systemProgram(file),
+		args: [...flags, command],
+		windowsVerbatimArguments: false,
+	};
 }
 
 export type SpawnShellOptions = Omit<SpawnOptions, "detached" | "shell" | "windowsVerbatimArguments"> & {

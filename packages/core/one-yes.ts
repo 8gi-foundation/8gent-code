@@ -16,6 +16,7 @@ import * as fs from "node:fs";
 import { userInfo } from "node:os";
 import * as path from "node:path";
 import { resolveHome } from "./home";
+import { systemProgram } from "./system-program";
 
 type Env = Record<string, string | undefined>;
 
@@ -80,7 +81,7 @@ export type ProcessLookup = (pid: number) => ProcessRow | undefined;
 
 const psLookup: ProcessLookup = (pid) => {
 	try {
-		const r = spawnSync("ps", ["-ww", "-o", "ppid=,command=", "-p", String(pid)], {
+		const r = spawnSync(systemProgram("ps"), ["-ww", "-o", "ppid=,command=", "-p", String(pid)], {
 			encoding: "utf8",
 			timeout: 2000,
 		});

@@ -3,6 +3,7 @@
  *
  *   <dataDir>/daemon.token  the operator token: 64 hex chars, mode 0600, owner only.
  *   <dataDir>/daemon.json   where this daemon listens: { url, pid, dataDir }. No token.
+ *   ~/.8gent/daemons/       the same, for a daemon with another data directory (#219).
  *
  * Both files are read through one check: a regular file (never a symlink), owned
  * by this user, no group or other bits. Anything else is treated as absent, so a
@@ -10,12 +11,13 @@
  * is never logged and never put in a URL.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 export const TOKEN_FILE = "daemon.token";
 export const DISCOVERY_FILE = "daemon.json";
+const DAEMONS_DIR = "daemons";
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
 export interface Discovery {
@@ -133,21 +135,41 @@ export function readDiscovery(dir: string, opts: { requireLive?: boolean } = {})
 	}
 }
 
-/** Live local daemons: `<home>/.8gent/daemon.json`, then `<home>/.8gent/*\/daemon.json`, with their directories. */
+/**
+ * Where a daemon says it listens. Always in its own data directory. A daemon whose data is not in
+ * `<home>/.8gent` also says so in `<home>/.8gent/daemons/`, which nothing 8gent starts can write.
+ */
+function noteDirs(home: string, dataDir: string): string[] {
+	const root = path.join(home, ".8gent");
+	if (path.resolve(dataDir) === path.resolve(root)) return [dataDir];
+	const name = createHash("sha256").update(path.resolve(dataDir)).digest("hex").slice(0, 16);
+	return [dataDir, path.join(root, DAEMONS_DIR, name)];
+}
+
+export function announceDaemon(home: string, d: Discovery): void {
+	for (const dir of noteDirs(home, d.dataDir)) writeDiscovery(dir, d);
+}
+
+export function withdrawDaemon(home: string, dataDir: string): void {
+	for (const dir of noteDirs(home, dataDir)) removeDiscovery(dir);
+}
+
+/**
+ * Live local daemons, with their directories: `<home>/.8gent/daemon.json`, then
+ * `<home>/.8gent/daemons/`. Both are protected. A daemon.json in any other folder there could have
+ * been written by a command or a file tool, so none is read (#219).
+ */
 export function discoverDaemons(home: string): Array<Discovery & { dir: string }> {
 	const root = path.join(home, ".8gent");
-	const dirs = [root];
+	const own = readDiscovery(root);
+	const out = own ? [{ ...own, dir: root }] : [];
+	let names: string[] = [];
 	try {
-		for (const e of fs
-			.readdirSync(root, { withFileTypes: true })
-			.sort((a, b) => a.name.localeCompare(b.name))) {
-			if (e.isDirectory()) dirs.push(path.join(root, e.name));
-		}
+		names = fs.readdirSync(path.join(root, DAEMONS_DIR)).sort();
 	} catch {}
-	const out: Array<Discovery & { dir: string }> = [];
-	for (const dir of dirs) {
-		const d = readDiscovery(dir);
-		if (d) out.push({ ...d, dir });
+	for (const name of names) {
+		const d = readDiscovery(path.join(root, DAEMONS_DIR, name));
+		if (d) out.push({ ...d, dir: d.dataDir });
 	}
 	return out;
 }

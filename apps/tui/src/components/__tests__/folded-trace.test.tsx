@@ -22,6 +22,23 @@ import { MessageList, estimateMessageRowsForTest } from "../message-list.js";
 
 const at = new Date("2026-10-26T12:00:00Z");
 
+/** The refs baseMessageList reads main from. "public" in working clones, "origin" in CI and forks. */
+const MAIN_REFS = ["public/main", "origin/main", "main"];
+/**
+ * Whether this checkout has main's history at all. A tree copied to a build box with a
+ * one-commit repository has none, so "what main drew" cannot be read there: that is a
+ * missing input, reported as a skip. A main ref with no merge-base (a shallow clone)
+ * is not this case and still fails loudly in baseMessageList.
+ */
+const HAS_MAIN = MAIN_REFS.some(
+	(ref) =>
+		spawnSync("git", ["rev-parse", "--verify", "-q", `${ref}^{commit}`], {
+			cwd: dirname(new URL(import.meta.url).pathname),
+			encoding: "utf8",
+		}).status === 0,
+);
+const mainTest = HAS_MAIN ? test : test.skip;
+
 const end = (n: number, entry: ToolTrailEntry): Message => ({
 	id: `tool-end-${n}`,
 	role: "tool",
@@ -128,8 +145,7 @@ async function baseMessageList(): Promise<typeof MessageList> {
 	const sh = (args: string[]) => spawnSync("git", args, { cwd: here, encoding: "utf8" });
 	const top = sh(["rev-parse", "--show-toplevel"]).stdout.trim();
 	let base = "";
-	// "public" is the remote name in this repo's working clones; "origin" in CI and forks.
-	for (const ref of ["public/main", "origin/main", "main"]) {
+	for (const ref of MAIN_REFS) {
 		const r = sh(["merge-base", "HEAD", ref]);
 		if (r.status === 0) {
 			base = r.stdout.trim();
@@ -191,7 +207,7 @@ for (const cols of [100, 40]) {
 			expect(rowsOf(open)).toBe(rowsOf(before) + 1);
 		});
 
-		test("EIGHT_TUI_TRACE=on: row for row what main drew before the PR", async () => {
+		mainTest("EIGHT_TUI_TRACE=on: row for row what main drew before the PR", async () => {
 			const Base = await baseMessageList();
 			const foldTrace = !showStepsWhileWorking({ EIGHT_TUI_TRACE: "on" }, () => ({}) as never);
 			expect(foldTrace).toBe(false);

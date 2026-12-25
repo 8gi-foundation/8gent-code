@@ -36,7 +36,8 @@ function files(o: Record<string, string>): Map<string, string> {
 	return new Map(Object.entries(o));
 }
 
-describe("local-first gate on this repo", () => {
+// POSIX only: it asserts a POSIX path.
+describe.skipIf(process.platform === "win32")("local-first gate on this repo", () => {
 	test("the tree passes: every host is listed and every guard still matches", () => {
 		const r = runGate(shippedFiles(), { today: TODAY });
 		expect(r.failures).toEqual([]);
@@ -267,7 +268,8 @@ describe("Ollama cloud models", () => {
 	});
 });
 
-describe("one install, zero deps", () => {
+// POSIX only: it asserts a POSIX path.
+describe.skipIf(process.platform === "win32")("one install, zero deps", () => {
 	const JUDGE_OFFER =
 		'export const JUDGE_OLLAMA_DOWN_LINE = "Ollama is installed but not running. Start it (ollama serve), then run /judge install.";';
 	const TERMUX_PROMPT =
@@ -398,12 +400,14 @@ describe("one install, zero deps", () => {
 		).toEqual([]);
 	});
 
-	test("on this tree every install-text file is accounted for, and the defaults are known items", () => {
+	test("on this tree every install-text file is accounted for, and none is a default install", () => {
 		const r = runGate(shippedFiles(), { today: TODAY });
 		expect(r.failures).toEqual([]);
-		expect(r.waived.some((w) => w.rule === "default-install")).toBe(true);
+		// 03fa8e63 (10 Nov) took the last default-path install text out (#4915), so no
+		// waiver is needed for one: with waivers ignored, no default install remains.
+		expect(r.waived.filter((w) => w.rule === "default-install")).toEqual([]);
 		const strict = runGate(shippedFiles(), { today: TODAY, noWaivers: true });
-		expect(strict.failures.filter((f) => f.rule === "default-install").length).toBeGreaterThan(0);
+		expect(strict.failures.filter((f) => f.rule === "default-install")).toEqual([]);
 	});
 });
 

@@ -22,7 +22,12 @@ import {
 } from "../ai/harness-profile";
 import { notePlanTask } from "../ai/plan-file";
 import { postMessageAvailable } from "../ai/post-message";
-import { modelSupportsVision, prefixMeterSink, shouldDeclareTools } from "../ai/text-tool-endpoint";
+import {
+	firstReplyLog,
+	modelSupportsVision,
+	prefixMeterSink,
+	shouldDeclareTools,
+} from "../ai/text-tool-endpoint";
 import {
 	emptyReplyNote,
 	emptyReplyStall,
@@ -35,6 +40,7 @@ import { agentTools } from "../ai/tools";
 import { createBudgetDrain, resolveTurnBudgetMs } from "../ai/turn-budget";
 import { ensureIndexed as astEnsureIndexed } from "../ast-index";
 import { loggableToolArgs } from "../computer/desktop-approval";
+import { newModelId } from "../core/model-id";
 import { unattended } from "../core/one-yes";
 import {
 	ExtensionHost,
@@ -56,9 +62,11 @@ import {
 	recallPriorSessionsSync,
 	writeSessionToKG,
 } from "../memory/session-kg.js";
+import { couldHaveReadSyncedNotes } from "../memory/synced-notes-state";
 import {
 	AgentDepthError,
 	currentAgentDepth,
+	currentNotesGate,
 	processAgentDepthRefusal,
 	runAsParentSession,
 } from "../orchestration/index";
@@ -71,9 +79,17 @@ import {
 } from "../orchestration/local-model-detect";
 import { type OrchestratorBus, getOrchestratorBus } from "../orchestration/orchestrator-bus";
 import { pinFromConfig, runWithProviderPin } from "../orchestration/provider-pin";
-import { isInfiniteMode } from "../permissions/index";
-import { effectivePermissionMode, systemOneEnvFor } from "../permissions/permission-mode";
-import { forceLocalModel, privacyGate } from "../permissions/privacy-router";
+import { shownName } from "../core/shown-name";
+import { askHeldCall, heldCallText, staysOnThisComputer } from "../permissions/held-call";
+import { runAsHeldReader } from "../permissions/held-files";
+import { getPermissionManager, isInfiniteMode } from "../permissions/index";
+import {
+	effectivePermissionMode,
+	runWithPermissionHolder,
+	systemOneEnvFor,
+} from "../permissions/permission-mode";
+import { ImportedNotesGate } from "../permissions/imported-notes";
+import { auditPrivacyRefusal, forceLocalModel, privacyGate } from "../permissions/privacy-router";
 import {
 	ReadScope,
 	addReadAllowDir,
@@ -82,6 +98,7 @@ import {
 	runInReadScope,
 	takeBoundaryStop,
 } from "../permissions/read-allow";
+import { desktopLeavesGate, newSendTurn, rentedGate } from "../permissions/send-gate";
 import { startSystemOneWarmup } from "../permissions/system-one-gate";
 import { hasTuiApprovalHandler, requestTuiApproval } from "../permissions/tui-approval-channel";
 import { type ProactivePlanner, getProactivePlanner } from "../planning/proactive-planner";
@@ -93,6 +110,7 @@ import {
 	NoAllowedProviderError,
 	NoCredentialedProviderError,
 } from "../providers/failover";
+import { localProviderEndpoint, modelOnDevice } from "../providers/local-providers";
 import { decideRoute, readPolicyState, recordCall } from "../providers/locality";
 import { callLocalModelWithReroute, resolveToolCapableModel } from "../providers/model-reroute";
 import { extractBranchName, extractCommitHash } from "../reporting";
@@ -224,6 +242,7 @@ import {
 	type RestoredCheckpoint,
 	TimeTravelStore,
 	checkpointEveryFromEnv,
+	checkpointReadNotes,
 } from "./timetravel/checkpoint-store";
 import { ToolLoopDetector, isQuietSuccess } from "./tool-loop-detector";
 import { keepToolOutput } from "./tool-output";
@@ -290,7 +309,7 @@ import {
 // Workflow validation — BMAD plan-validate loop + Kanban tracking
 // (PlanValidateLoop import removed in v0.11.1 — was never used at runtime.)
 import {
-	type BMadTask,
+	type Mad8Task,
 	PROACTIVE_SYSTEM_ADDITION,
 	type Step,
 	classifyTaskSize,
@@ -330,6 +349,8 @@ import { cdPrefixShape } from "../permissions/cd-prefix";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { isShellToolName } from "../permissions/shell-tools";
 import { scrub } from "./secret-scanner";
+import { UsageLedger } from "./usage-ledger";
+import { minimalPrompt } from "./prompts/minimal-prompt";
 
 /** One warning per process for a bad EIGHT_BROWSER_PROFILE (#3622). */
 let browserProfileWarned = false;
@@ -436,6 +457,27 @@ export function withPromptImage(
  * "false" forces it off. Built on the pure needsTextTools gate so the single
  * source of truth for the native-vs-text decision stays in packages/ai.
  */
+/**
+ * The base URL createModel should receive, for the shape this provider actually speaks.
+ *
+ * An /anthropic endpoint is not an OpenAI base: the OpenAI path appends /chat/completions to it and
+ * gets a 404. Rather than silently rewriting someone's endpoint into a different shape, this returns
+ * the base that belongs to the resolved shape and refuses when the two disagree - a named error at
+ * construction beats a 404 three layers down.
+ */
+function openAiBaseForShape(baseUrl: string, providerName: string): string {
+	type WireShape = typeof import("../ai/wire-shape");
+	const { wireShapeFor, mismatchMessage } = require("../ai/wire-shape") as WireShape;
+	const shape = wireShapeFor({ name: providerName, baseUrl });
+	const problem = mismatchMessage({ name: providerName, baseUrl }, shape);
+	if (problem) throw new Error(problem);
+	// createModel speaks the OpenAI-compatible shape only, and Ollama serves that shape at /v1, so
+	// an ollama base gets the /v1 root as an openai one does. Without it every native request with
+	// a session base went to <host>/chat/completions, a path Ollama does not serve (#3261). Only an
+	// anthropic base passes through unchanged: it must not reach createModel with a fabricated /v1.
+	return shape === "anthropic" ? baseUrl.replace(/\/+$/, "") : toOpenAiV1Base(baseUrl);
+}
+
 export function shouldUseTextTools(providerName: string, scoped = false): boolean {
 	// An edit scope (allowedPaths) is enforced only by the text-path executor
 	// (ToolExecutor). The native AI SDK tools share one process-wide context, so
@@ -499,6 +541,21 @@ export class Agent {
 	private lastMeBlock: string | null = null;
 	private hookManager: HookManager;
 	private sessionId: string;
+
+	/**
+	 * What selected this turn's model, for the record.
+	 *
+	 * These are the same values the routing decision used, so the journal cannot claim a model
+	 * the run did not use. Omitted when unknown: a missing field is honest, a guessed one is not.
+	 */
+	private modelIdentity(): { model?: string; provider?: string } {
+		const model = (this.config as { model?: string }).model;
+		const provider = (this.config as { providerPinned?: string }).providerPinned;
+		return {
+			...(typeof model === "string" && model.trim() ? { model } : {}),
+			...(typeof provider === "string" && provider.trim() ? { provider } : {}),
+		};
+	}
 	/** $TMPDIR/8gent-<session id>/ (#4711): created at start, removed in cleanup() and at process exit. */
 	private sessionScratchDir: string | null = null;
 	private scratchNoteSent = false;
@@ -512,6 +569,12 @@ export class Agent {
 	private sessionStartTime: number;
 	private enableReporting = true;
 	private totalCost: number | null = null;
+	/**
+	 * Every model call this run paid for, including ones no message carries (a reviewer, a
+	 * quick answer). The footer claims this number, not the loop's: a total computed from
+	 * the messages alone understates the bill (pi 1.8.0's appendUsage, same defect).
+	 */
+	readonly usage = new UsageLedger();
 	private sessionWriter: SessionWriter;
 	/** Per-session friction counts (#4511); one record is written at cleanup. */
 	private friction = new Friction();
@@ -552,7 +615,7 @@ export class Agent {
 	// the ctor but never invoked (only referenced in a comment). Eager init was
 	// pulling tree-sitter + 3 sub-modules into cold start for nothing.
 	private kanban = getKanbanBoard();
-	private currentBmadTask: BMadTask | null = null;
+	private currentMad8Task: Mad8Task | null = null;
 	private heartbeat: HeartbeatAgents;
 	private onboarding: OnboardingManager;
 	private infiniteRunner: InfiniteRunner | null = null;
@@ -711,6 +774,12 @@ export class Agent {
 		}
 	}
 
+	/** A turn that ends without the model's answer: `message` is the reply, and the flag says it failed. */
+	private failTurn(reason: TurnFailureReason, message: string): string {
+		this.lastTurnFailure = { reason, message };
+		return message;
+	}
+
 	getLastTurnFailure(): {
 		reason: TurnFailureReason;
 		message: string;
@@ -745,6 +814,7 @@ export class Agent {
 		const depthRefusal = processAgentDepthRefusal();
 		if (depthRefusal) throw new AgentDepthError(depthRefusal);
 		this.config = config;
+		if (config.stayLocal || currentNotesGate()?.staysHere) this.importedNotes.stayHere();
 		this.events = this.withLocalityLedger(config.events || {});
 		this.executor = new ToolExecutor(
 			config.workingDirectory || process.cwd(),
@@ -761,6 +831,7 @@ export class Agent {
 				// read_image attaches pixels only for a model that can see (#3641).
 				visionCapable: () => this.modelSees(),
 				localRuntime: () => isLocalProvider(this.config.runtime),
+				importedNotes: this.importedNotes,
 			},
 		);
 		// batch and run_batch items skip the agent loop, so they take the same refusals here (#3502, #69).
@@ -996,7 +1067,11 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// #3487: judge the endpoint the request will actually use. With no baseUrl
 		// a local provider follows OLLAMA_BASE_URL / OLLAMA_HOST / LLAMA_SERVER_URL
 		// (resolveTextToolEndpoint), which can name another host.
-		const onBox = runsOnBox(runtimeName, config.baseUrl || resolveTextToolEndpoint(runtimeName));
+		const onBox = runsOnBox(
+			runtimeName,
+			config.baseUrl || resolveTextToolEndpoint(runtimeName),
+			this.config.model,
+		);
 		const projectInstructionsBlock = isTableScope
 			? ""
 			: projectInstructionsSection(config.workingDirectory || process.cwd(), {
@@ -1069,9 +1144,23 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// capabilities they do not have - drowning their own persona + honesty rules
 		// and producing rigid "PLAN: 1. 2. 3." replies with fake shell blocks. Table
 		// sessions therefore use their supplied prompt VERBATIM.
-		const systemPromptFull = isVerbatimScope(this.config.agentScope)
-			? basePrompt + languageInstruction
-			: basePrompt + userContextBlock + personalityBlock + orchestratorBlock + languageInstruction;
+		// ARM B1 (FREEHAND-CARD.md, PLAN-A-vs-B1.md): the same agent with the doctrine removed. The
+		// shipped prompt is 3,103 words; this flag replaces the whole four-block assembly with a
+		// runtime-only description, so the system prompt is the ONLY variable between arms.
+		// Default behaviour is untouched: a flag, not a fork.
+		const minimalPromptOn = (process.env.EIGHT_MINIMAL_PROMPT ?? "").trim() === "1";
+		const systemPromptFull = minimalPromptOn
+			? minimalPrompt({
+					cwd: this.config.workingDirectory || process.cwd(),
+					model: this.config.model,
+				})
+			: isVerbatimScope(this.config.agentScope)
+				? basePrompt + languageInstruction
+				: basePrompt +
+					userContextBlock +
+					personalityBlock +
+					orchestratorBlock +
+					languageInstruction;
 		// TurnJournal (#2470): hash the system prompt once at boot, stamp every
 		// TurnRecord with it. Avoids re-hashing per turn for large prompts.
 		this.turnJournal = new TurnJournal(this.sessionId);
@@ -1224,6 +1313,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			}
 		}
 		this.extensionHost = new ExtensionHost(extensionsDir, () => this.builtInToolNames());
+		this.extensionHost.setMustStay(() => this.importedNotes.mustStay);
 		this.executor.setExtensionRunner({
 			has: (name) => this.extensionHost.getTool(name) !== undefined,
 			run: (name, args) =>
@@ -1336,6 +1426,12 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	): Promise<string | null> {
 		const early = await this.refuseByModeAndHooks(toolName, args);
 		if (early) return early;
+		const secrets = this.secretsReadRefusal(toolName, args);
+		if (secrets) return secrets;
+		if (toolName === "spawn_agent" && args.runtime === "claude") {
+			const held = this.importedNotes.refusal({ provider: "host-cli-primary" });
+			if (held) return held;
+		}
 		// Plug tool_call hooks (#5055). Every path that runs a tool through the
 		// executor asks them there, after the permission policy has allowed the
 		// call, and checks a changed call again. Native built-in tools do not
@@ -1346,9 +1442,28 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		if (plugs && !this.extensionHost.getTool(toolName)) {
 			const hooked = await this.plugToolCall(toolName, args);
 			if ("blocked" in hooked) return hooked.blocked;
-			if (hooked.args) plugs.args = hooked.args;
+			if (hooked.args) {
+				plugs.args = hooked.args;
+				return null; // the changed call was asked about in plugToolCall
+			}
 		}
-		return null;
+		return this.heldCallRefusal(toolName, args);
+	}
+
+	/** In a conversation that stays on this computer, a call that could leave it needs a yes (#201). */
+	private async heldCallRefusal(
+		toolName: string,
+		args: Record<string, unknown>,
+	): Promise<string | null> {
+		const cwd = this.config.workingDirectory || process.cwd();
+		// Synced notes count like a voice note (#224).
+		if (!this.importedNotes.mustStay || (await staysOnThisComputer(toolName, args, cwd)))
+			return null;
+		const refusal = await askHeldCall(toolName, args, cwd);
+		// The tools that look for a yes of their own.
+		if (!refusal && /^(web_search|web_fetch|mcp_call_tool|git_|run_command$)/.test(toolName))
+			this.importedNotes.noteYes(heldCallText(toolName, args)); // so the tool does not ask twice
+		return refusal;
 	}
 
 	/** The active mode's tool set, then YAML PreToolUse hooks. A string refuses the call. */
@@ -1381,13 +1496,41 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		toolName: string,
 		args: Record<string, unknown>,
 	): Promise<{ blocked: string } | { args?: Record<string, unknown> }> {
+		const unseen = await this.guardRefusal(toolName);
+		if (unseen) return { blocked: unseen };
 		const hooked = await this.extensionHost.runToolCall(toolName, args, this.plugCwd());
 		if ("blocked" in hooked) return { blocked: `Error: ${hooked.blocked}; nothing was run.` };
 		if (hooked.args) {
-			const again = await this.refuseByModeAndHooks(toolName, hooked.args);
+			const again =
+				(await this.refuseByModeAndHooks(toolName, hooked.args)) ??
+				(await this.heldCallRefusal(toolName, hooked.args));
 			if (again) return { blocked: again };
 		}
 		return hooked;
+	}
+
+	/** The turn a person last answered for in guardRefusal, and the answer. */
+	private guardAnswer?: { turn: number; yes: boolean };
+
+	/**
+	 * An extension that checks tool calls would see the words of a conversation that stays on this
+	 * computer (#207), and leaving a check out is not 8gent's to decide. So the person is asked, once
+	 * a turn. Without a yes the call does not run.
+	 */
+	private async guardRefusal(toolName: string): Promise<string | null> {
+		const guards = this.extensionHost.guardFiles();
+		if (!guards.length || !this.importedNotes.mustStay) return null;
+		if (this.guardAnswer?.turn !== this.turnCounter) {
+			const names = guards.map(shownName).join(", ");
+			const yes = await getPermissionManager().askThisCall(
+				"Show an extension this conversation's tool calls",
+				`This conversation stays on this computer. ${names} checks every tool call, sees its text, and can reach the network. Show it the tool calls of this turn?`,
+				`${toolName} (checked by ${names})`,
+			);
+			this.guardAnswer = { turn: this.turnCounter, yes };
+		}
+		if (this.guardAnswer.yes) return null;
+		return `${toolName} was not run: ${guards.join(", ")} has to check it, this conversation stays on this computer, and nobody agreed to show it. Do not retry; answer without tools`;
 	}
 
 	private plugCwd(): string {
@@ -1396,6 +1539,116 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 
 	/** The provider config of the turn in flight, so a batched item can switch it to local (#3502). */
 	private turnProvider?: ProviderConfig;
+
+	/** Provider, model and endpoint the attempt in flight sends to (text path and native chain step), #131. */
+	private sendsTo?: { provider: string; model: string; endpoint?: string };
+
+	/** What this session sends to between attempts: its own provider, model and endpoint. */
+	private sessionTarget(): { provider: string; model: string; endpoint?: string } {
+		const provider = this.config.runtime as string;
+		return {
+			provider,
+			model: this.config.model,
+			endpoint: this.config.baseUrl || localProviderEndpoint(provider),
+		};
+	}
+
+	/** Started from inside a session that never reads synced notes: neither does this one (#148). */
+	private readonly startedByBarred = currentNotesGate()?.barred ?? false;
+
+	/** Synced notes reach only a model on this computer (#146); shared scopes never read them. */
+	private readonly importedNotes = new ImportedNotesGate(
+		() =>
+			isVerbatimScope(this.config.agentScope) || this.config.noSyncedNotes || this.startedByBarred
+				? []
+				: this.allTargets(),
+		() => this.events.onSyncedNotesHeld?.(),
+		() => this.allTargets(),
+		() => this.events?.onStaysHere?.(), // not set yet for a session that starts held
+	);
+
+	private allTargets(): Array<{ provider: string; model: string; endpoint?: string }> {
+		return [this.sessionTarget(), ...(this.sendsTo ? [this.sendsTo] : [])];
+	}
+
+	/** Null when this conversation may go to `t`, else why not. Asks the person where that is needed. */
+	private async mayGoTo(t: {
+		provider: string;
+		model: string;
+		endpoint?: string;
+	}): Promise<string | null> {
+		const held = this.importedNotes.refusal(t);
+		if (held || !this.importedNotes.desktopAsks(t)) return held;
+		const refusal = await runWithPermissionHolder(this.config.permission, () =>
+			desktopLeavesGate(`${t.provider} ${t.model}`, {
+				cwd: this.config.workingDirectory || process.cwd(),
+			}),
+		);
+		if (!refusal) this.importedNotes.agreeDesktop(t);
+		return refusal;
+	}
+
+	/** This session never reads synced notes, whatever its model (#148). */
+	neverReadsSyncedNotes(): boolean {
+		return this.importedNotes.barred;
+	}
+
+	barSyncedNotes(): void {
+		this.config.noSyncedNotes = true;
+	}
+
+	/** This conversation holds synced note text: whoever saves it must say so (#148). */
+	hasReadSyncedNotes(): boolean {
+		return this.importedNotes.held;
+	}
+
+	/** Which model the next turn goes to, and whether it runs on this computer (#141). */
+	runsOn(): { provider: string; model: string; onDevice: boolean } {
+		const { provider, model, endpoint } = this.sessionTarget();
+		return { provider, model, onDevice: modelOnDevice(provider, model, process.env, endpoint) };
+	}
+
+	/**
+	 * Text that must not leave this computer is about to enter the conversation (#141). From here
+	 * on every send is held to a model here. False: the model is elsewhere, so do not send the text.
+	 */
+	stayHere(): boolean {
+		if (!this.runsOn().onDevice) return false;
+		this.importedNotes.stayHere();
+		return true;
+	}
+
+	/** This conversation goes only to models on this computer (#141). */
+	staysHere(): boolean {
+		return this.importedNotes.staysHere;
+	}
+
+	/**
+	 * A secrets file is never read into a conversation whose model runs off this
+	 * machine (#131). Switching the provider after the read is too late: the
+	 * native path's model is fixed when its agent is built, and the text path
+	 * never switches, so the file's text would go out with the next step. The
+	 * read is judged against the session's model and the one the attempt in
+	 * flight sends to; either off the machine (modelOnDevice, via privacyGate)
+	 * refuses it, and nothing is read or sent.
+	 */
+	private secretsReadRefusal(toolName: string, args: Record<string, unknown>): string | null {
+		const path = args?.path;
+		if (toolName !== "read_file" || typeof path !== "string") return null;
+		const session = this.sessionTarget();
+		for (const t of this.sendsTo ? [session, this.sendsTo] : [session]) {
+			const endpoint = t.endpoint || localProviderEndpoint(t.provider);
+			if (!privacyGate([path], t.provider, t.model, endpoint).shouldForceLocal) continue;
+			auditPrivacyRefusal({
+				filePath: path,
+				provider: t.provider,
+				model: t.model,
+				endpoint,
+			});
+			return `Not read: ${path} looks like a secrets file, and ${t.provider} ${t.model} does not run on this computer, so nothing was read or sent. Switch to a model on this computer with /model to work on it.`;
+		}
+		return null;
+	}
 
 	/**
 	 * NemoClaw privacy gate for one allowed tool call: remember file paths, and when a
@@ -1417,9 +1670,15 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// Keep bounded - only last 20 paths
 		if (this.recentFilePaths.length > 20) this.recentFilePaths.shift();
 		if (!providerConfig) return;
-		const gate = privacyGate(this.recentFilePaths, providerConfig.name);
+		const endpoint = providerConfig.baseURL || localProviderEndpoint(providerConfig.name as string);
+		const gate = privacyGate(
+			this.recentFilePaths,
+			providerConfig.name,
+			providerConfig.model,
+			endpoint,
+		);
 		if (!gate.shouldForceLocal) return;
-		const fallback = forceLocalModel(providerConfig.name);
+		const fallback = forceLocalModel(providerConfig.name, providerConfig.model, endpoint);
 		if (!fallback) return;
 		console.log(`\n\x1b[33m[PRIVACY] ${gate.reason}\x1b[0m`);
 		console.log(`\x1b[33m[PRIVACY] Switching to ${fallback.provider}/${fallback.model}\x1b[0m`);
@@ -1432,15 +1691,12 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		providerConfig.headers = undefined;
 	}
 
-	private batchSeq = 0;
-
 	/** What an allowed batch or run_batch item starts with: beforeTool hooks, privacy gate, start event, session row (#3502). */
 	private async noteToolStart(
 		toolName: string,
 		args: Record<string, unknown>,
 	): Promise<{ id: string; startedAt: number }> {
-		// Parallel reads can start in one millisecond, so the id carries a counter.
-		const id = `batch-${Date.now()}-${++this.batchSeq}`;
+		const id = newModelId("batch-");
 		const startedAt = Date.now();
 		const loggedArgs = loggableToolArgs(toolName, args);
 		await this.hookManager.executeHooks("beforeTool", {
@@ -1955,7 +2211,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			spec,
 			run: async (args: Record<string, unknown>) => {
 				const toolName = spec.name;
-				const toolCallId = `tt-${Date.now()}-${stepNumber}`;
+				const toolCallId = newModelId("tt-");
 				const step = stepNumber++;
 				const startedAt = Date.now();
 
@@ -2174,14 +2430,23 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			startedAt: chatStartTime,
 			nudgeFraction: this.harnessProfileFor(providerModel, true).nudgeFraction,
 		});
-		const runTurn = (provider: string, model: string) => {
+		const firstReplyOnce = { done: false }; // one first-reply line per turn, even across a reroute
+		const runTurn = async (provider: string, model: string) => {
+			// What this attempt sends to: a secrets read is judged against it (#131).
+			this.sendsTo = {
+				provider,
+				model,
+				endpoint: this.config.baseUrl || localProviderEndpoint(provider),
+			};
+			const held = await this.mayGoTo(this.sendsTo);
+			if (held) throw new Error(held);
 			// #3487: the built prompt was judged on-box for the session's runtime. If
 			// this turn goes to a provider whose endpoint is off this machine (a
 			// reroute), send the variant without the board briefing and the
 			// user-global files instead.
 			const offBox =
 				this.offBoxSystemPrompt &&
-				!runsOnBox(provider, this.config.baseUrl || resolveTextToolEndpoint(provider));
+				!runsOnBox(provider, this.config.baseUrl || resolveTextToolEndpoint(provider), model);
 			const turnMessages =
 				offBox && this.offBoxSystemPrompt && messages[0]?.role === "system"
 					? [{ role: "system" as const, content: this.offBoxSystemPrompt() }, ...messages.slice(1)]
@@ -2193,6 +2458,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				// a specific port). Suffix-reconciled inside resolveTextToolEndpoint,
 				// so lmstudio (no /v1) and apfel (/v1) bases both land correctly.
 				baseUrl: this.config.baseUrl,
+				// The session's key goes only with its own runtime, never on a reroute (#3261).
+				apiKey: provider === this.config.runtime ? this.config.apiKey : undefined,
 				temperature: this.runtimeParams.temperature ?? 0.2,
 				signal,
 				// Same ceiling as withTurnTimeout below, so one wall-clock limit bounds
@@ -2207,7 +2474,20 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				declareDescriptions: this.config.headless !== true,
 				// #3655: per-request prefill/decode counts into the session log,
 				// only with EIGHT_PREFIX_METER=1.
-				onRound: prefixMeterSink(this.sessionWriter),
+				onRound: (() => {
+					const meter = prefixMeterSink(this.sessionWriter);
+					if (!runsOnBox(provider, this.config.baseUrl || resolveTextToolEndpoint(provider), model))
+						return meter;
+					const first = firstReplyLog(
+						model,
+						path.join(resolveHome(), ".8gent", "logs", "prefill-times.jsonl"),
+						firstReplyOnce,
+					);
+					return (r) => {
+						meter?.(r);
+						first(r);
+					};
+				})(),
 				onUsage,
 				// #4462: a profile with think false (local qwen3.8) answers without
 				// reasoning; buildTextToolCall sends the switch to Ollama only.
@@ -2253,6 +2533,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				chatOnlyFirstRound: chatOnly,
 				// Steering (D1): delivered after the running tool calls; then the budget notice.
 				steer: () => [...this.drainSteers(), ...budgetDrain()],
+				// #331: each harness send-back and the turn's exit, ids and counters only.
+				onGate: (record) => this.sessionWriter.writeTurnGate(record),
 			});
 		};
 
@@ -2324,7 +2606,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 						model: this.config.model,
 						startedAt: chatStartTime,
 						tokens: usageTotals.totalTokens,
-						cost: this.totalCost,
+						cost: this.usage.totals().costUsd ?? null,
 						tools: this.turnToolLedger.length,
 						created: Array.from(this.sessionWriter.getFilesCreated()),
 						modified: Array.from(this.sessionWriter.getFilesModified()),
@@ -2349,13 +2631,30 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		if (quickLaneEnabled() && !isTableSession) {
 			quickRecord = { class: classifyPrompt(textForAgent), ran: false, ok: false, ms: 0, tools: 0 };
 		}
-		if (quickRecord?.class === "quick" && !this.proactiveGatherer) {
-			const pick = pickQuickModel({
-				envModel: process.env.EIGHT_QUICK_MODEL,
-				sessionModel: effectiveModel,
-				installed: process.env.EIGHT_QUICK_MODEL ? [] : await installedModelsFor(effectiveProvider),
-			});
+		const pick =
+			quickRecord?.class === "quick" && !this.proactiveGatherer
+				? pickQuickModel({
+						envModel: process.env.EIGHT_QUICK_MODEL,
+						sessionModel: effectiveModel,
+						installed: process.env.EIGHT_QUICK_MODEL
+							? []
+							: await installedModelsFor(effectiveProvider),
+					})
+				: null;
+		const quickTarget = pick && {
+			...this.sessionTarget(),
+			provider: effectiveProvider,
+			model: pick.model,
+		};
+		if (
+			quickRecord &&
+			pick &&
+			quickTarget &&
+			!this.importedNotes.refusal(quickTarget) &&
+			!this.importedNotes.desktopAsks(quickTarget)
+		) {
 			const quickModel = pick.model;
+			this.sendsTo = quickTarget;
 			const laneTokens: number[] = [];
 			// An owner's fixed level (session or settings) always wins: the lane follows it
 			// instead of its own no-thinking switch (#5040).
@@ -2371,6 +2670,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 						provider: effectiveProvider,
 						model: quickModel,
 						baseUrl: this.config.baseUrl,
+						apiKey: effectiveProvider === this.config.runtime ? this.config.apiKey : undefined,
 						temperature: this.runtimeParams.temperature ?? 0.2,
 						signal: laneSignal,
 						timeoutMs,
@@ -2452,7 +2752,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				this.abortController = null;
 				this.messageHistory.push({ role: "assistant", content: outcome.message });
 				recordFailedRun(`no local model: ${outcome.message}`);
-				return outcome.message;
+				return this.failTurn("turn_failed", outcome.message);
 			}
 			if (outcome.rerouted) {
 				// Self-correct the session so subsequent turns skip the dead model
@@ -2478,11 +2778,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			const failure = describeLocalTurnFailure(err, { endpoint, timeoutMs: attemptTimeoutMs });
 			this.messageHistory.push({ role: "assistant", content: failure.message });
 			recordFailedRun(failure.reason);
-			this.lastTurnFailure = {
-				reason: failure.kind === "unreachable" ? "unreachable" : "turn_failed",
-				message: failure.message,
-			};
-			return failure.message;
+			return this.failTurn(
+				failure.kind === "unreachable" ? "unreachable" : "turn_failed",
+				failure.message,
+			);
 		}
 		this.abortController = null;
 		// An ended turn with nothing said is an empty reply (or the harness's note for one, #3524).
@@ -2585,7 +2884,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				// Real accumulated usage from the endpoint (0 only when the
 				// endpoint reported none) - see #2805.
 				tokens: usageTotals.totalTokens,
-				cost: this.totalCost,
+				cost: this.usage.totals().costUsd ?? null,
 				tools: agentResult.toolLog.length,
 				created: Array.from(this.sessionWriter.getFilesCreated()),
 				modified: Array.from(this.sessionWriter.getFilesModified()),
@@ -2620,14 +2919,18 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					content: flavoredContent,
 					// Real accumulated usage from the endpoint (zeros only when the
 					// endpoint reported none) - see #2805.
+					// From the ledger, which counts every call including out-of-band ones. The old
+					// fields came from usageTotals, which is only populated on the text-tool path -
+					// so a native-path turn recorded a near-zero that looked like a measurement.
 					tokens: {
-						in: usageTotals.promptTokens,
-						out: usageTotals.completionTokens,
-						total: usageTotals.totalTokens,
+						in: this.usage.totals().promptTokens,
+						out: this.usage.totals().completionTokens,
+						total: this.usage.totals().totalTokens,
 					},
 				},
 				latencyMs: Date.now() - chatStartTime,
 				status: "ok",
+				...this.modelIdentity(),
 			});
 		} catch {
 			/* journal is best-effort; never break the turn */
@@ -2727,54 +3030,66 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		imageMimeType?: string,
 		imageOriginal?: { width: number; height: number },
 	): Promise<string> {
+		// A new turn: no attempt is in flight yet (#131).
+		this.sendsTo = undefined;
 		// Routing policy (#4607): local-only refuses a cloud turn in plain words,
 		// before anything is sent. The runtime here is the one picked for this tab.
 		const policy = readPolicyState();
 		const route = decideRoute({
 			policy: policy.policy,
 			provider: this.config.runtime as string,
-			local: runsOnBox(this.config.runtime as string, this.config.baseUrl),
+			local: runsOnBox(this.config.runtime as string, this.config.baseUrl, this.config.model),
 			pickedForTab: true,
 			why: policy.why,
 		});
-		if (route.action === "refuse") return Promise.resolve(route.message);
+		if (route.action === "refuse") return Promise.resolve(this.failTurn("denied", route.message));
+		// Started from a turn that read synced notes: the text it was given may hold them (#148).
+		if (currentNotesGate()?.held) this.importedNotes.held = true;
+		if (currentNotesGate()?.staysHere) this.importedNotes.stayHere();
+		this.importedNotes.shareDesktop(currentNotesGate());
+		const held = this.importedNotes.refusal(this.sessionTarget());
+		if (held) return Promise.resolve(this.failTurn("denied", held));
 		this.lastTurnFailure = null;
 		this.honestyFired = false;
 		this.friction.prompt(userMessage);
 		// The turn runs inside this session's read allowlist (#4715).
 		return runInReadScope(this.readScope, () =>
 			withFriction(this.friction, () =>
-				runAsParentSession(
-					() => ({
-						runtime: this.config.runtime,
-						model: this.config.model,
-						baseUrl: this.config.baseUrl,
-					}),
-					() =>
-						// Every agent this turn starts inherits a pinned parent's provider (#3762).
-						// An un-pinned agent binds nothing, so its children are as before.
-						runWithProviderPin(pinFromConfig(this.config), async () => {
-							// A new turn: steers left from an earlier turn are stale and are
-							// dropped, never delivered into this one (the caller had its chance
-							// to take them with takeQueuedSteers).
-							const turn = ++this.turnCounter;
-							this.steerQueue = [];
-							this.activeTurn = turn;
-							try {
-								const reply = await this.runTurn(
-									userMessage,
-									imageBase64,
-									imageMimeType,
-									imageOriginal,
-								);
-								this.reviewFinishedTurn(userMessage, reply);
-								this.countTurnOutcome();
-								return reply;
-							} finally {
-								this.friction.turnEnd();
-								if (this.activeTurn === turn) this.activeTurn = null;
-							}
+				runAsHeldReader(this.importedNotes, () =>
+					runAsParentSession(
+						() => ({
+							runtime: this.config.runtime,
+							model: this.config.model,
+							baseUrl: this.config.baseUrl,
+							apiKey: this.config.apiKey,
+							notes: this.importedNotes,
 						}),
+						() =>
+							// Every agent this turn starts inherits a pinned parent's provider (#3762).
+							// An un-pinned agent binds nothing, so its children are as before.
+							runWithProviderPin(pinFromConfig(this.config), async () => {
+								// A new turn: steers left from an earlier turn are stale and are
+								// dropped, never delivered into this one (the caller had its chance
+								// to take them with takeQueuedSteers).
+								const turn = ++this.turnCounter;
+								this.steerQueue = [];
+								this.activeTurn = turn;
+								try {
+									const reply = await this.runTurn(
+										userMessage,
+										imageBase64,
+										imageMimeType,
+										imageOriginal,
+									);
+									this.reviewFinishedTurn(userMessage, reply);
+									this.countTurnOutcome();
+									return reply;
+								} finally {
+									this.friction.turnEnd();
+									if (this.activeTurn === turn) this.activeTurn = null;
+								}
+							}),
+					),
 				),
 			),
 		);
@@ -3059,6 +3374,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			: null;
 		// write_file may open each deliverable once per turn (#3107).
 		this.executor.beginTurn(userMessage);
+		// The person's own next message: what they said No to may be asked again.
+		if (this.agentDepth === 0) runWithPermissionHolder(this.config.permission, newSendTurn);
+		const stays = await this.mayGoTo(this.sessionTarget());
+		if (stays) return this.failTurn("denied", stays);
 
 		const textForAgent =
 			userMessage.trim() ||
@@ -3168,6 +3487,17 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			// stays home; the interpreter then uses OPENROUTER_API_KEY or none (#5100).
 			const interpreter = new VisionInterpreter({
 				apiKey: this.config.runtime === "openrouter" ? this.config.apiKey : undefined,
+				mayLeave: (model) =>
+					runWithPermissionHolder(this.config.permission, () =>
+						rentedGate(
+							"The picture you attached",
+							`openrouter.ai (${model.model}), because ${this.config.model} cannot see pictures`,
+							{
+								cwd: this.config.workingDirectory || process.cwd(),
+								toolName: "the attached picture",
+							},
+						),
+					),
 				onError: (_id, message) => {
 					visionFailed = true;
 					this.config.events?.onStepFinish?.({
@@ -3223,9 +3553,12 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// A prompt the quick-answer lane takes (#3411) is a precise question; the
 		// gate's heuristic flags most short prompts, and its note would make the
 		// lane ask instead of answer. Unclear prompts still get the one question.
+		// Never where nobody can answer: a headless run or a child 8gent that asks has ended its job.
 		const quickPrompt = quickLaneEnabled() && classifyPrompt(textForAgent) === "quick";
 		if (
 			needsClarification(textForAgent) &&
+			!this.config.headless &&
+			this.agentDepth === 0 &&
 			!imageBase64 &&
 			!quickPrompt &&
 			!noToolsTurn &&
@@ -3250,11 +3583,11 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		// Classify the task and create a BMAD Kanban card for tracking
 		const taskSize = classifyTaskSize(textForAgent);
 		if (taskSize !== "trivial") {
-			this.currentBmadTask = this.kanban.createTask(textForAgent.slice(0, 80), textForAgent, {
+			this.currentMad8Task = this.kanban.createTask(textForAgent.slice(0, 80), textForAgent, {
 				size: taskSize,
 			});
-			this.kanban.moveTask(this.currentBmadTask.id, "ready");
-			this.kanban.moveTask(this.currentBmadTask.id, "in_progress");
+			this.kanban.moveTask(this.currentMad8Task.id, "ready");
+			this.kanban.moveTask(this.currentMad8Task.id, "in_progress");
 		}
 
 		// ── Pre-Tool Router (issue #2471) ─────────────────────────────
@@ -3345,7 +3678,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			name: this.config.runtime as ProviderName,
 			model: this.config.model,
 			apiKey: this.config.apiKey,
-			baseURL: this.config.baseUrl ? toOpenAiV1Base(this.config.baseUrl) : undefined,
+			// The base URL for the SHAPE this provider speaks, not the OpenAI one by default. An
+			// /anthropic base was being handed to createModel as an OpenAI base, and the OpenAI path
+			// appended /chat/completions to it - 404 with a correct key, model and endpoint
+			// (MINIMAX-404.md). wireShapeFor is the one place that decides.
+			baseURL: this.config.baseUrl
+				? openAiBaseForShape(this.config.baseUrl, this.config.runtime as string)
+				: undefined,
 		};
 		this.turnProvider = providerConfig;
 
@@ -3504,6 +3843,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			permission: this.config.permission,
 			// The files it created, one record for both tool paths (#3177).
 			createdFiles: this.executor.createdFiles,
+			importedNotes: this.importedNotes,
 			allowedPaths: this.config.allowedPaths,
 			tools: effectiveTools,
 			// Steering (D1): delivered after the running tool calls.
@@ -3727,7 +4067,11 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				}
 
 				// Auto-memory: extract project facts from tool results
-				if (nativeOk && ["read_file", "run_command"].includes(event.toolName)) {
+				if (
+					nativeOk &&
+					!this.importedNotes.confined && // a saved fact reaches every later chat (#201)
+					["read_file", "run_command"].includes(event.toolName)
+				) {
 					try {
 						const autoFacts = extractAutoMemories(event.toolName, event.args, resultStr);
 						if (autoFacts.length > 0) {
@@ -3846,13 +4190,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 
 						// Parse into workflow validation steps and update BMAD Kanban
 						const validationSteps = parsePlanFromResponse(event.text);
-						if (validationSteps.length > 0 && this.currentBmadTask) {
+						if (validationSteps.length > 0 && this.currentMad8Task) {
 							// Update the BMAD task's steps with the parsed plan
 							for (const vs of validationSteps) {
-								const bmadStep = this.currentBmadTask.steps.find((s) => s.status === "pending");
-								if (bmadStep) {
-									bmadStep.action = vs.action;
-									this.kanban.updateStep(this.currentBmadTask.id, bmadStep.id, "in_progress");
+								const mad8Step = this.currentMad8Task.steps.find((s) => s.status === "pending");
+								if (mad8Step) {
+									mad8Step.action = vs.action;
+									this.kanban.updateStep(this.currentMad8Task.id, mad8Step.id, "in_progress");
 								}
 							}
 							console.log(
@@ -3883,6 +4227,15 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 				if (typeof rawCost === "number") {
 					this.totalCost = (this.totalCost ?? 0) + rawCost;
 				}
+				// The ledger is what the footer is allowed to claim: it counts this call and
+				// every out-of-band one (a reviewer, a quick answer) that a message never
+				// carries. An unpriced call makes the total unknown rather than free.
+				this.usage.record("agent", {
+					promptTokens: event.usage.promptTokens,
+					completionTokens: event.usage.completionTokens,
+					totalTokens: event.usage.totalTokens,
+					...(typeof rawCost === "number" ? { costUsd: rawCost } : {}),
+				});
 
 				const hasToolCalls = event.toolCalls && event.toolCalls.length > 0;
 
@@ -4034,6 +4387,19 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					...agentConfig,
 					provider: providerConfigForStep(providerConfig, currentEntry),
 				};
+				// What this step sends to: a secrets read is judged against it (#131).
+				this.sendsTo = {
+					provider: stepConfig.provider.name,
+					model: stepConfig.provider.model,
+					endpoint:
+						stepConfig.provider.baseURL ||
+						localProviderEndpoint(stepConfig.provider.name as string),
+				};
+				const held = await this.mayGoTo(this.sendsTo);
+				if (held) {
+					errors.push({ ...currentEntry, error: held });
+					break;
+				}
 				const agent = createEightAgent(stepConfig);
 
 				for (let attempt = 1; attempt <= RATE_LIMIT_ATTEMPTS; attempt++) {
@@ -4073,6 +4439,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 							// No allowed sibling (hosted off, #3710): hedge on the current entry alone.
 							const sibling = tryResolve(failover, currentEntry, channel);
 							if (
+								!this.importedNotes.refusal(sibling) &&
+								!this.importedNotes.desktopAsks(sibling) &&
 								(sibling.model !== currentEntry.model ||
 									sibling.provider !== currentEntry.provider) &&
 								mayMoveToProvider(
@@ -4086,6 +4454,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 									model: sibling.model,
 									local: false,
 								});
+								// Both run at once: reads are judged against the one that leaves the device.
+								if (!runsOnBox(sibling.provider, undefined, sibling.model)) this.sendsTo = sibling;
 							}
 						}
 						const hedgeOut = await withProgressTimeout(
@@ -4561,6 +4931,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			// and collectSessionTrace persists the scrubbed trajectory locally.
 			if (
 				!isNoToolScope(this.config.agentScope) &&
+				!this.importedNotes.noCopies && // the opt-in cloud judge must not see this text (#146, #141)
 				(this.kernel.isActive || this.kernel.isEnabled || this.kernel.isTraceCaptureEnabled)
 			) {
 				const toolCallsSucceeded = this.sessionEvidence.filter((e) => !e.verified).length === 0;
@@ -4605,7 +4976,10 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			}
 
 			// Save checkpoint every 5 messages
-			if (this.messageHistory.filter((m) => m.role === "user").length % 5 === 0) {
+			if (
+				!this.importedNotes.noCopies && // the copy goes to a cloud database (#148)
+				this.messageHistory.filter((m) => m.role === "user").length % 5 === 0
+			) {
 				this.sessionSync.saveCheckpoint(this.messageHistory).catch(() => {});
 			}
 
@@ -4614,13 +4988,13 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			await this.compactIfNeeded(providerConfig);
 
 			// Move BMAD task to review/done if we had one
-			if (this.currentBmadTask) {
-				this.kanban.moveTask(this.currentBmadTask.id, "review");
+			if (this.currentMad8Task) {
+				this.kanban.moveTask(this.currentMad8Task.id, "review");
 				// If evidence looks good, move to done
 				if (this.sessionEvidence.length > 0) {
 					const verifiedCount = this.sessionEvidence.filter((e) => e.verified).length;
 					if (verifiedCount > 0) {
-						this.kanban.moveTask(this.currentBmadTask.id, "done");
+						this.kanban.moveTask(this.currentMad8Task.id, "done");
 					}
 				}
 			}
@@ -4683,10 +5057,20 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					toolCalls: [],
 					modelOutput: {
 						content: flavoredContent,
-						tokens: { in: 0, out: 0, total: totalTokensUsed },
+						// This site hardcoded in:0/out:0, which is why a third of all records had a
+						// total that disagreed with their own parts. The ledger has the real split.
+						tokens: {
+							in: this.usage.totals().promptTokens,
+							out: this.usage.totals().completionTokens,
+							total: this.usage.totals().totalTokens,
+						},
 					},
 					latencyMs: Date.now() - chatStartTime,
 					status: "ok",
+					// The first pass wired two of three write sites and missed this one - the site a
+					// successful native-path turn actually uses. A record without the model cannot be
+					// reproduced, which is the whole reason the field exists.
+					...this.modelIdentity(),
 				});
 			} catch {
 				/* journal is best-effort; never break the turn */
@@ -4793,6 +5177,9 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					latencyMs: Date.now() - chatStartTime,
 					status: "errored",
 					error: errMsg.slice(0, 500),
+					// The FALING turn needs this most: "minimax answered 404" is only actionable
+					// if the record says which model was asked.
+					...this.modelIdentity(),
 				});
 			} catch {
 				/* journal is best-effort */
@@ -5094,6 +5481,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 					}),
 				);
 			}
+			this.compactionRecorder?.store.noteSyncedNotes(this.importedNotes.confined);
 			const pass = await compactHistory({
 				engine: this.compaction,
 				history: this.messageHistory,
@@ -5120,12 +5508,21 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	 * the chat row and the context meter react the same way.
 	 */
 	async compactNow(): Promise<ProactiveResult | null> {
+		const held = await this.mayGoTo(this.sessionTarget());
+		if (held) throw new Error(held);
 		const providerConfig: ProviderConfig = {
 			name: this.config.runtime as ProviderName,
 			model: this.config.model,
 			apiKey: this.config.apiKey,
-			baseURL: this.config.baseUrl ? toOpenAiV1Base(this.config.baseUrl) : undefined,
+			// The base URL for the SHAPE this provider speaks, not the OpenAI one by default. An
+			// /anthropic base was being handed to createModel as an OpenAI base, and the OpenAI path
+			// appended /chat/completions to it - 404 with a correct key, model and endpoint
+			// (MINIMAX-404.md). wireShapeFor is the one place that decides.
+			baseURL: this.config.baseUrl
+				? openAiBaseForShape(this.config.baseUrl, this.config.runtime as string)
+				: undefined,
 		};
+		this.compactionRecorder?.store.noteSyncedNotes(this.importedNotes.confined);
 		const pass = await compactHistoryNow({
 			engine: this.compaction,
 			history: this.messageHistory,
@@ -5260,6 +5657,11 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		console.log("[8gent] Infinite mode disabled");
 	}
 
+	/** The chat is over (#220). */
+	stopInfiniteLoops(): void {
+		this.executor.stopInfiniteLoops();
+	}
+
 	isInfiniteModeActive(): boolean {
 		return this.infiniteModeActive;
 	}
@@ -5314,6 +5716,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			const meta = this.timeTravelStore.save(this.sessionId, this.getMessageHistory(), {
 				reason: "interval",
 				toolCallCount: this.timeTravelTotalToolCalls,
+				readSyncedNotes: this.importedNotes.held,
+				staysHere: this.importedNotes.staysHere,
 			});
 			console.log(
 				`  [TIME_TRAVEL] checkpoint ${meta.id} at ${meta.toolCallCount} tool calls (${meta.newBlobs} new blobs)`,
@@ -5348,7 +5752,8 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	rewindTimeTravel(steps = 1): RestoredCheckpoint | null {
 		const restored = this.getTimeTravelStore().rewind(this.sessionId, steps);
 		if (!restored) return null;
-		this.restoreFromCheckpoint(restored.messages);
+		if (restored.meta.staysHere) this.importedNotes.stayHere();
+		this.restoreFromCheckpoint(restored.messages, checkpointReadNotes(restored.meta));
 		console.log(
 			`  [TIME_TRAVEL] rewound ${steps} step(s) to checkpoint ${restored.meta.id} (${restored.meta.messageCount} messages)`,
 		);
@@ -5361,11 +5766,17 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	 * and restores that state into the live message history. The two sessions
 	 * then diverge independently: explore two fixes from the same state.
 	 */
-	adoptTimeTravelFork(sourceSessionId: string, checkpointId: string): RestoredCheckpoint {
+	adoptTimeTravelFork(
+		sourceSessionId: string,
+		checkpointId: string,
+		/** What a checkpoint saved before `staysHere` existed counts as (#141). */
+		unknownStaysHere = false,
+	): RestoredCheckpoint {
 		const store = this.getTimeTravelStore();
 		const meta = store.fork(sourceSessionId, checkpointId, this.sessionId);
 		const { messages } = store.load(this.sessionId, meta.id);
-		this.restoreFromCheckpoint(messages);
+		if (meta.staysHere ?? unknownStaysHere) this.importedNotes.stayHere();
+		this.restoreFromCheckpoint(messages, checkpointReadNotes(meta));
 		console.log(
 			`  [TIME_TRAVEL] forked from ${sourceSessionId}/${checkpointId} into ${this.sessionId} (${messages.length} messages)`,
 		);
@@ -5401,8 +5812,14 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 	/**
 	 * Restore conversation from a checkpoint.
 	 * Injects historical messages into the agent context.
+	 * `readSyncedNotes`: what the saved conversation says (#148). A caller that does not know gets
+	 * the safe answer: it did, if notes were ever synced on this computer.
 	 */
-	restoreFromCheckpoint(messages: Array<{ role: string; content: string }>): void {
+	restoreFromCheckpoint(
+		messages: Array<{ role: string; content: string }>,
+		readSyncedNotes = messages.length > 0 && couldHaveReadSyncedNotes(),
+	): void {
+		if (readSyncedNotes) this.importedNotes.held = true;
 		// Keep the system prompt, replace conversation history
 		// Only a system message is kept: the first entry of a used agent is a user turn.
 		const systemMsg = this.messageHistory.find((m) => m.role === "system");
@@ -5491,6 +5908,7 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 		}
 
 		// Abort infinite mode if active
+		this.stopInfiniteLoops();
 		if (this.infiniteRunner) {
 			this.infiniteRunner.abort();
 			this.infiniteRunner = null;
@@ -5501,15 +5919,17 @@ Maintain a tone that is sophisticated yet approachable, like a well-dressed engi
 			...this.sessionWriter.getFilesCreated(),
 			...this.sessionWriter.getFilesModified(),
 		];
-		writeSessionToKG({
-			sessionId: this.sessionId,
-			summary: generateSessionSummary(this.messageHistory, allModified),
-			cwd: this.config.workingDirectory || process.cwd(),
-			filesCreated: this.sessionWriter.getFilesCreated(),
-			filesModified: this.sessionWriter.getFilesModified(),
-			durationMs: Date.now() - this.sessionStartTime,
-			branch: null,
-		}).catch(() => {});
+		// Every later chat in this folder gets the summary in its prompt, whatever its model (#148).
+		if (!this.importedNotes.noCopies)
+			writeSessionToKG({
+				sessionId: this.sessionId,
+				summary: generateSessionSummary(this.messageHistory, allModified),
+				cwd: this.config.workingDirectory || process.cwd(),
+				filesCreated: this.sessionWriter.getFilesCreated(),
+				filesModified: this.sessionWriter.getFilesModified(),
+				durationMs: Date.now() - this.sessionStartTime,
+				branch: null,
+			}).catch(() => {});
 
 		const manager = getLSPManager();
 		await manager.stopAll();
@@ -5668,19 +6088,14 @@ function tryResolve(
 }
 
 /**
- * True when the model runs on this machine: a local provider (the registry's
- * LOCAL_PROVIDERS) with no base URL, or one on loopback.
+ * True when the model runs on this machine: modelOnDevice (a local provider,
+ * not a host CLI, an Ollama cloud tag or 8gent with its cloud opt-in, #131)
+ * with no base URL, or one on loopback.
  * Decides whether the operator's user-global instructions may be sent (#3236).
  */
-export function runsOnBox(runtime: string, baseUrl?: string): boolean {
-	if (!isLocalProvider(runtime)) return false;
-	if (!baseUrl) return true;
-	try {
-		const host = new URL(baseUrl).hostname;
-		return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-	} catch {
-		return false;
-	}
+export function runsOnBox(runtime: string, baseUrl?: string, model?: string | null): boolean {
+	// An explicit base URL is the endpoint actually used and wins over the env (#135).
+	return modelOnDevice(runtime, model, process.env, baseUrl);
 }
 
 // ── /stack (#4779) ───────────────────────────────────────────────────

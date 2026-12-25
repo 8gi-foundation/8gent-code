@@ -514,7 +514,8 @@ describe("resolveLocalDispatchSecret", () => {
 		try {
 			expect(resolveLocalDispatchSecret()).toBe("this-is-a-long-enough-test-secret");
 		} finally {
-			process.env.EIGHT_DISPATCH_SECRET = prev;
+			if (prev === undefined) Reflect.deleteProperty(process.env, "EIGHT_DISPATCH_SECRET");
+			else process.env.EIGHT_DISPATCH_SECRET = prev;
 		}
 	});
 
@@ -528,7 +529,7 @@ describe("resolveLocalDispatchSecret", () => {
 			expect(b.length).toBeGreaterThanOrEqual(16);
 			expect(a).not.toBe(b);
 		} finally {
-			if (prev === undefined) process.env.EIGHT_DISPATCH_SECRET = "";
+			if (prev === undefined) Reflect.deleteProperty(process.env, "EIGHT_DISPATCH_SECRET");
 			else process.env.EIGHT_DISPATCH_SECRET = prev;
 		}
 	});

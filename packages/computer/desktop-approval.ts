@@ -20,9 +20,9 @@ export function cardText(s: string): string {
 	return s.replace(ESCAPES, "").replace(CONTROLS, "");
 }
 
-/** Typed text shown as a literal: JSON, plus \u escapes for DEL, C1, bidi and U+2028/9. */
-export function inertLiteral(s: string): string {
-	return JSON.stringify(s).replace(
+/** Text or arguments shown as a literal: JSON, plus \u escapes for DEL, C1, bidi and U+2028/9. */
+export function inertLiteral(v: string | Record<string, unknown>): string {
+	return JSON.stringify(v).replace(
 		JSON_RAW_CONTROLS,
 		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
@@ -53,18 +53,30 @@ export function redactDesktopArgs(args: Record<string, unknown>): Record<string,
 	return { ...rest, textLength: (text as string).length };
 }
 
-/** The desktop tools whose `text` argument is typed into another app. */
-export const DESKTOP_TEXT_TOOLS: ReadonlySet<string> = new Set(["desktop_act", "desktop_type"]);
+/** The desktop tools whose `text` argument is typed into another app, or put on the clipboard. */
+export const DESKTOP_TEXT_TOOLS: ReadonlySet<string> = new Set([
+	"desktop_act",
+	"desktop_type",
+	"desktop_clipboard",
+	"handeyes_type_and_confirm",
+]);
+
+/** The argument of a tool that no log, event or session file may hold. */
+type Hidden = "text" | "value";
+const hiddenArg = (tool: string): Hidden | null =>
+	DESKTOP_TEXT_TOOLS.has(tool) ? "text" : tool === "vercel_set_env" ? "value" : null;
 
 /**
- * Args as hooks, events and the session file see them: typed text becomes
- * its length for the desktop tools; every other tool passes through as is.
+ * Args as hooks, events and the session file see them: typed text and a setting's value become
+ * their length; every other tool passes through as is.
  */
 export function loggableToolArgs(
 	toolName: string,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
-	return args && DESKTOP_TEXT_TOOLS.has(toolName) ? redactDesktopArgs(args) : args;
+	const hidden = args && hiddenArg(toolName);
+	if (!hidden) return args;
+	return hidden === "text" ? redactDesktopArgs(args) : redactArgObject(args, hidden);
 }
 
 function decodedLength(body: string, levels: number): number {
@@ -85,20 +97,24 @@ const KEY_VALUE = new RegExp(`${QUOTED}(\\s*):(\\s*)${QUOTED}`, "g");
 const BODY2 = String.raw`(?:[^"\\]|\\\\\\"|\\\\\\\\|\\\\[^"\\])*`;
 const ESCAPED_KEY_VALUE = new RegExp(String.raw`\\"(${BODY2})\\"(\s*):(\s*)\\"(${BODY2})\\"`, "g");
 /** text="..." / text='...', the python call form desktop_type(text="..."). */
-const KWARG_TEXT = new RegExp(String.raw`\btext(\s*)=(\s*)${QUOTED}`, "gi");
+const kwarg = (key: Hidden) => new RegExp(String.raw`\b${key}(\s*)=(\s*)${QUOTED}`, "gi");
 /** <parameter=text>...</parameter>, the native <tool_call> form. */
-const XML_TEXT_ARG = /<parameter=text>([\s\S]*?)<\/parameter>/gi;
+const xmlArg = (key: Hidden) =>
+	new RegExp(String.raw`<parameter=${key}>([\s\S]*?)</parameter>`, "gi");
+const KWARG = { text: kwarg("text"), value: kwarg("value") };
+const XML_ARG = { text: xmlArg("text"), value: xmlArg("value") };
 /** Names a tool whose text is typed into another app. */
-const NAMES_DESKTOP_TOOL = /desktop_(?:act|type)/i;
+const NAMES_DESKTOP_TOOL = /desktop_(?:act|type|clipboard)|handeyes_type_and_confirm/i;
+const NAMES_SETTING_TOOL = /vercel_set_env/i;
 
 /** A key as the model wrote it, decoded: "Text", a \\u-escaped "text" and 'text' are all `text`. */
-function isTextKey(raw: string, levels: number): boolean {
+function isHiddenKey(raw: string, levels: number, key: Hidden): boolean {
 	try {
 		let k = raw;
 		for (let i = 0; i < levels; i++) k = JSON.parse(`"${k}"`) as string;
-		return k.toLowerCase() === "text";
+		return k.toLowerCase() === key;
 	} catch {
-		return raw.replace(/\\(.)/g, "$1").toLowerCase() === "text";
+		return raw.replace(/\\(.)/g, "$1").toLowerCase() === key;
 	}
 }
 
@@ -113,10 +129,10 @@ function quotedLength(double: string | undefined, single: string | undefined): n
  * model writes a call: JSON or python quotes, any key case or escape, a JSON
  * string of arguments, text="..." and <parameter=text>.
  */
-function redactTextArgs(s: string): string {
+function redactHiddenArgs(s: string, hidden: Hidden): string {
 	return s
 		.replace(ESCAPED_KEY_VALUE, (m, key: string, a: string, b: string, body: string) =>
-			isTextKey(key, 2) ? `\\"textLength\\"${a}:${b}${decodedLength(body, 2)}` : m,
+			isHiddenKey(key, 2, hidden) ? `\\"${hidden}Length\\"${a}:${b}${decodedLength(body, 2)}` : m,
 		)
 		.replace(
 			KEY_VALUE,
@@ -130,19 +146,19 @@ function redactTextArgs(s: string): string {
 				vs?: string,
 			) => {
 				const q = kd !== undefined ? '"' : "'";
-				return isTextKey(kd ?? ks ?? "", kd !== undefined ? 1 : 0)
-					? `${q}textLength${q}${a}:${b}${quotedLength(vd, vs)}`
+				return isHiddenKey(kd ?? ks ?? "", kd !== undefined ? 1 : 0, hidden)
+					? `${q}${hidden}Length${q}${a}:${b}${quotedLength(vd, vs)}`
 					: m;
 			},
 		)
 		.replace(
-			KWARG_TEXT,
+			KWARG[hidden],
 			(_m, a: string, b: string, vd?: string, vs?: string) =>
-				`textLength${a}=${b}${quotedLength(vd, vs)}`,
+				`${hidden}Length${a}=${b}${quotedLength(vd, vs)}`,
 		)
 		.replace(
-			XML_TEXT_ARG,
-			(_m, body: string) => `<parameter=textLength>${body.trim().length}</parameter>`,
+			XML_ARG[hidden],
+			(_m, body: string) => `<parameter=${hidden}Length>${body.trim().length}</parameter>`,
 		);
 }
 
@@ -150,48 +166,52 @@ function redactTextArgs(s: string): string {
  * Typed text out of a stored message (8SO, #4057). A local model writes its
  * tool calls into the reply, so a desktop_act/desktop_type call would put the
  * typed text in the session file and replay it on --continue. In any string
- * naming one of those tools, every `text` argument becomes its length.
+ * naming one of those tools, every `text` argument becomes its length. The value a vercel_set_env
+ * call carries goes the same way.
  */
 export function redactTypedText(s: string): string {
-	return NAMES_DESKTOP_TOOL.test(s) ? redactTextArgs(s) : s;
+	const typed = NAMES_DESKTOP_TOOL.test(s) ? redactHiddenArgs(s, "text") : s;
+	return NAMES_SETTING_TOOL.test(typed) ? redactHiddenArgs(typed, "value") : typed;
 }
 
 /** The fields a structured tool-call part keeps its arguments in. */
 const ARG_FIELDS = ["input", "args", "arguments", "parameters"] as const;
 
-function isDesktopTextTool(v: Record<string, unknown>): boolean {
-	return [v.toolName, v.name, v.tool].some(
-		(n) => typeof n === "string" && DESKTOP_TEXT_TOOLS.has(n.toLowerCase()),
-	);
+function hiddenIn(v: Record<string, unknown>): Hidden | null {
+	for (const n of [v.toolName, v.name, v.tool]) {
+		const hidden = typeof n === "string" ? hiddenArg(n.toLowerCase()) : null;
+		if (hidden) return hidden;
+	}
+	return null;
 }
 
-/** `text` (any case) in an argument object becomes textLength. */
-function redactArgObject(o: Record<string, unknown>): Record<string, unknown> {
+/** The hidden argument (any case) in an argument object becomes its length. */
+function redactArgObject(o: Record<string, unknown>, hidden: Hidden): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [k, x] of Object.entries(o)) {
 		if (k === "__proto__") continue;
-		if (k.toLowerCase() === "text") {
-			out.textLength = typeof x === "string" ? x.length : (JSON.stringify(x) ?? "").length;
+		if (k.toLowerCase() === hidden) {
+			out[`${hidden}Length`] = typeof x === "string" ? x.length : (JSON.stringify(x) ?? "").length;
 		} else out[k] = x;
 	}
 	return out;
 }
 
 /** Arguments as an object or a JSON string; anything else gets the string rules. */
-function redactArgs(v: unknown): unknown {
+function redactArgs(v: unknown, hidden: Hidden): unknown {
 	if (typeof v === "string") {
 		try {
 			const parsed: unknown = JSON.parse(v);
 			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-				return JSON.stringify(redactArgObject(parsed as Record<string, unknown>));
+				return JSON.stringify(redactArgObject(parsed as Record<string, unknown>, hidden));
 			}
 		} catch {
 			/* not JSON: fall through */
 		}
-		return redactTextArgs(v);
+		return redactHiddenArgs(v, hidden);
 	}
 	if (v && typeof v === "object" && !Array.isArray(v))
-		return redactArgObject(v as Record<string, unknown>);
+		return redactArgObject(v as Record<string, unknown>, hidden);
 	return v;
 }
 
@@ -206,11 +226,12 @@ export function redactTypedTextInMessage<T extends { role: string; content: unkn
 		if (depth > 32 || v === null || typeof v !== "object") return v;
 		if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
 		const obj = v as Record<string, unknown>;
-		const desktop = isDesktopTextTool(obj);
+		const hidden = hiddenIn(obj);
 		const out: Record<string, unknown> = {};
 		for (const [k, x] of Object.entries(obj)) {
 			if (k === "__proto__") continue;
-			const field = desktop && (ARG_FIELDS as readonly string[]).includes(k) ? redactArgs(x) : x;
+			const field =
+				hidden && (ARG_FIELDS as readonly string[]).includes(k) ? redactArgs(x, hidden) : x;
 			out[k] = walk(field, depth + 1);
 		}
 		return out;

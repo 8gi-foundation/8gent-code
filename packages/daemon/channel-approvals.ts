@@ -104,6 +104,8 @@ interface Pending {
 	sessionId: string;
 	turn: ApprovalTurn;
 	command: string;
+	/** "Allow in this chat" may cover it. */
+	allowable: boolean;
 	resolve: (outcome: ChannelOutcome) => void;
 	timer: ReturnType<typeof setTimeout>;
 }
@@ -141,8 +143,12 @@ export class ChannelApprovals {
 		turn: ApprovalTurn,
 		command: string,
 		input: Record<string, unknown>,
+		/** This one call only: no standing allowance answers it, and none is offered (#201). */
+		exact = false,
 	): Promise<ChannelOutcome> {
-		const until = this.allowances.get(`${sessionId}\n${turn.chatId}`)?.get(command);
+		const until = exact
+			? undefined
+			: this.allowances.get(`${sessionId}\n${turn.chatId}`)?.get(command);
 		if (turn.operator && until !== undefined && until > Date.now()) {
 			auditApproval({
 				requestId: null,
@@ -157,14 +163,22 @@ export class ChannelApprovals {
 		if (previous) this.settle(previous, "replaced", null);
 
 		const requestId = randomBytes(4).toString("hex");
+		const mayAllow = !exact && allowable(command);
 		return new Promise<ChannelOutcome>((resolve) => {
 			const timer = setTimeout(() => this.settle(requestId, "expired", null), approvalTtlMs());
-			this.pending.set(requestId, { sessionId, turn, command, resolve, timer });
+			this.pending.set(requestId, {
+				sessionId,
+				turn,
+				command,
+				allowable: mayAllow,
+				resolve,
+				timer,
+			});
 			this.liveBySession.set(sessionId, requestId);
 			bus.emit("approval:required", {
 				sessionId,
 				tool: "run_command",
-				input: { ...input, command, chatId: turn.chatId, allowable: allowable(command) },
+				input: { ...input, command, chatId: turn.chatId, allowable: mayAllow },
 				requestId,
 			});
 		});
@@ -181,7 +195,7 @@ export class ChannelApprovals {
 		if (!p) return { ok: false, reason: "not-live" };
 		if (p.sessionId !== sessionId) return { ok: false, reason: "wrong-session" };
 		// "Allow in this chat" on a command that may not be allowed is one approve.
-		const effective = decision === "allow_chat" && !allowable(p.command) ? "approve" : decision;
+		const effective = decision === "allow_chat" && !p.allowable ? "approve" : decision;
 		if (effective === "allow_chat") {
 			const scope = `${p.sessionId}\n${p.turn.chatId}`;
 			const map = this.allowances.get(scope) ?? new Map<string, number>();
@@ -233,7 +247,7 @@ export function withChannelApprovals<T>(
 	cwd: string,
 	fn: () => T,
 ): T {
-	return runWithChannelApprover(async ({ details, command }: ChannelApprovalRequest) => {
+	return runWithChannelApprover(async ({ details, command, exact }: ChannelApprovalRequest) => {
 		if (command.length > CARD_COMMAND_MAX) {
 			auditApproval({
 				requestId: null,
@@ -244,6 +258,6 @@ export function withChannelApprovals<T>(
 			});
 			return "unshowable";
 		}
-		return channelApprovals.request(sessionId, turn, command, { reason: details, cwd });
+		return channelApprovals.request(sessionId, turn, command, { reason: details, cwd }, exact);
 	}, fn);
 }

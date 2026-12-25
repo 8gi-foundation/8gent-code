@@ -598,7 +598,7 @@ export type { FileSenderConfig } from "./file-sender";
 export { SessionStore } from "./session-store";
 export type { ChatSession, SessionStoreConfig } from "./session-store";
 
-export { DaemonClient } from "./daemon-client";
+export { DaemonClient, type Where, WhereAsk } from "./daemon-client";
 export type {
 	DaemonClientConfig,
 	DaemonEventName,

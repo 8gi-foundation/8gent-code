@@ -29,4 +29,8 @@ regexes = [
     '''sk-example-.*''',
     '''PLACEHOLDER''',
     '''xxx+''',
+    # The counting pattern in three tests, whole value only: anything longer is still found.
+    '''^0123456789abcdef$''',
+    # The PUBLIC half of the release key, whole value only. A swapped key is caught by the test that compares its four places.
+    '''^RWTQHPqt5Y\+jFR/OtejKOM8w3IZ2b75Uvc3me6DeOWtm75S49k/U5Qp/$''',
 ]

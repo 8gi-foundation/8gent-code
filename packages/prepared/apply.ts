@@ -15,6 +15,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { systemProgram } from "../core/system-program";
 import { classifyAction } from "../permissions/action-tiers.js";
 import {
 	type Packet,
@@ -37,7 +38,7 @@ export type Runner = (
 ) => { code: number; output: string };
 
 export const shellRunner: Runner = (command, timeoutMs, input) => {
-	const r = spawnSync("sh", ["-c", command], {
+	const r = spawnSync(systemProgram("sh"), ["-c", command], {
 		encoding: "utf8",
 		timeout: timeoutMs,
 		input: input ?? "",

@@ -15,6 +15,9 @@ import type { ToolSet } from "ai";
 import { z } from "zod";
 import { activeShellKind, killProcessTree, spawnShell } from "../core/shell";
 import { deckVideoAfterWrite } from "../deck/auto";
+import { judgedShellEnv, runCommandEnv, withShellEnv } from "../eight/harness/child-env";
+import { heldGit, lookForHeldGit } from "../eight/harness/held-git";
+import { planToolGh, planToolGit } from "../eight/harness/tool-git";
 import { readOnlyChain, readPrefixesFor } from "../eight/read-chain";
 import {
 	OFFICE_TOOLS,
@@ -38,14 +41,19 @@ import {
 	spawnAgentTool,
 } from "../orchestration/delegation-tools";
 import { getPermissionManager } from "../permissions";
+import { type ArgvWord, ModelValue, argvDisplay, argvText } from "../permissions/argv-display";
 import { cdPrefix, folderLabel } from "../permissions/cd-prefix";
 import { commandDir, withCommandDir } from "../permissions/command-policy";
+import { desktopGate, isDesktopTool, leavesTo } from "../permissions/desktop-gate";
+import { commandSendStop, rentedGate, sendGate } from "../permissions/send-gate";
 import {
 	editScopeViolation,
 	emptyOldTextError,
 	normaliseAllowedPaths,
 } from "../permissions/edit-guards";
-import { toolShellEnv } from "../permissions/nested-guard";
+import { assertWriteAgreed, withFileToolGate } from "../permissions/file-tool-gate";
+import { lookNow } from "../permissions/held-files";
+import { openOne } from "../permissions/open-one";
 import { type PathAccess, validatePath } from "../permissions/path-guard";
 import {
 	type PermissionModeHolder,
@@ -57,13 +65,11 @@ import {
 } from "../permissions/permission-mode";
 import { preSpawnRefusal } from "../permissions/pre-spawn-backstops";
 import { terminalBoundaryText } from "../permissions/read-allow";
-import { osReadSpec } from "../permissions/read-boundary";
 import {
 	RunCommandSandboxRequired,
+	installRefusedNote,
 	osReadNotice,
-	osReadRefusal,
 	runCommandSandboxRefusal,
-	wrapRunCommand,
 	wrapRunCommandArgv,
 } from "../permissions/run-command-sandbox";
 import {
@@ -74,6 +80,7 @@ import {
 	watchWrite,
 } from "../permissions/s1-created-files";
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
+import { sandboxedCommand } from "../permissions/sandboxed-command";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 import { ToolG8 } from "../permissions/toolg8";
 import { webApprovalRefusal } from "../permissions/web-approval";
@@ -119,6 +126,8 @@ export interface ToolContext {
 	createdFiles?: CreatedFiles;
 	/** Edit scope of a scoped agent; the media write tools refuse outside it. */
 	allowedPaths?: string[];
+	/** May this session's model read notes synced from other tools (#146)? Unset: no. */
+	importedNotes?: import("../memory/synced-note").NoteReader;
 }
 
 // The context is per agent, not per process (#3127). An agent hands its own
@@ -165,8 +174,29 @@ const BOUNDARY_READ_TOOLS = new Set([
 
 function bindToolContext<T extends ToolSet>(tools: T): T {
 	for (const [name, def] of Object.entries(tools)) {
-		const run = def.execute as ((input: unknown, options: unknown) => unknown) | undefined;
-		if (!run) continue;
+		const execute = def.execute as ((input: unknown, options: unknown) => unknown) | undefined;
+		if (!execute) continue;
+		// The file tools' check (#210, #212), as on the text-tool path.
+		const run = async (input: unknown, options: unknown) => {
+			const args = (input ?? {}) as Record<string, unknown>;
+			const ctx = getToolContext();
+			if (isDesktopTool(name)) {
+				const refusal = await desktopGate(name, args, {
+					agentId: ctx.agentId,
+					cwd: ctx.workingDirectory,
+					leavesTo: () => leavesTo(ctx.importedNotes),
+					notes: ctx.importedNotes,
+				});
+				if (refusal) return refusal;
+			}
+			return withFileToolGate(
+				name,
+				args,
+				ctx.workingDirectory,
+				() => execute(input, options),
+				ctx.importedNotes,
+			);
+		};
 		const inMode = async (holder: PermissionModeHolder, input: unknown, options: unknown) => {
 			if (currentPermissionMode() === "plan") {
 				const refusal = await planModeRefusal(name, (input ?? {}) as Record<string, unknown>);
@@ -293,6 +323,7 @@ function resolvePath(p: string, access: PathAccess): string {
 	if (access === "read") return safePath(p, wd, "read");
 	const guard = validatePath(p, wd, {}, access);
 	if (!guard.ok) throw new Error(`Path blocked by path-guard: ${guard.reason} ("${p}")`);
+	assertWriteAgreed(p, wd);
 	return path.isAbsolute(p) ? p : path.join(wd, p);
 }
 
@@ -706,10 +737,16 @@ const listFiles = tool({
 // Git Operations
 // ============================================
 
+const heldGitHere = async (name: string, args: Record<string, unknown>) => {
+	const { importedNotes, workingDirectory } = getToolContext();
+	await lookForHeldGit(importedNotes, name, args);
+	return heldGit(importedNotes, name, args, workingDirectory);
+};
+
 const gitStatus = tool({
 	description: "Get git status",
 	inputSchema: z.object({}),
-	execute: async () => runArgv("git", ["status"]),
+	execute: async () => (await heldGitHere("git_status", {})) ?? runArgv("git", ["status"]),
 });
 
 const gitDiff = tool({
@@ -717,7 +754,9 @@ const gitDiff = tool({
 	inputSchema: z.object({
 		staged: z.boolean().optional().describe("Show staged changes only"),
 	}),
-	execute: async ({ staged }) => runArgv("git", staged ? ["diff", "--staged"] : ["diff"]),
+	execute: async ({ staged }) =>
+		(await heldGitHere("git_diff", staged === undefined ? {} : { staged })) ??
+		runArgv("git", staged ? ["diff", "--staged"] : ["diff"]),
 });
 
 const gitLog = tool({
@@ -864,6 +903,8 @@ const runCommand = tool({
 		command: z.string().describe("Command to run"),
 	}),
 	execute: async ({ command: line }) => {
+		const held = await heldGitHere("run_command", { command: line });
+		if (held !== null) return held;
 		// One leading `cd <folder> &&` inside the project: the folder is the working
 		// directory and only the rest runs, through every check below (#3199).
 		// The backstops judge the whole line first, so a cd into protected files keeps their words.
@@ -880,12 +921,22 @@ const runCommand = tool({
 		// `a; b` and `a && b` run when every part is read-only (#4715).
 		if (!validation.safe && !readOnlyChain(command))
 			return `[BLOCKED] ${validation.reason}. Command: ${command}`;
-		const refused = gateCommand(command);
-		if (refused) return refused;
-		const startedAt = Date.now();
-		const output = await runShellCommand(command, cwd);
-		// Report images the command drew, and any cut off at an edge (#3580).
-		return withImagesWritten(output, cwd, startedAt);
+		// The shell gets the minimal allowlisted environment, never the daemon's own: a
+		// bot token or provider key in process.env must not reach model commands (#68).
+		// Every check below and the spawn read it through judgedShellEnv, so they agree
+		// on what `$VAR` is.
+		return withShellEnv(runCommandEnv(process.env), async () => {
+			const refused = gateCommand(command);
+			if (refused) return refused;
+			// `open` with one web link: a question of its own, whatever the mode (#199).
+			const { importedNotes: notes, workingDirectory: project } = getToolContext();
+			const opened = await openOne(command, { cwd, project, notes });
+			if (opened !== null) return opened;
+			const startedAt = Date.now();
+			const output = await runShellCommand(command, cwd);
+			// Report images the command drew, and any cut off at an edge (#3580).
+			return withImagesWritten(output, cwd, startedAt);
+		});
 	},
 });
 
@@ -1091,6 +1142,11 @@ const generateSpriteTool = tool({
 			style,
 			format,
 			forceCloud,
+			mayLeave: (what, service) =>
+				rentedGate(what, service, {
+					cwd: getToolContext().workingDirectory,
+					toolName: "generate_sprite",
+				}),
 		});
 		if (result.success) {
 			return JSON.stringify(
@@ -1458,7 +1514,12 @@ const webSearchTool = tool({
 		maxResults: z.number().optional().describe("Max results (default: 5)"),
 	}),
 	execute: async ({ query, maxResults }) => {
-		const refused = await webApprovalRefusal(getPermissionManager(), "web_search", String(query));
+		const refused = await webApprovalRefusal(
+			getPermissionManager(),
+			"web_search",
+			String(query),
+			getToolContext().importedNotes,
+		);
 		if (refused) return refused;
 		try {
 			const { webSearch, formatSearchResults } = await import("../tools/web");
@@ -1476,7 +1537,12 @@ const webFetchTool = tool({
 		url: z.string().describe("URL to fetch"),
 	}),
 	execute: async ({ url }) => {
-		const refused = await webApprovalRefusal(getPermissionManager(), "web_fetch", String(url));
+		const refused = await webApprovalRefusal(
+			getPermissionManager(),
+			"web_fetch",
+			String(url),
+			getToolContext().importedNotes,
+		);
 		if (refused) return refused;
 		try {
 			const { webFetch, formatFetchResult } = await import("../tools/web");
@@ -1502,6 +1568,13 @@ const travelResolveLocation = tool({
 			.describe("City, airport name, or IATA code, for example London or JFK"),
 	}),
 	execute: async ({ query }) => {
+		const refused = await webApprovalRefusal(
+			getPermissionManager(),
+			"travel_resolve_location",
+			query,
+			getToolContext().importedNotes,
+		);
+		if (refused) return refused;
 		try {
 			const { createDefaultFlightProvider } = await import("../travel");
 			const provider = createDefaultFlightProvider();
@@ -1557,6 +1630,14 @@ const travelSearchFlights = tool({
 		sort: z.enum(["price", "duration"]).optional().describe("Sort preference."),
 	}),
 	execute: async (request) => {
+		const { origin, destination, dateFrom, dateTo } = request;
+		const refused = await webApprovalRefusal(
+			getPermissionManager(),
+			"travel_search_flights",
+			`${origin} to ${destination}, ${dateFrom}${dateTo ? ` to ${dateTo}` : ""}`,
+			getToolContext().importedNotes,
+		);
+		if (refused) return refused;
 		try {
 			const { createDefaultFlightProvider } = await import("../travel");
 			const provider = createDefaultFlightProvider();
@@ -1622,6 +1703,7 @@ const mcpCallTool = tool({
 			server,
 			toolName,
 			args,
+			getToolContext().importedNotes,
 		);
 		if (refusal) return refusal;
 		try {
@@ -1646,23 +1728,21 @@ const backgroundStart = tool({
 		timeout: z.number().optional().describe("Timeout in milliseconds"),
 	}),
 	execute: async ({ command, timeout }) => {
-		// Same sanitizer as run_command, before anything asks a person (#3763).
-		const validation = sanitizeShellCommand(command);
-		if (!validation.safe) return `[BLOCKED] ${validation.reason}. Command: ${command}`;
-		const { systemOneGate } = await import("../permissions/system-one-gate");
-		// Judged where it runs, so the read boundary resolves its paths there (#4880).
-		const systemOne = await systemOneGate(
+		const { shellStartGate } = await import("../permissions/shell-start-gate");
+		const gate = await shellStartGate(
 			command,
-			systemOneEnvFor(currentPermissionMode()),
 			getToolContext().workingDirectory,
+			"Start Background Task",
+			getToolContext().agentId,
 		);
-		if (!systemOne.run) return systemOne.message as string;
+		if (gate.refusal !== undefined) return gate.refusal;
 		try {
 			const { getBackgroundTaskManager } = await import("../tools/background");
 			const taskManager = getBackgroundTaskManager(getToolContext().workingDirectory);
+			await lookNow();
 			const taskId = taskManager.startTask(command, {
 				timeout,
-				approved: systemOne.humanApproved === true,
+				approved: gate.approved,
 			});
 			return `Background task started: ${taskId}\nCommand: ${command}\nUse background_status or background_output to check progress.`;
 		} catch (err) {
@@ -1762,6 +1842,9 @@ async function commandRefusal(
 	if (permissionCheck === "denied") {
 		return `[PERMISSION DENIED] Command blocked by security policy: ${command}`;
 	}
+	// A push, a pull request, a deploy: asked, or named when the run started.
+	const stopped = commandSendStop(command);
+	if (stopped) return stopped;
 	// System One (on by default, EIGHT_SYSTEM_ONE=0 turns it off): it can only stop a
 	// command, never allow one. It runs BEFORE the approval card (#3124), as in
 	// ToolExecutor.runCommand: a block is final and never follows a Y, and an
@@ -1836,19 +1919,17 @@ async function runShellCommand(
 	// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
 	finalCommand = isolatedInlinePython(finalCommand);
 
-	const sandboxRefusal = runCommandSandboxRefusal();
-	if (sandboxRefusal) return sandboxRefusal;
-	// EIGHT_OS_READ_BOUNDARY=1 and the OS rule cannot be applied here: not run (#4890).
-	const readRefusal = osReadRefusal();
-	if (readRefusal) return readRefusal;
-	// "auto" where the rule cannot be applied: the first result of the session says so.
-	const readNotice = osReadNotice();
-	// The kernel read boundary (#4890, EIGHT_OS_READ_BOUNDARY=1): the root the read card judged.
-	const readScope = osReadSpec(finalCommand, {
+	// The kernel boundary (#4009, #3612, #4890), or why it cannot be applied. The read rule is
+	// rooted where the read card judged.
+	await lookNow();
+	const boxed = sandboxedCommand(finalCommand, {
 		cwd,
 		project: ctx.workingDirectory,
 		approved: checked.approved,
 	});
+	if (boxed.refusal !== undefined) return boxed.refusal;
+	// "auto" where the rule cannot be applied: the first result of the session says so.
+	const readNotice = osReadNotice();
 
 	return new Promise((settle) => {
 		// Redirect targets this command creates are this agent's own files (#3177).
@@ -1857,12 +1938,12 @@ async function runShellCommand(
 			recordRedirects();
 			settle(readNotice ? `${readNotice}\n${value}` : value);
 		};
-		// The kernel boundary (#4009, #3612): no write to ~/.8gent startup code, secrets or records.
-		const proc = spawnShell(wrapRunCommand(finalCommand, readScope), {
+		const proc = spawnShell(boxed.command, {
 			cwd,
-			stdio: ["pipe", "pipe", "pipe"],
+			// No stdin: a script that reads it sees end of file instead of holding the turn (#309).
+			stdio: ["ignore", "pipe", "pipe"],
 			processGroup: true,
-			env: toolShellEnv(),
+			env: judgedShellEnv(),
 		});
 
 		let stdout = "";
@@ -1874,10 +1955,10 @@ async function runShellCommand(
 			setTimeout(() => killProcessTree(proc.pid, "SIGKILL"), 3000);
 		};
 
-		proc.stdout.on("data", (data) => {
+		proc.stdout?.on("data", (data) => {
 			stdout += data.toString();
 		});
-		proc.stderr.on("data", (data) => {
+		proc.stderr?.on("data", (data) => {
 			stderr += data.toString();
 		});
 
@@ -1946,10 +2027,11 @@ async function runShellCommand(
 				duration: Date.now() - startTime,
 				workingDirectory: cwd,
 			});
+			const install = code !== 0 && installRefusedNote(`${stdout}\n${stderr}`);
 			resolve(
 				code === 0
 					? stdout || stderr || "Command completed successfully."
-					: `Exit code ${code}:\n${stdout}\n${stderr}`,
+					: `Exit code ${code}:\n${stdout}\n${stderr}${install ? `\n${install}` : ""}`,
 			);
 		});
 
@@ -1972,32 +2054,8 @@ async function runShellCommand(
 // Argv Command Runner (git and gh tools, #3998)
 // ============================================
 
-/** Quote one argv word for display, so the gates read what actually runs. */
-/** A word the model supplied, as opposed to a flag the tool wrote itself. */
-export class ModelValue {
-	constructor(readonly text: string) {}
-}
+export { ModelValue, argvDisplay };
 const val = (x: unknown) => new ModelValue(String(x));
-export type ArgvWord = string | ModelValue;
-
-const argvText = (w: ArgvWord) => (w instanceof ModelValue ? w.text : w);
-
-/**
- * Quote one argv word for display, so the gates read what actually runs. A
- * model value that starts with "-" is always quoted: on the approval card it
- * must read as data, never pass for one of the tool's own flags.
- */
-function quoteWord(word: ArgvWord): string {
-	const text = argvText(word);
-	const looksLikeFlag = word instanceof ModelValue && text.startsWith("-");
-	if (!looksLikeFlag && text !== "" && /^[A-Za-z0-9_./:@%+=,-]+$/.test(text)) return text;
-	return `'${text.replace(/'/g, `'\\''`)}'`;
-}
-
-/** The command line an argv call is judged and shown as. Display only, never run. */
-export function argvDisplay(bin: string, args: readonly ArgvWord[]): string {
-	return [bin, ...args].map(quoteWord).join(" ");
-}
 
 /**
  * A value that goes where git or gh reads options would be read as one
@@ -2008,14 +2066,6 @@ export function optionRefusal(label: string, value: string): string | null {
 		? `[BLOCKED] ${label} may not start with "-": it would be read as an option. Got: ${value}`
 		: null;
 }
-
-const ARGV_NON_INTERACTIVE_ENV = {
-	GIT_TERMINAL_PROMPT: "0",
-	GIT_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS_REQUIRE: "force",
-	GH_PROMPT_DISABLED: "1",
-};
 
 const ARGV_TIMEOUT_MS = 120_000;
 
@@ -2036,28 +2086,34 @@ async function runArgv(bin: string, words: ArgvWord[]): Promise<string> {
 	// config (fsmonitor, hooks, aliases, sshCommand), so it is no safer than a shell.
 	const sandboxRefusal = runCommandSandboxRefusal();
 	if (sandboxRefusal) return sandboxRefusal;
+	const { getHookManager } = await import("../hooks");
+	const { spawn } = await import("node:child_process");
+	const hookManager = getHookManager();
+	const startTime = Date.now();
+	await hookManager.executeHooks("beforeCommand", { command: display, workingDirectory: cwd });
+	// Git gets the same plan as the tool executor's git tools (#93): the ssh agent for a push only,
+	// no program the repository names beside it, no fetch from a read. Or a refusal.
+	// gh gets its own, because the git it starts holds the GitHub token.
+	const plan = bin === "git" ? planToolGit(args, cwd) : planToolGh(args, cwd);
+	if ("refusal" in plan) return plan.refusal;
 	let spawnArgv: string[];
+	await lookNow();
 	try {
-		spawnArgv = wrapRunCommandArgv(bin, args);
+		spawnArgv = wrapRunCommandArgv(bin, plan.args);
 	} catch (err) {
 		if (err instanceof RunCommandSandboxRequired) return err.message;
 		throw err;
 	}
 	const [file, ...fileArgs] = spawnArgv as [string, ...string[]];
-
-	const { getHookManager } = await import("../hooks");
-	const hookManager = getHookManager();
-	const startTime = Date.now();
-	await hookManager.executeHooks("beforeCommand", { command: display, workingDirectory: cwd });
-
-	const { spawn } = await import("node:child_process");
 	return new Promise((resolve) => {
 		const proc = spawn(file, fileArgs, {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: process.platform !== "win32",
 			shell: false,
-			env: { ...process.env, ...ARGV_NON_INTERACTIVE_ENV },
+			// Allowlisted, not process.env: git runs repository hooks and config, so its
+			// environment must not carry the daemon's secrets either (#68).
+			env: plan.env,
 		});
 		let stdout = "";
 		let stderr = "";
@@ -2138,6 +2194,7 @@ const spawnAgent = tool({
 			timeout,
 			normaliseAllowedPaths(allowedPaths),
 			permissionMode,
+			getToolContext().agentId,
 		),
 });
 
@@ -2146,13 +2203,13 @@ const checkAgent = tool({
 	inputSchema: z.object({
 		agentId: z.string().describe("Agent ID returned from spawn_agent"),
 	}),
-	execute: async ({ agentId }) => checkAgentTool(agentId),
+	execute: async ({ agentId }) => checkAgentTool(agentId, getToolContext().importedNotes),
 });
 
 const listAgents = tool({
 	description: LIST_AGENTS_DESCRIPTION,
 	inputSchema: z.object({}),
-	execute: async () => listAgentsTool(),
+	execute: async () => listAgentsTool(getToolContext().importedNotes),
 });
 
 // ── Multi-Agent Orchestration Tools ──────────────────────────────
@@ -2589,6 +2646,9 @@ const rememberTool = tool({
 	}),
 	execute: async ({ fact, layer }) => {
 		try {
+			const { rememberRefusal } = await import("../memory/synced-note");
+			const kept = rememberRefusal(getToolContext().importedNotes);
+			if (kept) return { stored: false, error: kept };
 			const { getMemoryManager } = await import("../memory");
 			const mm = getMemoryManager(getToolContext().workingDirectory);
 			await mm.remember(fact, layer);
@@ -2610,7 +2670,9 @@ const recallTool = tool({
 		try {
 			const { getMemoryManager } = await import("../memory");
 			const mm = getMemoryManager(getToolContext().workingDirectory);
-			const results = await mm.recall(query, limit || 5);
+			const { recallForModel } = await import("../memory/synced-note");
+			const gate = getToolContext().importedNotes;
+			const results = await recallForModel(mm, query, limit || 5, gate);
 			return { query, count: results.length, memories: results };
 		} catch (err) {
 			return { query, count: 0, memories: [], error: String(err) };
@@ -2955,15 +3017,13 @@ const desktopClipboard = tool({
 
 const proposeSkillCreation = tool({
 	description:
-		"Writes a new skill to packages/skills/<name>/SKILL.md from name, description (one line) and body (the markdown). Use this when you have noticed a recurring or reusable workflow pattern across this session that would help future sessions (or future users). The new skill ships to every 8gent-code user. Do not propose a skill that duplicates an existing one. Hard cap: 3 auto-skills per session. Returns ok=false with a reason if blocked (name-collision, session-cap-reached, etc.) so you can adjust and try again.",
+		"Writes a new skill to ~/.8gent/skills/<name>.md from name, description (one line) and body (markdown), once the person read it and said yes. Use this when you have noticed a recurring or reusable workflow pattern across this session that would help future sessions. Do not propose a skill that duplicates an existing one. Hard cap: 3 auto-skills per session. Returns ok=false with a reason if blocked (name-collision, session-cap-reached, etc.) so you can adjust and try again.",
 	inputSchema: z.object({
 		name: z
 			.string()
 			.min(3)
 			.max(60)
-			.describe(
-				"kebab-case skill folder name, e.g. 'rebase-onto-main'. Must be unique under packages/skills/.",
-			),
+			.describe("kebab-case skill name, e.g. 'rebase-onto-main'. Must be a name no skill has yet."),
 		description: z
 			.string()
 			.min(10)
@@ -2987,7 +3047,17 @@ const proposeSkillCreation = tool({
 	execute: async ({ name, description, body, rationale }) => {
 		const { createAutoSkill } = await import("../self-autonomy/skill-creator");
 		const sessionId = process.env.EIGHT_SESSION_ID || `session_${Date.now()}`;
-		return createAutoSkill({ name, description, body, rationale }, { sessionId });
+		return createAutoSkill(
+			{ name, description, body, rationale },
+			{
+				sessionId,
+				agree: (file, text) =>
+					sendGate({ act: "skill" }, `${file}\n\n${text}`, {
+						cwd: getToolContext().workingDirectory,
+						toolName: "propose_skill_creation",
+					}),
+			},
+		);
 	},
 });
 
@@ -3016,81 +3086,13 @@ const runComputerTask = tool({
 			.describe("Maximum number of CUA steps (default: 20, max: 50)."),
 	}),
 	execute: async ({ goal, maxSteps }) => {
-		if (!goal?.trim()) return "run_computer_task: goal is required";
-		const steps = Math.min(50, Math.max(1, maxSteps ?? 20));
-		try {
-			const { runComputerUseLoop } = await import("../eight/loops/computer-use");
-			const { ModelFailover } = await import("../providers/failover");
-			const { loadVisionConfig } = await import("../eight/vision-router");
-			const { existsSync } = await import("node:fs");
-			const { homedir } = await import("node:os");
-			const { join } = await import("node:path");
-			const { executeHandsTool } = await import("../daemon/tools/hands");
-
-			const visionCfg = loadVisionConfig();
-			const failover = new ModelFailover();
-
-			if (!process.env.DEEPSEEK_API_KEY) failover.markDown("deepseek-flash", "deepseek");
-			if (!process.env.OPENROUTER_API_KEY)
-				failover.markDown("meta-llama/llama-3-8b-instruct:free", "openrouter");
-			if (!existsSync(join(homedir(), ".8gent", "bin", "apple-foundation-bridge"))) {
-				failover.markDown("apple-foundationmodel", "apfel");
-			}
-
-			const handsAdapter: import("../eight/loops/computer-use").HandsAdapter = async (
-				toolName,
-				args,
-				ctx,
-			) => {
-				if (toolName === "desktop_accessibility_tree") {
-					return {
-						ok: true as const,
-						result: {
-							pid: 0,
-							appName: "desktop",
-							windowTitle: "AX tree unavailable - call desktop_windows to list open windows",
-							root: {
-								role: "AXDesktop",
-								title: "Call desktop_windows to enumerate open windows.",
-								children: [],
-							},
-						},
-					};
-				}
-				const r = await executeHandsTool(toolName, args, ctx);
-				if (r.ok) return { ok: true as const, result: r.result };
-				return { ok: false as const, reason: (r as { error?: string }).error ?? "hands error" };
-			};
-
-			// Agent callers can't answer interactive y/N prompts.
-			// Auto-approve all desktop actions except quitting apps.
-			const agentApprove: import("../daemon/tools/hands").HandsToolCtx["approve"] = async ({
-				tool,
-			}) => tool !== "desktop_quit_app";
-
-			const result = await runComputerUseLoop({
-				goal: goal.trim(),
-				maxSteps: steps,
-				sessionId: `ai-tools-cua-${Date.now()}`,
-				pinnedModel: visionCfg.computerUseModel,
-				failover,
-				handsAdapter,
-				approve: agentApprove,
-			});
-
-			const summary = [
-				`outcome: ${result.reason}`,
-				`steps: ${result.steps.length}/${steps}`,
-				result.finalMessage ?? "",
-			]
-				.filter(Boolean)
-				.join("\n");
-			return result.ok
-				? `Computer task complete.\n${summary}`
-				: `Computer task failed.\n${summary}`;
-		} catch (err) {
-			return `run_computer_task error: ${err instanceof Error ? err.message : String(err)}`;
-		}
+		const { runComputerTask: run } = await import("../eight/loops/run-computer-task");
+		const ctx = getToolContext();
+		return run(goal, maxSteps, {
+			agentId: ctx.agentId,
+			cwd: ctx.workingDirectory,
+			notes: ctx.importedNotes,
+		});
 	},
 });
 
@@ -3371,7 +3373,7 @@ const eyesWaitFor = tool({
 // ============================================================================
 // Spec: docs/specs/HANDEYES-SPEC.md. Surface mirrors the contract operations
 // in packages/handeyes/index.ts. Singleton lazily-constructed; eyes + hands
-// dependencies resolved through getEyes() and getDriver().
+// dependencies resolved through getEyes() and limitedDriver().
 
 let _handeyesInstance: import("@8gent/handeyes").Handeyes | null = null;
 let _handeyesUnavailableReason: string | null = null;
@@ -3388,8 +3390,8 @@ async function getHandeyes(): Promise<
 		return { ok: false, reason: _handeyesUnavailableReason };
 	}
 
-	const handsPkg = await import("@8gent/hands");
-	const driver = handsPkg.getDriver();
+	const { limitedDriver } = await import("../computer/bridge");
+	const driver = limitedDriver();
 	if (!driver.available) {
 		_handeyesUnavailableReason =
 			"handeyes: hands driver unavailable. Install cliclick (`brew install cliclick`) or grant Accessibility on macOS.";
@@ -3488,7 +3490,7 @@ const handeyesLocateAndClick = tool({
 
 const handeyesClickAndVerify = tool({
 	description:
-		"Clicks point x, y, then polls predicate to verify the click had the intended effect. Retries up to max_retries on failure. Use this for 'did anything actually happen?' loops where hands.click returning ok is not enough.",
+		"Clicks point x, y, then polls predicate to verify the click had the intended effect. It clicks once; to click again, call it again. Use this for 'did anything actually happen?' loops where hands.click returning ok is not enough.",
 	inputSchema: z.object({
 		x: z.number(),
 		y: z.number(),
@@ -3498,7 +3500,6 @@ const handeyesClickAndVerify = tool({
 		query_role: z.string().optional(),
 		text: z.string().optional(),
 		case_sensitive: z.boolean().optional(),
-		max_retries: z.number().int().min(1).max(5).optional(),
 		timeout_ms: z.number().int().min(100).max(30_000).optional(),
 		escalate_on_fail: z.boolean().optional(),
 	}),
@@ -3534,7 +3535,6 @@ const handeyesClickAndVerify = tool({
 				predicate = { kind: args.predicate, query: q };
 			}
 			const result = await got.handeyes.clickAndVerify({ x: args.x, y: args.y }, predicate, {
-				maxRetries: args.max_retries,
 				timeoutMs: args.timeout_ms,
 				escalateOnFail: args.escalate_on_fail,
 			});

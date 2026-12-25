@@ -7,12 +7,18 @@
  *   - every checkout drops its credentials; every action is pinned to a SHA.
  */
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 
 const WF = join(import.meta.dir, "..", "..", ".github", "workflows");
-type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+type Step = {
+	uses?: string;
+	run?: string;
+	env?: Record<string, string>;
+	with?: Record<string, unknown>;
+};
 type Job = { permissions?: Record<string, string>; needs?: string | string[]; steps?: Step[] };
 const load = (f: string) =>
 	parse(readFileSync(join(WF, f), "utf8")) as {
@@ -54,9 +60,117 @@ describe("release-binaries.yml", () => {
 	test("the release is published only after the attestation", () => {
 		expect(wf.jobs.release.needs).toContain("attest");
 	});
+
+	test("the first step stops a run on one tag that is told to build another", () => {
+		const first = (wf.jobs.build.steps ?? [])[0];
+		// The values come in through env: none is pasted into the shell line.
+		expect(first.run).not.toContain("${{");
+		expect(first.env).toEqual({
+			INPUT_TAG: "${{ inputs.tag }}",
+			RUN_REF: "${{ github.ref }}",
+		});
+		const code = (RUN_REF: string, INPUT_TAG: string) =>
+			spawnSync("bash", ["-e", "-c", first.run ?? "exit 99"], {
+				env: { RUN_REF, INPUT_TAG, PATH: process.env.PATH },
+			}).status;
+		expect(code("refs/tags/v1.2.3", "v1.2.3")).toBe(0);
+		expect(code("refs/tags/v1.2.3", "")).toBe(0);
+		expect(code("refs/tags/v1.2.3", "v1.2.2")).toBe(1);
+		expect(code("refs/tags/v1.2.3", "v1.2.*")).toBe(1);
+		// A run on a branch rebuilds the tag it is given; that path never publishes.
+		expect(code("refs/heads/main", "v1.2.2")).toBe(0);
+	});
+});
+
+// release.py publishes nothing without the proof file of a full pack-smoke run on
+// this commit, and refuses a tree with any change in it. A fresh checkout has no proof.
+describe("a job that calls release.py", () => {
+	const callers = readdirSync(WF)
+		.filter((n) => /\.ya?ml$/.test(n))
+		.flatMap((f) =>
+			Object.entries(load(f).jobs).map(([name, job]) => ({ name: `${f} ${name}`, job })),
+		)
+		.filter(({ job }) => (job.steps ?? []).some((s) => /release\.py/.test(s.run ?? "")));
+
+	test("there is one", () => {
+		expect(callers.map((c) => c.name)).toEqual(["release-binaries.yml channel"]);
+	});
+
+	for (const { name, job } of callers) {
+		const steps = job.steps ?? [];
+		const publish = steps.findIndex((s) => /release\.py/.test(s.run ?? ""));
+
+		test(`${name}: builds, installs and starts the package first`, () => {
+			const smoke = steps.findIndex((s) =>
+				/^\s*bun scripts\/pack-smoke\.ts\s*$/m.test(s.run ?? ""),
+			);
+			expect(smoke).toBeGreaterThan(-1);
+			expect(smoke).toBeLessThan(publish);
+		});
+
+		test(`${name}: leaves the checkout unchanged`, () => {
+			for (const s of steps.filter((s) => (s.uses ?? "").startsWith("actions/download-artifact")))
+				expect(String(s.with?.path)).toStartWith("${{ runner.temp }}/");
+			const install = steps.find((s) => /bun install/.test(s.run ?? ""));
+			expect(install?.run).toMatch(/bun install[^\n]*\n\s*git checkout -- \./);
+		});
+	}
 });
 
 describe("all release workflows", () => {
+	const SHIPS = ["release.yml", "release-binaries.yml", "runtime-binaries.yml"];
+	for (const f of SHIPS) {
+		const jobs = Object.entries(load(f).jobs);
+		const using = (steps: Step[], what: string) =>
+			steps.filter((s) => (s.uses ?? "").startsWith(`actions/${what}@`));
+
+		test(`${f}: a job that runs a script of ours checks the code out first`, () => {
+			const without = jobs.filter(([, job]) => {
+				const steps = job.steps ?? [];
+				const script = steps.findIndex((s) =>
+					/(^|\s)(bash|bun|sh|python3) scripts\//m.test(s.run ?? ""),
+				);
+				const checkout = steps.findIndex((s) => (s.uses ?? "").startsWith("actions/checkout@"));
+				return script >= 0 && (checkout < 0 || checkout > script);
+			});
+			expect(without.map(([name]) => name)).toEqual([]);
+		});
+
+		test(`${f}: every build that a later job takes is stored by an earlier one`, () => {
+			const stored = [...jobs, ...SHIPS.flatMap((o) => Object.entries(load(o).jobs))]
+				.flatMap(([, job]) => using(job.steps ?? [], "upload-artifact"))
+				.map((s) => String(s.with?.name).replace(/\$\{\{.*?\}\}/g, "x"));
+			const taken = jobs
+				.flatMap(([, job]) => using(job.steps ?? [], "download-artifact"))
+				.map((s) => String(s.with?.name ?? s.with?.pattern));
+			const missing = taken.filter((t) => !stored.some((n) => new Bun.Glob(t).match(n)));
+			expect(missing).toEqual([]);
+		});
+	}
+
+	test("runtime-binaries.yml: each build is stored, checked together and handed on", () => {
+		const { jobs } = load("runtime-binaries.yml");
+		const uses = (job: string, what: string) =>
+			(jobs[job].steps ?? []).some((s) => (s.uses ?? "").startsWith(`actions/${what}@`));
+		for (const job of ["build-linux", "build-android", "build-macos", "collect"])
+			expect([job, uses(job, "upload-artifact")]).toEqual([job, true]);
+		for (const job of ["smoke-android", "collect"])
+			expect([job, uses(job, "download-artifact")]).toEqual([job, true]);
+	});
+
+	test("a job that makes what people install downloads Bun, never a stored copy", () => {
+		for (const [f, job] of [
+			["release-binaries.yml", "build"],
+			["release-binaries.yml", "pack-npm"],
+			["release-binaries.yml", "channel"],
+			["release.yml", "release"],
+		]) {
+			const bun = (load(f).jobs[job].steps ?? []).filter((s) => /setup-bun@/.test(s.uses ?? ""));
+			expect(bun.length).toBeGreaterThan(0);
+			for (const s of bun) expect(s.with?.["no-cache"]).toBe(true);
+		}
+	});
+
 	// Every workflow file, not four named ones. The old list is the enumeration
 	// that let release-proxy.yml carry 8 movable refs unchecked while four sibling
 	// release workflows were verified. #4149 pinned the last of them, so the

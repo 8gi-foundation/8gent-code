@@ -73,8 +73,8 @@ export interface Handeyes {
 
 	/**
 	 * Click a known point, then poll a predicate to verify the click had the
-	 * intended effect. Retries up to VerifyOpts.maxRetries on failure. This
-	 * is the building block for "did anything actually happen?" loops.
+	 * intended effect. One click; a second one is a second call. This is the
+	 * building block for "did anything actually happen?" loops.
 	 */
 	clickAndVerify(
 		point: Point,

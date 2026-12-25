@@ -5,6 +5,8 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 // bun's mock.module outlives this file: keep the real module and put it back afterwards.
 const realUseTerminal = { ...(await import("../../apps/tui/src/hooks/useTerminal.js")) };
@@ -141,5 +143,28 @@ describe("write_terminal gate", () => {
 			"t1:echo two",
 			"t2:echo three",
 		]);
+	});
+
+	test("a yes to the tab covers typing, not a write outside the project", async () => {
+		const outside = realpathSync(tmpdir());
+		const before = process.env.EIGHT_WORKSPACE_ROOT;
+		process.env.EIGHT_WORKSPACE_ROOT = process.cwd();
+		tabs.set("sh", { label: "zsh", readApproved: false, writeApproved: true });
+		tabs.set("pi", { label: "pi", readApproved: false, writeApproved: true });
+		attachTerminal("approve", []);
+		try {
+			for (const tab of ["sh", "pi"]) {
+				const out = await write(tab, `touch ${outside}/never-made`);
+				expect(JSON.stringify(out), tab).toMatch(/BLOCKED|PERMISSION DENIED/);
+				expect(await write(tab, "y")).toMatchObject({ ok: true });
+			}
+			expect(sent).toEqual([
+				["sh", "y"],
+				["pi", "y"],
+			]);
+		} finally {
+			if (before === undefined) delete process.env.EIGHT_WORKSPACE_ROOT;
+			else process.env.EIGHT_WORKSPACE_ROOT = before;
+		}
 	});
 });

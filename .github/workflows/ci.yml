@@ -12,12 +12,9 @@ jobs:
   validate:
     name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -27,11 +24,16 @@ jobs:
       # node-gyp is on PATH, and parallel installs race on that download (the
       # same race .github/docker/linux-ci/Dockerfile pins node-gyp to avoid).
       # ubuntu-latest already ships python3, make and g++, so no apt step.
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: "Pin node-gyp for native builds"
         run: npm install -g --no-fund --no-audit node-gyp@12.4.0 && node-gyp --version
 
-      - name: Install dependencies
-        run: bun install
+      - name: Set up the repository (shallow checkout, frozen install)
+        uses: ./.github/actions/setup-repo
 
       # node-pty is optional and its build fails quietly, so a missing module
       # used to surface as five pty-session failures ("Received: 66").
@@ -53,6 +55,149 @@ jobs:
       # and the packaging step below covers scripts/lib/ only.
       - name: Excluded-parse gate unit tests
         run: bun test scripts/excluded-parse-check.test.mjs
+
+      # #33 and #34 added four control suites, and `bun run test` is
+      # `bun test packages/ apps/ tests/preload-temp-dirs.test.ts`, which does
+      # not include scripts/. A gate whose own failure modes never run is
+      # indistinguishable from `|| true`: check-foreign-runtimes has five exit
+      # codes, and if the code producing 2/3/4/5 regressed to always returning
+      # 0, CI would stay green. The glob is shell-expanded, so a new suite is
+      # picked up without editing this file.
+      #
+      # The timeout is raised because bun's default is 5 seconds a test, and
+      # these suites have tests that take 4 to 70 seconds - the invocation
+      # checker over two hundred generated repositories is 70.5 s, and the
+      # manifest cases are 12-31 s. With the default, the same commit is green
+      # on a quiet box and red on a busy one, and the failure reads as a
+      # broken test rather than as the machine's load. Two minutes still
+      # catches a hang; it just does not cut off a slow, correct test.
+      - name: Control suites must be able to fail
+        run: bun test --timeout 120000 scripts/*.test.mjs
+
+      # Seven more suites live in scripts/ and are written in TypeScript, so
+      # the glob above never picked them up - and `bun run test` is
+      # `bun test packages/ apps/ tests/preload-temp-dirs.test.ts`, which does
+      # not include scripts/ either. A suite that never runs cannot fail, and
+      # cannot report: the boundary checker's generated-config suite, the
+      # plugin conformance suite, the bundle version guard, the release guard,
+      # the factory yield gate and the local-first gate's own tests were all
+      # green in a way nothing was checking. The glob is shell-expanded, so a
+      # new suite is picked up without editing this file.
+      - name: Control suites (TypeScript) must be able to fail
+        run: bun test --timeout 120000 scripts/*.test.ts
+
+      # The marketplace publishes six gates for a plugin
+      # (cursor/plugins/create-plugin/rules/plugin-quality-gates.mdc). Those
+      # gates are the standard, so the 8GM plugin is measured against them
+      # rather than against our opinion of it - as it is INSTALLED, because the
+      # cursor layout only exists in the package, not in the repository source.
+      # Gate 6 asks whether the plugin sits where Cursor will find it, so the
+      # check runs against the install path.
+      - name: "8GM plugin must pass the marketplace's own gates"
+        run: |
+          bun scripts/package-8gm.ts --out "$HOME/.cursor/plugins/local/8gm" --harness cursor
+          bun scripts/check-plugin-conformance.ts "$HOME/.cursor/plugins/local/8gm"
+
+      # The scheduler these controls register on is real: packages/daemon/cron.ts
+      # persists to ~/.8gent/cron.json and runs `shell` jobs from `payload`.
+      # This suite pins that the registrar writes that exact shape, so a control
+      # registered for the near loop actually executes instead of silently
+      # existing. It is also the one place the six payload strings are pinned.
+      - name: Control cron registration
+        if: hashFiles('scripts/register-control-crons.test.mjs') != ''
+        run: bun test scripts/register-control-crons.test.mjs
+
+      # The foreign runtimes are DECLARED, not discovered: 23 Swift and 30
+      # Python files at ee46f63a, the tree this check ships on. This fails if
+      # the tree and the declaration disagree, and fails explicitly if it
+      # measured nothing - a perimeter that cannot fail is documentation.
+      - name: Foreign runtimes must stay declared
+        if: hashFiles('scripts/check-foreign-runtimes.mjs') != ''
+        run: bun run check:foreign-runtimes
+
+      # The compaction's threshold is the probability above which a history is
+      # worth summarising. The fitter refuses a corpus labelled by the
+      # harness's own behaviour - the history filling 75% of the window - so
+      # a line fitted on it answers a different question. This checks the
+      # published artefact, because an artefact is a file in the repository
+      # and a file can arrive by another road: a hand edit, an older fitter,
+      # a merge. A threshold that does not name a judgement, and who made it,
+      # fails here.
+      - name: A published compaction threshold must name its judgement
+        run: bun run check:compaction-label
+
+      # A micro model is a file, and a file can arrive by another road: a
+      # hand edit, an older export, a merge from elsewhere. The distilled
+      # models ship as ONNX now - a runtime on another platform cannot load
+      # a JSON of weights - and each one has a manifest carrying what
+      # ENGINE.md says a model carries: the sha256 and byte size of the file,
+      # the format, the pinned backend and execution provider, the prompt
+      # template and the answer token. This checks the file against its own
+      # manifest, and that the manifest's numbers are the artefact's.
+      - name: A shipped micro model must match its manifest
+        run: bun run check:micro-models
+
+      # The rule that says which packages must not import which - "the policy
+      # engine must not depend on the agent it polices" - was declared in
+      # architecture.rules.json and checked by packages/ast-index/arch-rules.ts,
+      # and NOTHING ran it. The rule was violated from the first public tree
+      # and every violation since was free to land.
+      #
+      # The tree is red, so the check cannot simply be run: the two violations
+      # that exist today are recorded in the rules file BY NAME, with the date
+      # they were found and the date by which they must be gone, and this
+      # control fails when a violation that is not in that record appears. A
+      # baseline nobody reads is a suppression with extra steps, so the record
+      # is printed on every run, and a record whose violation has stopped
+      # happening is reported so the list cannot rot.
+      - name: The coupling rule must hold
+        run: bun run check:coupling
+
+      # The doctrine says test what a consumer observes. `expect(readFileSync(...)).toContain(...)`
+      # observes the source of the thing: it passes when the file is right and the program is broken,
+      # and it fails when a local variable is renamed. The tree already carries 256 assertions that
+      # read a file - some because there is no runtime observable (the installer embeds the client's
+      # key, and that can only be read), some because reading was easier - so the baseline is the
+      # ratchet: every one is listed with why, and this control fails on an assertion that is not in
+      # it. Without a memory of what exists, a gate like this is red on the day it lands and ignored.
+      - name: The test doctrine must hold - no new assertion on a file's text
+        run: node scripts/check-test-doctrine.mjs
+      # A module mock is process-wide: `mock.module` rewrites the registry for every
+      # file loaded after it, so a test that stubs a module and forgets to put it back
+      # breaks a file that never mentioned a mock - and the failure names the wrong
+      # file. Measured on bun 1.4.3: `mock.restore()` does NOT put a module back; only
+      # re-mocking with the real exports does. This fails on any mock that is not
+      # re-mocked in an afterAll/afterEach hook.
+      - name: Every module mock must be put back
+        run: node scripts/check-mock-teardown.mjs
+
+      # An emptied agent is a silently broken agent: the packager copies it,
+      # the conformance check passes it, and the harness runs it. Twice in one
+      # session the elephant agent was found with zero lines while every gate
+      # was green, because the committed copy was whole and nothing looked at
+      # the file on disk.
+
+      # The 8GM harness's findings must be schema-validated. omp's subagents
+      # "yield a schema-validated object the parent reads directly - no prose
+      # to parse", and the 8GM rules already say that a finding without a
+      # citation is a hunch. Those are promises in a prompt; this is the check.
+      - name: The 8GM findings must match their schema
+        run: bun run check:8gm-findings
+
+      - name: The 8GM harness must not be empty
+        run: bun run check:8gm-harness
+
+      # The harness may refine the harness, and it may not refine the
+      # governance. `config/8gm-refinements.json` is the history of every
+      # refinement the 8GM harness has made of itself: the trigger that
+      # proposed it, the outcome it produced, and the body to put it back.
+      #
+      # This fails when a refinement has no trigger, when one was proposed and
+      # never resolved, when an applied one has no outcome, or when the history
+      # claims a refinement of a governance file - because an agent that can
+      # edit the rule that catches it is an agent that can un-catch itself.
+      - name: The refinement history must hold
+        run: bun run check:refine-harness
 
       - name: Check for merge conflict markers
         run: |
@@ -84,8 +229,16 @@ jobs:
       - name: "Type check: harness (bin/8gent.ts, tsconfig.harness.json)"
         run: bun run check:harness
 
+      # The same scoping as the Biome steps below, and for the same reason: new debt
+      # fails, old debt shrinks with every edit. A repo-wide lint cannot pass while
+      # main carries its old debt, and a gate that cannot pass is not a gate - it is
+      # every PR red for a reason nobody touched.
       - name: Lint
-        run: bun run lint
+        env:
+          BIOME_SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          set -o pipefail
+          git diff -z --name-only --diff-filter=ACMR $BIOME_SINCE...HEAD -- . ':!package.json' | xargs -0 -r bunx biome lint
 
       # #4135: biome check (lint, format, import order) and format:check were run
       # by no workflow. main still carries 664 unformatted files and 272 unsorted
@@ -123,20 +276,41 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
 
-      - name: Test
-        run: bun run test
-
-      # #4132 (8SO): the HMAC key probes must run under a real run_command boundary on Linux.
-      # bwrap is installed only for this step, after the main suite, so other tests keep
-      # their unwrapped behaviour. EIGHT_REQUIRE_RUN_COMMAND_SANDBOX=1 makes the probe file
-      # fail, not skip, when bwrap cannot create a namespace here.
-      - name: "run_command sandbox live probes (bwrap)"
-        env:
-          EIGHT_REQUIRE_RUN_COMMAND_SANDBOX: "1"
+      # A founder cell refuses to boot without run_command's OS sandbox, and the cell
+      # ledger's real-shell test runs a command under it (packages/daemon/cell-ledger.test.ts).
+      # Installed before the suite so that test runs here, not fails. The export tells
+      # os-read-boundary-linux.test.ts (slow lane) that run_command now wraps in bwrap.
+      - name: Install bubblewrap (run_command OS sandbox)
         run: |
           sudo apt-get install -y -qq bubblewrap
           # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --dev-bind / / /bin/true
+          echo "EIGHT_OS_READ_E2E_BWRAP=1" >> "$GITHUB_ENV"
+
+      # The suite is split by COST, not by importance. test-lanes.json says which
+      # files are in the slow lane, measured: 101 files held 1239.6 s of the 1306 s
+      # the suite measured on 2026-11-28. The fast lane is the check a person
+      # waits for; the slow lane keeps full coverage on main.
+      - name: Test (fast lane)
+        env:
+          # The fast lane is fast because it is small; the budget keeps it that way.
+          FAST_LANE_BUDGET_SECONDS: "300"
+          # Linux can carry the whole lane on one command line: one bun start, one
+          # module graph, instead of nine.
+          FAST_LANE_MAX_ARGS: "500000"
+        run: bash bin/fast-tests.sh --fast
+      - name: Test (slow lane)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash bin/fast-tests.sh --slow
+
+      # #4132 (8SO): the HMAC key probes must run under a real run_command boundary on Linux.
+      # bwrap is installed before the suite (step above). EIGHT_REQUIRE_RUN_COMMAND_SANDBOX=1
+      # makes the probe file fail, not skip, when bwrap cannot create a namespace here.
+      - name: "run_command sandbox live probes (bwrap)"
+        env:
+          EIGHT_REQUIRE_RUN_COMMAND_SANDBOX: "1"
+        run: |
           bwrap --version
           bun test packages/permissions/goal-state-hmac-keypath.probe.test.ts
 
@@ -162,11 +336,6 @@ jobs:
           test -f dist/cli.js || (echo "Build failed: dist/cli.js not found" && exit 1)
           head -1 dist/cli.js | grep -qxF "#!/usr/bin/env -S bun --no-env-file --config=/dev/null" || (echo "Safe shebang missing (#4013)" && exit 1)
           echo "Build OK: $(wc -c < dist/cli.js | tr -d ' ') bytes"
-
-      - name: Setup Node 22 (Node bundle tests)
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
 
       # #4660: the Node TUI must render coloured text at every colour level. Runs after the build
       # because it needs dist/node/tui.js; EIGHT_REQUIRE_NODE_BUNDLE makes a missing bundle or Node a failure.
@@ -411,14 +580,19 @@ jobs:
   smoke:
     name: Harness Smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: CLI version check
         run: |
           OUTPUT=$(bun run cli -- --version 2>&1 || true)

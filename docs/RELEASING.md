@@ -19,6 +19,21 @@ Releases go through a pull request. Nothing in CI pushes to main (#3658).
 
 Do not edit the release branch by hand: the next merge to main rebuilds it.
 
+## Install it and start it, before every release
+
+    bun scripts/pack-smoke.ts                                        # the npm package
+    bun scripts/pack-smoke.ts --bin dist/bin/8gent-darwin-arm64      # each binary this machine can run
+
+The first builds and packs 8gent, installs the package in an empty folder with a home of its own and
+uses it: `--version`, `chat` and `run` with a stand-in model, a command that needs a yes (it must not
+run when nobody can say it), and the terminal app until its first screen. The second does the same for a
+compiled binary, without the terminal app (`scripts/smoke-compiled.sh` covers that).
+
+It is a required step. When every check passed it writes `dist/pack-smoke.json` with the
+version and the commit, and `scripts/release.py` publishes nothing when that file is missing or names
+another commit. With `--skip-build` or `--bin` it writes no such file. `release.yml` runs it before npm,
+`release-binaries.yml` runs it on the Mac binary, and in full before `scripts/release.py`.
+
 ## The version number
 
 `bun scripts/release-version.ts next` prints the next version. It is
@@ -53,6 +68,34 @@ default `GITHUB_TOKEN`. Two ways to get CI on the release PR:
 The tag job always uses `GITHUB_TOKEN` and starts the publish workflows with
 `workflow_dispatch`, so a tag is published exactly once whether or not
 `RELEASE_PAT` is set.
+
+## Files that stay off GitHub
+
+A file that says "not for" followed by "GitHub" must never be pushed there. One check,
+`scripts/private-file-guard.py`, reads every commit GitHub does not have yet and refuses if any of them
+holds such a file, also when a later commit removed it. It names the file and the commit.
+
+- **By hand, before any push or tag:** `python3 scripts/private-file-guard.py check <remote> <branch or tag>`
+- **On every push from a clone:** `python3 scripts/private-file-guard.py install --private-host <your forge>`.
+  Nothing installs this for you, and it leaves an existing hook alone.
+- **In a release:** `scripts/release.py` checks the files it uploads, and its commits against each GitHub
+  remote. If the commits are not going to GitHub, pass `--channel-only`.
+
+Once a marked file is in the history, that history cannot go to GitHub. Send one clean commit per release
+instead: the release's files, with GitHub's own version of each marked file, on top of GitHub's present main.
+
+    base=$(git rev-parse <github remote>/main)       # fetch it first
+    git merge-base --is-ancestor "$base" vX.Y.Z      # must succeed, see below
+    export GIT_INDEX_FILE=$(mktemp -u)
+    git read-tree vX.Y.Z
+    git reset --quiet "$base" -- <each marked file>
+    git commit-tree "$(git write-tree)" -p "$base" -m "release: vX.Y.Z"
+    unset GIT_INDEX_FILE
+
+Then run the check on the commit it prints, and open the pull request from that. The second line matters: if
+the release does not contain GitHub's main, the clean commit silently undoes whatever was merged only there.
+Merge GitHub's main into ours first. After the release, merge the clean commit back into our main, so that
+the line succeeds next time.
 
 ## Recovery
 

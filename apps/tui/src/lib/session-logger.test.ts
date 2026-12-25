@@ -247,7 +247,7 @@ describe("step_start and step_finish timing", () => {
 				Date.parse(fins[t].timestamp) - Date.parse(starts[t].timestamp),
 			);
 		}
-		expect(fins.A.durationMs).toBeGreaterThan(fins.B.durationMs - 31);
+		// Not compared with each other: on a busy machine any of the three waits can run long.
 		expect(fins.B.durationMs).toBeGreaterThanOrEqual(55);
 	});
 

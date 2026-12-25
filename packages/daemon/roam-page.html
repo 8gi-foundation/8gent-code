@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Roam</title>
+<link rel="stylesheet" href="/roam/app.css">
+</head>
+<body>
+<main>
+<h1>Roam</h1>
+<p class="note">Watching only. You can read a session from here and stop a turn on your Mac. You cannot send anything to it.</p>
+<p id="status" role="status" aria-live="polite">Starting.</p>
+<p id="announce" class="sr-only" role="status" aria-live="polite"></p>
+<div id="offline" hidden>
+<button id="retry" type="button">Try again</button>
+<button id="repair" type="button" hidden>Pair this phone again</button>
+</div>
+<form id="pair" hidden>
+<label>Pairing code <input id="code" autocomplete="off" autocapitalize="characters" maxlength="8" required></label>
+<label>Name this phone <input id="label" autocomplete="off" maxlength="32" required></label>
+<button id="pairgo" type="submit">Pair</button>
+</form>
+<section id="sessions" hidden>
+<h2 id="sessions-title" tabindex="-1">Sessions</h2>
+<ul id="list"></ul>
+<button id="refresh" type="button">Refresh</button>
+</section>
+<section id="view" hidden>
+<h2 id="title" tabindex="-1">Session</h2>
+<div id="log" role="log" aria-live="off" tabindex="0" aria-label="Conversation"></div>
+<button id="newmsg" type="button" hidden>New reply, show it</button>
+<div class="row">
+<button id="leave" type="button">Back to sessions</button>
+</div>
+<div class="row apart">
+<button id="stop" type="button">Stop the current turn</button>
+<div id="confirmstop" hidden>
+<p>Stop it on your Mac?</p>
+<button id="stopno" type="button">No, keep going</button>
+<button id="stopyes" type="button">Yes, stop it</button>
+</div>
+</div>
+</section>
+</main>
+<script src="/roam/app.js"></script>
+</body>
+</html>

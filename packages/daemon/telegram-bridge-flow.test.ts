@@ -15,7 +15,8 @@ import {
 	OPERATOR_COMMANDS,
 	TelegramDaemonBridge,
 	VOICE_NEEDS_LOCAL,
-	voicePathIsLocal,
+	VOICE_UNCHECKED,
+	localSpokenModel,
 } from "./telegram-bridge";
 
 const JAMES = 100000001;
@@ -68,6 +69,7 @@ function make(over: Record<string, unknown> = {}, transcript = CANARY, judgeRepl
 		operatorUserIds: [String(JAMES)],
 		flowController: real,
 		env: {},
+		staysHere: async () => true,
 		judgeModel: async (p: string) => {
 			prompts.push(p);
 			return judgeReply;
@@ -638,10 +640,14 @@ describe("review fixes on #4383", () => {
 		expect(said.length).toBe(1);
 		expect(said[0]).toContain("DM answer");
 	});
-	test("S2: a non-local runtime refuses the voice path: no transcription, no dispatch, one line", async () => {
-		for (const env of [{ DEFAULT_RUNTIME: "openrouter" }, { DEFAULT_RUNTIME: "anthropic" }]) {
+	test("S2: a daemon that says no, or says nothing, refuses the voice path: no transcription, no dispatch, one line", async () => {
+		// The second bridge has no daemon to ask: unknown is no (#141).
+		for (const [staysHere, line] of [
+			[async () => false, VOICE_NEEDS_LOCAL],
+			[undefined, VOICE_UNCHECKED],
+		] as const) {
 			bodies.length = 0;
-			const t = make({ env });
+			const t = make({ staysHere });
 			let transcribed = 0;
 			t.b.transcribe = async () => {
 				transcribed++;
@@ -650,11 +656,14 @@ describe("review fixes on #4383", () => {
 			await t.b.handleVoiceMessage(voice(JAMES, DM), "f");
 			expect(transcribed).toBe(0);
 			expect(t.dispatched).toEqual([]);
-			expect(bodies.map((x) => x.body.text)).toEqual([VOICE_NEEDS_LOCAL]);
+			expect(bodies.map((x) => x.body.text)).toEqual([line]);
 		}
-		expect(voicePathIsLocal({})).toBe(true);
-		expect(voicePathIsLocal({ DEFAULT_RUNTIME: "ollama" })).toBe(true);
-		expect(voicePathIsLocal({ DEFAULT_RUNTIME: "openrouter" })).toBe(false);
+	});
+
+	test("the spoken-draft model is never an Ollama cloud model behind a local address (#141)", () => {
+		expect(localSpokenModel({})).not.toBeNull();
+		expect(localSpokenModel({ OLLAMA_HOST: "gpu.example.invalid:11434" })).toBeNull();
+		expect(localSpokenModel({ DEFAULT_MODEL: "gpt-oss:120b-cloud" })).toBeNull();
 	});
 });
 

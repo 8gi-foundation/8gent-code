@@ -104,20 +104,28 @@ describe("#4431 the TUI text-tool path gets the turn-budget notice", () => {
 		bodies = [];
 		const out = join(repo, "answer.json");
 		let wrote = false;
-		script = (_n, body) => {
+		script = (n, body) => {
 			if (wrote) return "DONE: wrote answer.json";
 			if (body.includes("TIME BUDGET")) {
 				wrote = true;
 				return toolCall("write_file", { path: out, content: "[[1]]" });
 			}
-			return SLOW;
+			// Never the same command twice: five in a row trips the repeat-loop stop before the notice.
+			return toolCall("run_command", { command: `sleep 0.5${n % 10}` });
 		};
+		// The notice fires once two of the slowest steps no longer fit. Under 2000 ms one 640 ms first
+		// step was enough, so a busy machine got it a step early. 4000 ms leaves a 500 ms step room.
+		process.env.EIGHT_TURN_BUDGET_MS = "4000";
 		const t0 = Date.now();
-		await build().chat(PROMPT);
+		try {
+			await build().chat(PROMPT);
+		} finally {
+			process.env.EIGHT_TURN_BUDGET_MS = ENV.EIGHT_TURN_BUDGET_MS;
+		}
 		const elapsed = Date.now() - t0;
 		expect(existsSync(out)).toBe(true);
 		expect(readFileSync(out, "utf8")).toBe("[[1]]");
-		expect(elapsed).toBeLessThan(2000); // written inside the 2000 ms budget
+		expect(elapsed).toBeLessThan(4000); // written inside the 4000 ms budget
 		// Once: the notice rides the history, so count the first request that carries it.
 		const first = bodies.findIndex((b) => b.includes("TIME BUDGET"));
 		expect(first).toBeGreaterThan(1);

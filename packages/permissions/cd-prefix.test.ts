@@ -71,7 +71,12 @@ describe("accepted shapes", () => {
 	});
 });
 
-describe("refused shapes", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("refused shapes", () => {
 	test("going up: cd .. && and cd a/../b &&", () => {
 		expect(refusedWhy("cd .. && ls")).toContain("may not go up with ..");
 		expect(refusedWhy("cd video/../site && ls")).toContain("may not go up with ..");
@@ -245,7 +250,8 @@ describe("commandInFolder: the folder leads the card", () => {
 	});
 });
 
-describe("absolute folders that resolve inside the project", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("absolute folders that resolve inside the project", () => {
 	test("the project root itself", () => {
 		expect(accepted(`cd ${root} && python3 x.py`)).toEqual({
 			kind: "cd",

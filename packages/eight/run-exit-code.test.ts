@@ -4,7 +4,7 @@
  * OpenAI-compatible endpoint; $HOME is faked.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HONEST_FAILURE_PREFIX, denialIsCause, isDenialResult } from "./honesty";
@@ -46,7 +46,10 @@ beforeAll(() => {
 		hostname: "127.0.0.1",
 		async fetch(req) {
 			if (req.method !== "POST") return Response.json({ models: [], data: [] });
-			await req.json();
+			const { model } = await req.json();
+			if (model === "missing") {
+				return Response.json({ error: { message: "model 'missing' not found" } }, { status: 404 });
+			}
 			return Response.json({
 				id: "c1",
 				object: "chat.completion",
@@ -73,7 +76,12 @@ afterAll(() => {
 	}
 });
 
-async function run(host: string, format: "text" | "stream-json" = "text") {
+async function run(
+	host: string,
+	format: "text" | "stream-json" = "text",
+	model = "m",
+	provider = "ollama",
+) {
 	process.env.OLLAMA_HOST = host;
 	const { runRunCommand } = await import("./run");
 	const err: string[] = [];
@@ -93,9 +101,9 @@ async function run(host: string, format: "text" | "stream-json" = "text") {
 		code = await runRunCommand([
 			"Explain what a generic constraint is.",
 			"--provider",
-			"ollama",
+			provider,
 			"--model",
-			"m",
+			model,
 			"--cwd",
 			repo,
 			"--output-format",
@@ -129,6 +137,35 @@ describe("#3899 run exit code", () => {
 		expect(res.length).toBe(1);
 		expect(res[0].subtype).toBe("error");
 		expect(res[0].reason).toBe("unreachable");
+	}, 60_000);
+
+	test("a model the chosen provider does not have: exit 1, never a finished run", async () => {
+		const text = await run(live(), "text", "missing");
+		expect(text.code).toBe(1);
+		expect(text.out).toBe("");
+		expect(text.err).toContain("ollama/missing failed");
+		const json = await run(live(), "stream-json", "missing");
+		expect(json.code).toBe(1);
+		const [result] = json.events.filter((e) => e.type === "result");
+		expect(result).toMatchObject({ subtype: "error", reason: "turn_failed" });
+	}, 60_000);
+
+	test("a cloud provider under the local-only rule: refused before anything is sent, exit 2", async () => {
+		// Under NODE_ENV=test the settings file is not read, so this run is not one.
+		const settings = join(process.env.HOME as string, ".8gent", "settings.json");
+		const env = process.env as Record<string, string | undefined>;
+		const nodeEnv = env.NODE_ENV;
+		writeFileSync(settings, JSON.stringify({ routing: { policy: "local-only" } }));
+		env.NODE_ENV = "production";
+		try {
+			const r = await run(live(), "stream-json", "m", "openrouter");
+			expect(r.code).toBe(2);
+			const [result] = r.events.filter((e) => e.type === "result");
+			expect(result).toMatchObject({ subtype: "error", reason: "denied" });
+		} finally {
+			env.NODE_ENV = nodeEnv;
+			rmSync(settings);
+		}
 	}, 60_000);
 
 	test("a finished task still exits 0", async () => {

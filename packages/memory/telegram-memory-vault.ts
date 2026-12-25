@@ -25,6 +25,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { systemProgram } from "../core/system-program";
 import { MemoryStore } from "./store.js";
 import { ensurePrivateDir } from "./telegram-memory-audit.js";
 
@@ -38,7 +39,7 @@ export type KeyProvider = () => Buffer | null;
 export const keychainKey: KeyProvider = () => {
 	if (process.platform !== "darwin") return null;
 	try {
-		const get = spawnSync("security", [
+		const get = spawnSync(systemProgram("security"), [
 			"find-generic-password",
 			"-s",
 			KEYCHAIN_SERVICE,
@@ -53,7 +54,7 @@ export const keychainKey: KeyProvider = () => {
 		// Not found: provision once. The key is briefly an argument of `security`; the residual is
 		// documented in docs/telegram-bridge-memory.md. A failure here leaves memory off.
 		const fresh = randomBytes(32);
-		const add = spawnSync("security", [
+		const add = spawnSync(systemProgram("security"), [
 			"add-generic-password",
 			"-s",
 			KEYCHAIN_SERVICE,

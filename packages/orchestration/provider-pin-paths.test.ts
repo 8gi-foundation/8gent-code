@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "../eight/agent";
 import type { AgentConfig as EightConfig } from "../eight/types";
+import { createPermissionHolder, runWithPermissionHolder } from "../permissions/permission-mode";
 import { PlanValidateLoop } from "../workflow/plan-validate";
 import { spawnAgentTool } from "./delegation-tools";
 import { type AgentPool, getAgentPool, resetOrchestration } from "./index";
@@ -160,7 +161,9 @@ describe("the pin reaches every spawn path", () => {
 
 describe("a pinned session will not start another provider's CLI child", () => {
 	test("claude CLI child is refused with a plain message under a lmstudio pin", async () => {
-		const out = await runWithProviderPin(PIN, () => spawnAgentTool(dir, "t", "claude"));
+		const out = await runWithPermissionHolder(createPermissionHolder("infinite"), () =>
+			runWithProviderPin(PIN, () => spawnAgentTool(dir, "t", "claude")),
+		);
 		expect(out).toContain("pinned to lmstudio");
 		expect(out).toContain("will not start a claude CLI agent");
 		expect(() => JSON.parse(out)).toThrow();

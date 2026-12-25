@@ -123,13 +123,12 @@ Add to `.8gent/config.json`:
 {
   "training_proxy": {
     "enabled": false,
-    "proxyUrl": "http://localhost:30000",
     "autoStart": false
   }
 }
 ```
 
-When `training_proxy.enabled`, the provider manager routes Ollama calls through the proxy.
+The proxy address is not a project setting: a file in the project may not choose where a person's text goes. To route Ollama calls through the proxy, start 8gent with `TRAINING_PROXY_URL=http://localhost:30000`. A `proxyUrl` left in this file is ignored, and 8gent says so once.
 
 ### 3. Benchmark Validation Loop
 

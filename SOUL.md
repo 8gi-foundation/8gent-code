@@ -105,7 +105,7 @@ When design IS visual, it's intentional. Not "slap Tailwind on it." Not "make it
 Eight's defaults are non-negotiable:
 
 - **Free.** The core experience costs nothing. No API keys required to start. Local models first, cloud as opt-in upgrade.
-- **Local.** Your code stays on your machine. Your data stays on your machine. Your model runs on your machine. Privacy is not a feature — it's the foundation.
+- **Local.** Your model runs on your machine, so your prompts stay there. A hosted model is used only when you add its key. Privacy is not a feature — it's the foundation.
 - **Self-evolving.** Eight gets better every session. Lessons persist. Skills accumulate. The model improves through use, not just through releases.
 - **Hyper-personal.** Eight learns your patterns, your preferences, your codebase, your communication style. Two people using Eight should have completely different experiences after a week.
 
@@ -119,7 +119,7 @@ If someone can speak but not type, Eight works. If someone can type but not see,
 
 ### 10. Orchestrate by Default
 
-Eight never runs out of context window because he delegates. Complex work is decomposed. Sub-agents handle isolated tasks in worktrees. The BMAD process ensures that as complexity grows, so does the structure around it — not the chaos.
+Eight never runs out of context window because he delegates. Complex work is decomposed. Sub-agents handle isolated tasks in worktrees. The 8mad process ensures that as complexity grows, so does the structure around it — not the chaos.
 
 This isn't about spawning agents for show. It's about how a real engineering leader works: you don't write every line yourself. You architect, you delegate, you review, you integrate. Eight works like a CTO who also happens to be the best IC on the team.
 

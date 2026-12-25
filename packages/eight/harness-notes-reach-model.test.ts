@@ -25,7 +25,7 @@ let VisionInterpreter: typeof import("./vision-interpreter").VisionInterpreter;
 let CONTEXT_NOTE_HEADER: string;
 
 type Msg = { role: string; content: unknown };
-type Body = { messages: Msg[] };
+type Body = { messages: Msg[]; max_tokens?: number };
 
 const saved: Record<string, string | undefined> = {};
 const ENV: Record<string, string> = {
@@ -88,13 +88,14 @@ afterAll(async () => {
 	rmRetry(repo);
 });
 
-function build(events?: Record<string, unknown>): AgentT {
+function build(events?: Record<string, unknown>, more?: Record<string, unknown>): AgentT {
 	return new Agent({
 		model: "m",
 		runtime: "ollama",
 		workingDirectory: repo,
 		baseUrl: `http://127.0.0.1:${server.port}`,
 		events,
+		...more,
 	} as ConstructorParameters<typeof Agent>[0]);
 }
 
@@ -139,6 +140,20 @@ for (const [label, textTools] of [
 			expect(notes.length).toBe(1);
 			expect(JSON.stringify(notes[0]?.content)).toContain(CONTEXT_NOTE_HEADER);
 		}, 60_000);
+
+		test("proactive questioning: not in a run or a child 8gent, where nobody can answer", async () => {
+			const run = await turn(build(undefined, { headless: true }), "fix it");
+			expect(carrying(run, "[PROACTIVE QUESTIONING]")).toEqual([]);
+			const { runAtAgentDepth } = await import("../orchestration");
+			const child = runAtAgentDepth(1, () => build());
+			expect(carrying(await turn(child, "fix it"), "[PROACTIVE QUESTIONING]")).toEqual([]);
+		}, 60_000);
+
+		if (textTools === "0")
+			test("8gent-code asks for its own room per answer", async () => {
+				expect((await turn(build(undefined, { model: "8gent-code" }), "Read docs/sentinel.md and list its decisions.")).max_tokens).toBe(16384);
+				expect((await turn(build(), "Read docs/sentinel.md and list its decisions.")).max_tokens).toBe(8192);
+			}, 60_000);
 
 		test("pre-tool router: the prefetched file is sent", async () => {
 			// Clear enough to skip the proactive gate, and names a file, so the

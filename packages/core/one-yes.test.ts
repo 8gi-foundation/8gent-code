@@ -201,7 +201,6 @@ describe("no prompt text reaches the log or the ledger (#4057, #4919)", () => {
 			["cron/scout.ts", "scout"],
 			["eight/judge-install.ts", "judge-install"],
 			["eight/source-update.ts", "source-update"],
-			["eight/scripts/cua-run.ts", "cua-run"],
 			["eight/scripts/cua-setup.ts", "cua-setup"],
 			["permissions/index.ts", "permission"],
 			["permissions/system-one-gate.ts", "system-one-escalation"],

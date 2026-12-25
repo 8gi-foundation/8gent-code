@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { couldHaveReadSyncedNotes } from "../memory/synced-notes-state.js";
 import { chatMessages } from "./session-messages.js";
 import {
 	type SessionListItem,
@@ -41,6 +42,8 @@ export interface SessionInfo {
 	title?: string;
 	/** Surface that owns it when shared through the daemon ("tui", "browser", ...). */
 	channel?: string;
+	/** The conversation read synced notes (#148); a saver that knows says so, and it is never unset. */
+	readSyncedNotes?: boolean;
 }
 
 type Msg = { role: string; content: string };
@@ -57,7 +60,11 @@ interface LegacyFile extends SessionInfo {
 export class SessionManager {
 	private dir: string;
 
-	constructor(dataDir?: string) {
+	/** `readNotes`: whether the live conversation being saved read synced notes, asked at each save. */
+	constructor(
+		dataDir?: string,
+		private readNotes?: () => boolean,
+	) {
 		this.dir = dataDir || defaultSessionsDir();
 		fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
 	}
@@ -128,7 +135,9 @@ export class SessionManager {
 	save(
 		id: string,
 		messages: Msg[],
-		meta: Partial<Pick<SessionInfo, "model" | "provider" | "branch" | "cwd" | "channel">> = {},
+		meta: Partial<
+			Pick<SessionInfo, "model" | "provider" | "branch" | "cwd" | "channel" | "readSyncedNotes">
+		> = {},
 	): void {
 		if (!isSessionId(id)) throw new Error(`invalid session id: ${id}`);
 		const store =
@@ -152,6 +161,11 @@ export class SessionManager {
 		this.store(id)?.rename(name);
 	}
 
+	/** Mark a session as holding synced note text now, without waiting for the next save (#148). */
+	noteSyncedNotes(id: string): void {
+		this.store(id)?.noteSyncedNotes(true);
+	}
+
 	/** Get the most recently active session. */
 	getLast(): SessionInfo | null {
 		return this.list(1)[0] || null;
@@ -172,7 +186,9 @@ export class SessionManager {
 	private write(
 		store: SessionStore,
 		messages: Msg[],
-		meta: Partial<Pick<SessionInfo, "model" | "provider" | "branch" | "channel">>,
+		meta: Partial<
+			Pick<SessionInfo, "model" | "provider" | "branch" | "channel" | "readSyncedNotes">
+		>,
 	): void {
 		// One shape for every saver (TUI autosave keeps system lines, /share and
 		// the daemon do not): without this each alternation would branch.
@@ -185,9 +201,12 @@ export class SessionManager {
 			changed.branch = meta.branch;
 		}
 		store.setInfo(changed);
+		const wrote = synced.appended > 0 || synced.branched || Object.keys(changed).length > 0;
+		const read = meta.readSyncedNotes ?? this.readNotes?.();
+		if (read || (wrote && read !== undefined)) store.noteSyncedNotes(read);
 		// lastActiveAt is the file's mtime. Touch it only when something was written:
 		// opening a session and saving it back unchanged must keep its real time.
-		if (synced.appended > 0 || synced.branched || Object.keys(changed).length > 0) {
+		if (wrote) {
 			const now = new Date();
 			fs.utimesSync(store.file, now, now);
 		}
@@ -212,6 +231,7 @@ export class SessionManager {
 			createdAt: h.createdAt,
 			lastActiveAt,
 			...(store.channel ? { channel: store.channel } : {}),
+			readSyncedNotes: store.readSyncedNotes,
 		};
 	}
 
@@ -226,7 +246,9 @@ export class SessionManager {
 	private readLegacy(id: string): SessionWithMessages | null {
 		try {
 			const file = JSON.parse(fs.readFileSync(this.legacyPath(id), "utf-8")) as LegacyFile;
-			return file.id === id ? file : null;
+			if (file.id !== id) return null;
+			const lastActive = Date.parse(file.lastActiveAt);
+			return { ...file, readSyncedNotes: couldHaveReadSyncedNotes(lastActive) };
 		} catch {
 			return null;
 		}
@@ -246,6 +268,7 @@ export class SessionManager {
 				branch: old.branch,
 				channel: old.channel,
 				createdAt: old.createdAt,
+				readSyncedNotes: old.readSyncedNotes,
 			},
 			this.dir,
 		);

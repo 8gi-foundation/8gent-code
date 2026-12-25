@@ -22,6 +22,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newModelId } from "../core/model-id";
 
 // ============================================================================
 // Capability detection (run once)
@@ -272,7 +273,7 @@ class MacosDriver implements HandsDriver {
 				error: "screencapture not found at /usr/sbin/screencapture",
 			};
 		}
-		const out = opts.path ?? join(tmpdir(), `8gent-hands-${Date.now()}.png`);
+		const out = opts.path ?? join(tmpdir(), `${newModelId("8gent-hands-")}.png`);
 		const args = ["-x", "-t", "png"]; // -x: silent (no shutter sound)
 		if (opts.displayId !== undefined) args.push("-D", String(opts.displayId + 1));
 		if (opts.region) {

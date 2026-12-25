@@ -59,6 +59,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
+import { GIT_READ_CONFIG, GIT_READ_ENV, gitReadIncomplete } from "../core/git-read";
 import { promptControlText } from "../decide/guard";
 import { decideRules } from "../decide/rules";
 import type { CreatedFiles } from "./s1-created-files";
@@ -86,13 +87,14 @@ function hint(why: string): RmOwnDir {
 
 /** True when git tracks nothing under `rel`. Outside a repository: true. Git failing otherwise: false. */
 function untracked(root: string, rel: string): boolean {
-	const r = spawnSync("git", ["-C", root, "ls-files", "-z", "--", rel], {
+	const r = spawnSync("git", [...GIT_READ_CONFIG, "-C", root, "ls-files", "-z", "--", rel], {
 		encoding: "utf8",
 		timeout: 5_000,
 		stdio: ["ignore", "pipe", "pipe"],
+		env: { ...process.env, ...GIT_READ_ENV },
 	});
 	if (r.error) return false;
-	if (r.status === 0) return r.stdout.length === 0;
+	if (r.status === 0) return r.stdout.length === 0 && !gitReadIncomplete(r.stderr);
 	return r.status === 128 && /not a git repository/i.test(r.stderr ?? "");
 }
 

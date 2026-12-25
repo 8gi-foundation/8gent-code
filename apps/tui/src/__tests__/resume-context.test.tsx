@@ -41,3 +41,23 @@ for (const mode of ["boot", "picker"] as const) {
 		}
 	}, 150_000);
 }
+
+test("resume of a chat that read synced notes, on a model elsewhere: refused, nothing sent (#148)", async () => {
+	const model = serveFakeModel(REPLY);
+	// "localhost." answers here, but is not one of the names that count as this computer.
+	const away = model.env.OLLAMA_HOST.replace("127.0.0.1", "localhost.");
+	expect(away).toContain("localhost.:");
+	try {
+		const events = await runAppHarness(
+			path.join(import.meta.dir, "resume-context.harness.tsx"),
+			{ OLLAMA_HOST: away, OLLAMA_BASE_URL: away, MODE: "held" },
+			120_000,
+		);
+		expect(events.find((e) => e.phase === "error")).toBeUndefined();
+		const screen = String(events.find((e) => e.phase === "done")?.screen);
+		expect(screen).toContain("this conversation may have read your synced notes");
+		expect(JSON.stringify(model.requests)).not.toContain("PINEAPPLE-42");
+	} finally {
+		model.stop();
+	}
+}, 150_000);

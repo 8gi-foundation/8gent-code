@@ -15,6 +15,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { newModelId } from "../../../../packages/core/model-id.js";
 import { getRunnerConfig } from "../../../../packages/orchestration/role-registry.js";
 // Cross-workspace import of a package's public entrypoint (packages/*/index.ts).
 // These are the canonical surface for inter-package use; deep imports would
@@ -119,7 +120,7 @@ function ensureDir(): void {
 function migrateTab(raw: Record<string, unknown>): WorkspaceTab {
 	const now = new Date().toISOString();
 	return {
-		id: (raw.id as string) || `unknown-${Date.now()}`,
+		id: (raw.id as string) || newModelId("unknown-"),
 		type: (raw.type as TabType) || "chat",
 		title: (raw.title as string) || "Untitled",
 		active: Boolean(raw.active),
@@ -340,7 +341,7 @@ function makeDefaultTabs(): WorkspaceTab[] {
 }
 
 function generateId(type: TabType): string {
-	return `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+	return newModelId(`${type}-`);
 }
 
 // ============================================

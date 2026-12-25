@@ -55,8 +55,11 @@ function copied(f: ReturnType<typeof linkFixture>) {
 		"-C --find-copies-harder",
 	);
 }
-function gitlink(f: ReturnType<typeof linkFixture>) {
-	return f.diffAfter("git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),vendor/sub");
+/** Commit ids are fixed: about one random id in 27 has digits that read as personal data. */
+const PLAIN_ID = "abcdef".repeat(7).slice(0, 40);
+const PERSONAL_LOOKING_ID = "4242".repeat(10);
+function gitlink(f: ReturnType<typeof linkFixture>, id = PLAIN_ID) {
+	return f.diffAfter(`git update-index --add --cacheinfo 160000,${id},vendor/sub`);
 }
 
 describe("layer 1: classifyAction refuses every non-regular mode", () => {
@@ -108,7 +111,15 @@ describe("layer 1: classifyAction refuses every non-regular mode", () => {
 		const d = gitlink(linkFixture());
 		expect(d).toContain("new file mode 160000");
 		expect(tier(d).tier).toBe("blocked");
+		expect(d).toContain(`+Subproject commit ${PLAIN_ID}`);
 		expect(tier(d.replace("new file mode 160000\n", "")).reason).toContain("submodule");
+	});
+
+	test("a gitlink whose commit id reads as personal data is blocked for that reason", () => {
+		const d = gitlink(linkFixture(), PERSONAL_LOOKING_ID);
+		expect(d).toContain(`+Subproject commit ${PERSONAL_LOOKING_ID}`);
+		expect(tier(d)).toMatchObject({ tier: "blocked" });
+		expect(tier(d).reason).toContain("personal data");
 	});
 
 	test("a binary patch is blocked, in both forms git emits", () => {
@@ -152,7 +163,7 @@ describe("layer 2: the apply command refuses a staged non-regular entry before t
 		["a CLAUDE.md retarget to /etc/passwd", retarget],
 		["a symlink renamed onto docs/x.md", renamed],
 		["a symlink copied onto docs/y.md", copied],
-		["a gitlink add", gitlink],
+		["a gitlink add", (f) => gitlink(f)],
 	];
 	for (const [label, make] of cases) {
 		test(`${label}: refused, worktree and branch removed, gate never runs`, () => {

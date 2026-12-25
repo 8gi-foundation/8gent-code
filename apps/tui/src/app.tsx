@@ -23,6 +23,7 @@ import {
 } from "../../../packages/ai/task-router.js";
 import { resolveOllamaBaseUrl } from "../../../packages/ai/text-tool-endpoint.js";
 import { dropOllamaCloudNames } from "../../../packages/core/ollama-cloud.js";
+import { systemProgram } from "../../../packages/core/system-program";
 import { answerFromLine } from "../../../packages/eight/android-setup.js";
 import { sanitizeForDisplay } from "../../../packages/eight/changelog-view.js";
 import { killLiveShells } from "../../../packages/eight/live-shells.js";
@@ -324,6 +325,8 @@ import {
 	replyPlan,
 	settlePlan,
 } from "./lib/plan-state.js";
+import { buildResumeCommand } from "./lib/program-resume-command.js";
+import { createProgramResumeReporter } from "./lib/program-resume.js";
 import {
 	createProgramStatusEmitter,
 	deriveProgramState,
@@ -379,6 +382,7 @@ import {
 	isAndroidEnv,
 } from "./lib/slash-commands.js";
 import { getSkillSummary, getSlashRegistry } from "./lib/slash-registry.js";
+import { programResumeToken } from "./lib/strip-program-resume-token.js";
 import { effectiveWindow, loadOverrides, saveOverride } from "./lib/tab-context-window.js";
 import { approvalTab, nextUnread } from "./lib/tab-lamps.js";
 import { resolveTabWindow } from "./lib/tab-window-resolve.js";
@@ -458,7 +462,7 @@ async function initAuthSystem() {
 }
 
 import { isLocalProvider } from "../../../packages/eight/registry.js";
-import { LOCAL_PROVIDERS } from "../../../packages/permissions/command-policy";
+import { modelOnDevice } from "../../../packages/providers/local-providers";
 // The process-wide infinite flag (CLI --infinite) seeds each tab's starting mode.
 import { getPermissionManager, isInfiniteMode } from "../../../packages/permissions/index.js";
 import {
@@ -1430,7 +1434,10 @@ export function App({
 	}, []);
 
 	// Named session management
-	const sessionMgr = React.useMemo(() => new SessionManager(), []);
+	const sessionMgr = React.useMemo(
+		() => new SessionManager(undefined, () => perTabAgents.anyReadSyncedNotes()),
+		[],
+	);
 	// "Update available" notice: one background check per 24 h, silent on any error, off with
 	// EIGHT_NO_UPDATE_CHECK=1 (packages/eight/update-notice.ts). It never blocks startup.
 	useEffect(() => {
@@ -1571,6 +1578,32 @@ export function App({
 	/** One no per session: after it, /dj play stops asking and shows the command as before. */
 	const djInstallDeclinedRef = useRef(false);
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+	const activeSessionIdRef = useRef(activeSessionId);
+	activeSessionIdRef.current = activeSessionId;
+	// OSC 7577: tell the terminal how to bring this session back. The command is
+	// read at report time, so a session switch replaces the old command, and the
+	// flags the session was started with are repeated as typed - a terminal must
+	// not be able to resume a session with more access than it had.
+	const programResumeReporter = React.useMemo(
+		() =>
+			createProgramResumeReporter({
+				token: programResumeToken,
+				command: () => {
+					const argv = buildResumeCommand({
+						sessionId: activeSessionId ?? undefined,
+						argv: process.argv.slice(2),
+					});
+					if (!argv) return undefined;
+					return { argv, cwd: process.cwd() };
+				},
+				write: (text: string) => process.stdout.write(text),
+			}),
+		[],
+	);
+	React.useEffect(() => {
+		programResumeReporter.report();
+	}, [activeSessionId, programResumeReporter]);
+
 	// State value is read in render or feeds a derived value used in render — useRef would break visible output.
 	// react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers
 	const [historyConversations, setHistoryConversations] = useState<ConversationEntry[]>([]);
@@ -1588,7 +1621,7 @@ export function App({
 				setActiveSessionId(resumed.id);
 				if (resumed.messages.length > 0) {
 					setMessages(storedToBubbles(resumed.messages, resumed.times));
-					seedAgentHistory(activeTabIdRef.current, resumed.messages);
+					seedAgentHistory(activeTabIdRef.current, resumed.messages, resumed.readSyncedNotes);
 				}
 				addSystemMessage(
 					`Resumed session: "${resumed.name || resumed.id}" (${resumed.messageCount} messages)`,
@@ -1731,19 +1764,25 @@ export function App({
 	const restoredHistoryRef = useRef<{
 		tabId: string;
 		messages: Array<{ role: string; content: string }>;
+		readSyncedNotes: boolean | undefined;
 	} | null>(null);
 	const seedAgentHistory = (
 		tabId: string,
 		stored: ReadonlyArray<{ role: string; content: unknown }>,
+		readSyncedNotes: boolean | undefined,
 	) => {
-		restoredHistoryRef.current = { tabId, messages: chatMessages([...stored]) };
+		restoredHistoryRef.current = {
+			tabId,
+			messages: chatMessages([...stored]),
+			readSyncedNotes,
+		};
 		applyRestoredHistory(tabId, perTabAgents.getAgent(tabId));
 	};
 	const applyRestoredHistory = (tabId: string, target: Agent | null | undefined) => {
 		const pending = restoredHistoryRef.current;
 		if (!pending || pending.tabId !== tabId || !target) return;
 		restoredHistoryRef.current = null;
-		target.restoreFromCheckpoint(pending.messages);
+		target.restoreFromCheckpoint(pending.messages, pending.readSyncedNotes);
 	};
 	const isProcessing = perTabAgents.isTabProcessing(activeTabId);
 	// Folded trace (#5170): while a turn runs, its steps sit behind one status row.
@@ -1992,7 +2031,7 @@ export function App({
 	// then asks before it runs (#3748).
 	useEffect(() => {
 		const pinned = cliProviderRequestedRef.current;
-		if (pinned) getPermissionManager().setPinnedLocalProvider(LOCAL_PROVIDERS.has(pinned));
+		if (pinned) getPermissionManager().setPinnedLocalProvider(modelOnDevice(pinned, cliModel));
 	}, []);
 	// The tab that is active at launch. A CLI --provider/--model override pins
 	// THIS tab only; switching to or opening other tabs uses their role defaults.
@@ -3014,6 +3053,8 @@ export function App({
 			// Stop the turn first, then unmount, then a hard exit backstop: a turn
 			// waiting on a slow model must not hold the process open (break 13).
 			quitNow({
+				onQuit: () => programResumeReporter.clear(),
+
 				abortAll: () => {
 					agent?.abort();
 					perTabAgents.abortAll();
@@ -3726,6 +3767,10 @@ export function App({
 	const getTabAgent = perTabAgents.getAgent;
 	const buildEventsForTab = useCallback(
 		(tabId: string, tabTitle: string): AgentEventCallbacks => ({
+			// Marked at once, so a crash or a model switch cannot leave the saved chat unmarked (#148).
+			onSyncedNotesHeld: () => {
+				if (activeSessionIdRef.current) sessionMgr.noteSyncedNotes(activeSessionIdRef.current);
+			},
 			onRetry: (event) => {
 				// A retry or failover, one line in turn order; counted so a final error can say how many (#4955).
 				retriesByTabRef.current.set(tabId, (retriesByTabRef.current.get(tabId) ?? 0) + 1);
@@ -4587,6 +4632,7 @@ export function App({
 											`  ${m.ocrSpecialized ? "[OCR]" : "[VIS]"} ${m.displayName} ${m.free ? "(free)" : ""}`,
 									)
 									.join("\n")
+							// local-first-gate: optin /vision status names a model the person can pull; nothing is installed here
 							: "  None found locally. Try: ollama pull qwen2.5-vl"
 					}\n\nCommands:\n  /vision model <name>   Set default vision model\n  /vision ocr <name>     Set OCR model (or "auto")\n  /vision on|off         Enable/disable vision\n  /vision pull           Show recommended models to pull`,
 				);
@@ -4616,12 +4662,15 @@ export function App({
 				addSystemMessage("Vision set to cloud (OpenRouter). Includes free models.");
 			} else if (sub === "pull") {
 				const recommended = getRecommendedOCRModels();
+				// local-first-gate: optin /vision pull lists the models a person can pull; the person asked for the list and nothing is installed here
+				const GENERAL_VISION_PULLS = `\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`;
 				addSystemMessage(
 					`Recommended vision/OCR models to pull:\n\n${recommended
+						// local-first-gate: optin as above
 						.map((m: any) => `  ollama pull ${m.model}  ${m.description} (${m.size})`)
 						.join(
 							"\n",
-						)}\n\nGeneral vision (default):\n  ollama pull qwen2.5-vl     Best general vision + OCR (~5GB)\n  ollama pull minicpm-v      Mobile-friendly (~5GB)\n  ollama pull llava          Classic, widely supported (~4GB)\n  ollama pull moondream      Tiny and fast (~1.7GB)`,
+						)}${GENERAL_VISION_PULLS}`,
 				);
 			} else {
 				addSystemMessage(
@@ -4671,7 +4720,7 @@ export function App({
 			}
 			setActiveSessionId(found.id);
 			setMessages(storedToBubbles(found.messages, found.times));
-			seedAgentHistory(activeTabIdRef.current, found.messages);
+			seedAgentHistory(activeTabIdRef.current, found.messages, found.readSyncedNotes);
 			lastSaveCount.current = found.messages.length;
 			addSystemMessage(
 				`Resumed "${found.name || found.id}": ${found.messageCount} messages, ${found.model}, ${found.cwd}. Transcript restored.`,
@@ -5148,7 +5197,7 @@ export function App({
 							store.branch(args[1]);
 							const onBranch = store.messages(args[1]);
 							setMessages(storedToBubbles(onBranch, store.messageTimes()));
-							seedAgentHistory(activeTabIdRef.current, onBranch);
+							seedAgentHistory(activeTabIdRef.current, onBranch, store.readSyncedNotes);
 							lastSaveCount.current = onBranch.length;
 							addSystemMessage(`Continuing from entry ${args[1]}.`);
 						} catch (e) {
@@ -5408,7 +5457,7 @@ export function App({
 							setActiveSessionId(resumed.id);
 							if (resumed.messages.length > 0) {
 								setMessages(storedToBubbles(resumed.messages, resumed.times));
-								seedAgentHistory(activeTabIdRef.current, resumed.messages);
+								seedAgentHistory(activeTabIdRef.current, resumed.messages, resumed.readSyncedNotes);
 							}
 							addSystemMessage(
 								`Resumed: "${resumed.name || resumed.id}" (${resumed.messageCount} messages)`,
@@ -5593,7 +5642,11 @@ export function App({
 					}
 					setActiveSessionId(resumedLast.id);
 					setMessages(storedToBubbles(resumedLast.messages, resumedLast.times));
-					seedAgentHistory(activeTabIdRef.current, resumedLast.messages);
+					seedAgentHistory(
+						activeTabIdRef.current,
+						resumedLast.messages,
+						resumedLast.readSyncedNotes,
+					);
 					addSystemMessage(
 						`Restored: "${resumedLast.name || resumedLast.id}"\n  ${resumedLast.messageCount} messages - ${resumedLast.model}\n  Last active: ${new Date(resumedLast.lastActiveAt).toLocaleString()}\n\nContext restored. Continue where you left off.`,
 					);
@@ -6130,12 +6183,13 @@ export function App({
 
 				case "spawn": {
 					// /spawn <preset> [install] — open a chat tab whose backing brain is an external CLI.
-					// If the binary is not on $PATH, kick off the auto-install recipe before spawning.
+					// A missing binary is never installed on its own: the person is asked first and the
+					// answer defaults to No (#389). `/spawn <id> install` is the person saying yes.
 					const presetId = (args[0] || "").toLowerCase().trim();
 					const subCommand = (args[1] || "").toLowerCase().trim();
 					if (!presetId) {
 						addSystemMessage(
-							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (auto-installs if missing)\n         /spawn hermes install   (force re-install)`,
+							`Usage: /spawn <name> [install]\nAvailable: ${listPresetIds().join(", ")}\nExample: /spawn claude   (asks before installing if missing)\n         /spawn hermes install   (force re-install)`,
 						);
 						break;
 					}
@@ -6158,20 +6212,31 @@ export function App({
 							);
 							break;
 						}
-						addSystemMessage(
-							`Installing ${preset.label} via \`${preset.install.command}\`. This may take 30-90 seconds...`,
+						const ok = await ensureInstalled(
+							preset,
+							(line, source) => {
+								if (source === "info") {
+									addSystemMessage(`[install] ${line}`);
+								}
+								// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
+								// We only surface the summary lines via `source: "info"`.
+							},
+							{
+								// `/spawn <id> install` typed by the person is the yes (#389).
+								preApproved: force,
+								unattended: refuseIfUnattended("spawn-install"),
+								ask: (question) => {
+									const { promise, resolve } = Promise.withResolvers<boolean>();
+									// Enter is No, and so is anything but y or yes.
+									djInstallDefaultRef.current = false;
+									djInstallAnswerRef.current = resolve;
+									addSystemMessage(question);
+									return promise;
+								},
+							},
 						);
-						const ok = await ensureInstalled(preset, (line, source) => {
-							if (source === "info") {
-								addSystemMessage(`[install] ${line}`);
-							}
-							// Verbose stdout/stderr is suppressed — npm/pip can be noisy.
-							// We only surface the summary lines via `source: "info"`.
-						});
 						if (!ok) {
-							addSystemMessage(
-								`Install of ${preset.label} did not complete. ${preset.install.notes ?? ""}`.trim(),
-							);
+							// ensureInstalled already said why: declined, unattended, or a failed install.
 							break;
 						}
 						addSystemMessage(
@@ -6647,7 +6712,7 @@ export function App({
 										];
 										const lilEightScript = candidates.find((p) => fs.existsSync(p));
 										if (lilEightScript) {
-											const pet = spawnProc("bash", [lilEightScript, "start"], {
+											const pet = spawnProc(systemProgram("bash"), [lilEightScript, "start"], {
 												detached: true,
 												stdio: "ignore",
 											});
@@ -7596,9 +7661,11 @@ export function App({
 						handleVisionCommand(args);
 					}
 					// Handle /me (#4708): list, add and forget facts in the owned profile folder.
+					// confirm / undo (8gi-ops#419): move a proposed term into the map, or restore its prior text.
 					else if ((command as string) === "me") {
 						import("../../../packages/memory/me.js")
-							.then(({ meEnabled, meDir, loadMe, addFact, forgetFact }) => {
+							.then((me) => {
+								const { meEnabled, meDir, loadMe, addFact, forgetFact } = me;
 								if (!meEnabled()) {
 									addSystemMessage(
 										"/me is off. Start 8gent with EIGHT_ME=1 to use your profile folder.",
@@ -7618,8 +7685,39 @@ export function App({
 									addSystemMessage(
 										forgetFact(dir, name) ? `Forgot ${name}.` : `No fact named ${name} in ${dir}.`,
 									);
+								} else if (sub === "confirm" || sub === "undo") {
+									const name = args[1];
+									if (!name) return addSystemMessage(`Usage: /me ${sub} <term>`);
+									if (sub === "confirm") {
+										addSystemMessage(
+											me.confirmTerm(dir, name)
+												? `Confirmed ${name}. Undo with /me undo ${name}.`
+												: `No proposal named ${name}. Run /me to see what is waiting.`,
+										);
+									} else {
+										addSystemMessage(
+											me.undoTerm(dir, name)
+												? `Undone: the last confirm of ${name}.`
+												: `Nothing to undo for ${name}. Run /me to see what is waiting.`,
+										);
+									}
 								} else {
 									const facts = loadMe(dir).facts;
+									const proposals = me.listProposals(dir);
+									if (proposals.length > 0) {
+										// Every line an answer will read once confirmed, not just the definition (8SO F2 on #83).
+										addSystemMessage(
+											`Proposed, waiting for /me confirm <term>:\n${proposals
+												.map((f) => {
+													const term = f.file.replace(/\.md$/, "");
+													return (
+														me.proposalPreview(dir, term) ??
+														`${term} cannot be confirmed: it has hidden characters or is not written as a term. Ask for ${term} to be proposed again.`
+													);
+												})
+												.join("\n\n")}`,
+										);
+									}
 									addSystemMessage(
 										facts.length === 0
 											? `Nothing in ${dir} yet. Try /me add <text>, or 8gent me import <dir>.`
@@ -8312,6 +8410,7 @@ export function App({
 					role: "system" as const,
 					content:
 						"[No model available] No Ollama models detected.\n" +
+						// local-first-gate: fallback a notice telling the person what to run; nothing is installed by it
 						"Pull a model first: ollama pull qwen3:14b\n" +
 						"Or switch provider with /provider",
 					timestamp: new Date(),
@@ -8827,7 +8926,7 @@ export function App({
 								store.branch(entryId);
 								const onPath = store.messages(entryId);
 								setMessages(storedToBubbles(onPath, store.messageTimes()));
-								seedAgentHistory(activeTabIdRef.current, onPath);
+								seedAgentHistory(activeTabIdRef.current, onPath, store.readSyncedNotes);
 								lastSaveCount.current = onPath.length;
 								addSystemMessage(
 									`Continuing from entry ${entryId} (${onPath.length} messages on this path).`,

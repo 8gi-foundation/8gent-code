@@ -14,7 +14,9 @@ import { EventEmitter } from "node:events";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pruneDoneJobs, writeJobFile } from "../core/job-file";
+import { newModelId } from "../core/model-id";
 import type { AgentConfig as EightAgentConfig } from "../eight/types";
+import { type ImportedNotesGate, wordsStay } from "../permissions/imported-notes";
 import type { PermissionModeHolder } from "../permissions/permission-mode";
 import { hostedAllowed, isHostedProvider } from "../providers/failover";
 import { withChildGuidance } from "./child-guidance";
@@ -122,6 +124,17 @@ export interface ChildRuntime {
 	runtime: string;
 	model: string;
 	baseUrl?: string;
+	/** The key of that endpoint. Read only by childKey: never in a child's config, a list or a record. */
+	apiKey?: string;
+	/** The session's synced-notes gate (#148): a child answers to it too. */
+	notes?: ImportedNotesGate;
+}
+
+/** The spawner's key, for a child on the same provider and endpoint; any other child gets none. */
+function childKey(config: AgentConfig): { apiKey?: string } {
+	const from = _parentSession.getStore()?.();
+	const same = from?.runtime === config.runtime && from.baseUrl === config.baseUrl;
+	return same && from.apiKey ? { apiKey: from.apiKey } : {};
 }
 
 /** The provider of the agent whose turn is in flight, read when a child is spawned. */
@@ -142,6 +155,11 @@ export function currentParentSession(): ChildRuntime | undefined {
 	if (!get) return undefined;
 	const { runtime, model, baseUrl } = get();
 	return { runtime, model, ...(baseUrl ? { baseUrl } : {}) };
+}
+
+/** The synced-notes gate of the turn in flight (#148); undefined outside any session. */
+export function currentNotesGate(): ImportedNotesGate | undefined {
+	return _parentSession.getStore()?.().notes;
 }
 
 /**
@@ -222,6 +240,10 @@ export interface SpawnedAgent {
 	filesChanged: string[];
 	/** Hash of each scoped file at spawn (#3126); compared when the agent ends. */
 	scopeBaseline: ScopeBaseline;
+	/** It holds synced note text (#148), from its spawner or from its own recall. */
+	readSyncedNotes: boolean;
+	/** Its spawner's conversation goes only to models on this computer, so its text does too (#141). */
+	staysHere: boolean;
 	/** Per scoped file: unchanged, fixed (its test passes), test fails, or not verified. */
 	verification?: FileVerdict[];
 }
@@ -279,7 +301,8 @@ export class AgentPool extends EventEmitter {
 	private sharedContext: Map<string, SharedContext> = new Map();
 	private maxConcurrent: number;
 	private runningCount = 0;
-	private idCounter = 0;
+	/** The session that spawned each agent: a queued one starts from a sibling's finish (#148). */
+	private spawners = new Map<string, (() => ChildRuntime) | undefined>();
 
 	constructor(maxConcurrent = 4) {
 		super();
@@ -319,6 +342,9 @@ export class AgentPool extends EventEmitter {
 		const hosted = hostedChildRefusal(runtime, model);
 		if (hosted) throw new Error(hosted);
 		const baseUrl = config?.baseUrl ?? (sameRuntime ? parent.baseUrl : undefined);
+		const notes = currentNotesGate();
+		const held = notes?.refusal({ provider: runtime, model, endpoint: baseUrl });
+		if (held) throw new Error(held);
 		// A new run is the moment to drop yesterday's finished rows (an event, not a timer).
 		pruneDoneJobs(24 * 60 * 60 * 1000);
 		const agentId = this.generateId("agent");
@@ -357,9 +383,12 @@ export class AgentPool extends EventEmitter {
 			tokenCount: 0,
 			filesChanged: [],
 			scopeBaseline: snapshotScope(agentConfig.workingDirectory, agentConfig.allowedPaths),
+			readSyncedNotes: notes?.held ?? false,
+			staysHere: notes?.staysHere ?? false,
 		};
 
 		this.agents.set(agentId, spawnedAgent);
+		this.spawners.set(agentId, _parentSession.getStore());
 
 		// Start execution if under concurrency limit
 		if (this.runningCount < this.maxConcurrent) {
@@ -377,7 +406,10 @@ export class AgentPool extends EventEmitter {
 	 */
 	private executeAgent(agentId: string): Promise<void> {
 		const depth = this.agents.get(agentId)?.config.depth ?? MAX_AGENT_DEPTH;
-		return _depth.run(Math.max(depth, PROCESS_AGENT_DEPTH), () => this.runAgent(agentId));
+		const spawner = this.spawners.get(agentId) as () => ChildRuntime;
+		return _depth.run(Math.max(depth, PROCESS_AGENT_DEPTH), () =>
+			_parentSession.run(spawner, () => this.runAgent(agentId)),
+		);
 	}
 
 	/** The agent's model loop, run inside executeAgent's depth binding. */
@@ -402,6 +434,7 @@ export class AgentPool extends EventEmitter {
 				model: spawnedAgent.config.model,
 				runtime: spawnedAgent.config.runtime as AgentRuntimeName,
 				baseUrl: spawnedAgent.config.baseUrl,
+				...childKey(spawnedAgent.config),
 				...(spawnedAgent.config.providerPinned ? { providerPinned: true } : {}),
 				systemPrompt: spawnedAgent.config.systemPrompt,
 				maxTurns: spawnedAgent.config.maxTurns,
@@ -411,6 +444,12 @@ export class AgentPool extends EventEmitter {
 				// A sub-agent never opens windows on the user's screen (#3107).
 				openOnWrite: false,
 				events: {
+					onSyncedNotesHeld: () => {
+						spawnedAgent.readSyncedNotes = true;
+					},
+					onStaysHere: () => {
+						spawnedAgent.staysHere = true;
+					},
 					onToolEnd: (e) => {
 						const file = scopedWriteTarget(e.toolName, e.args);
 						if (!e.success || !SCOPED_WRITE_TOOLS.has(e.toolName) || typeof file !== "string")
@@ -447,7 +486,8 @@ export class AgentPool extends EventEmitter {
 			}
 
 			// Evidence before "completed": did the scoped files change, and do their tests pass?
-			if (Object.keys(spawnedAgent.scopeBaseline).length > 0) {
+			// Not in a held conversation: the test is code the helper wrote, and nobody said yes to it (#201).
+			if (Object.keys(spawnedAgent.scopeBaseline).length > 0 && !wordsStay(spawnedAgent)) {
 				try {
 					// Run the test the way the sub-agent's own run_command would: an
 					// executor built exactly as the Agent builds its own, so every gate
@@ -683,8 +723,7 @@ export class AgentPool extends EventEmitter {
 	 * Generate unique ID
 	 */
 	private generateId(prefix: string): string {
-		this.idCounter++;
-		return `${prefix}-${Date.now()}-${this.idCounter}`;
+		return newModelId(`${prefix}-`);
 	}
 
 	/**
@@ -719,6 +758,7 @@ export class AgentPool extends EventEmitter {
 				agent.status === "cancelled"
 			) {
 				this.agents.delete(id);
+				this.spawners.delete(id);
 				cleared++;
 			}
 		}
@@ -751,7 +791,6 @@ export class TaskQueue extends EventEmitter {
 	private completed: Map<string, QueuedTask> = new Map();
 	private agentPool: AgentPool;
 	private isProcessing = false;
-	private idCounter = 0;
 
 	constructor(agentPool: AgentPool) {
 		super();
@@ -979,8 +1018,7 @@ export class TaskQueue extends EventEmitter {
 	 * Generate unique ID
 	 */
 	private generateId(prefix: string): string {
-		this.idCounter++;
-		return `${prefix}-${Date.now()}-${this.idCounter}`;
+		return newModelId(`${prefix}-`);
 	}
 }
 

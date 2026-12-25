@@ -45,6 +45,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ActorKind, CapabilityAuditStore, LogCapabilityInput } from "../audit/index.js";
 import type { CapabilityRequest, EnforceOptions } from "../permissions/capability-manifest.js";
+import { isWithheld } from "../permissions/held-files.js";
 import { realpathLoose, securityEnvSnapshot } from "../permissions/run-command-sandbox.js";
 import type { PolicyDecision } from "../permissions/types.js";
 import { enforceSkillScope } from "./capability-scope.js";
@@ -471,7 +472,12 @@ export class SkillManager {
 			// Create example skill
 			this.createExampleSkill();
 		}
-		const skillFiles = fs.readdirSync(this.skillsDirectory).filter((f) => f.endsWith(".md"));
+		// A README is documentation, not a skill. Loading it fails on the missing
+		// frontmatter and is reported as a broken skill, which is what CI caught:
+		// the bundled skills directory ships a README.md next to its SKILL.md files.
+		const skillFiles = fs
+			.readdirSync(this.skillsDirectory)
+			.filter((f) => f.endsWith(".md") && !/^readme\.md$/i.test(f));
 		// Once the owner has brought their setup home, ~/.claude and ~/.agents are no longer read live.
 		const imported = hasImported(home);
 		const importedFiles = imported ? this.importedSkillMdPaths(home) : [];
@@ -625,6 +631,8 @@ export class SkillManager {
 	}
 
 	private tryIngestSkillFile(filePath: string, tier: SkillTier): void {
+		// A held chat may have written it (#206), and a skill goes to every chat unasked.
+		if (isWithheld(filePath)) return;
 		try {
 			const bytes = fs.readFileSync(filePath);
 			const { frontmatter, body } = parseFrontmatter(bytes.toString("utf-8"));

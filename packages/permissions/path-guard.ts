@@ -13,8 +13,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isPathWithin, pathFor } from "../core/path-within";
+import { TRUSTED_DATA_NAMES, type TrustedName, foldName, trustedDataName } from "./data-root-files";
 import { getKeyPath } from "./goal-state-hmac";
-import { securityEnvSnapshot } from "./run-command-sandbox";
+import { protectedDataRoots, securityEnvSnapshot } from "./run-command-sandbox";
 import { resolveSafe } from "./src/workspace-boundary";
 
 /** What the caller will do with the path. The default is "write": the stricter reading. */
@@ -62,6 +63,8 @@ const PROTECTED_HOME_FILES = [
 	// Agent audit files: the record of what agent tools did is not for agent tools to change (#3735).
 	[".8gent", "audit.jsonl"],
 	[".8gent", "permissions-audit.jsonl"],
+	// The record of what the harness learned (#239): tools may not rewrite it (#243).
+	[".8gent", "learned.jsonl"],
 	// The saved yolo answer: a tool that could write it would turn off the cards for itself (8SO).
 	[".8gent", "yolo.json"],
 ];
@@ -248,6 +251,55 @@ export function isStartupCodePath(resolved: string, host: PathGuardHost = {}): b
 	return files.includes(target) || dirs.some((d) => isPathWithin(target, d, h.platform));
 }
 
+/** ~/.8gent/me and EIGHT_ME_DIR (relative to home, as memory/me.ts meDir resolves it). */
+export function founderMapRoots(host: Required<PathGuardHost>): string[] {
+	const { platform, home } = host;
+	const roots = [pathFor(platform).join(home, ".8gent", "me")];
+	if (process.env.EIGHT_ME_DIR) roots.push(process.env.EIGHT_ME_DIR);
+	return roots.map((r) => resolveSafe(r, home, platform));
+}
+
+/** True when `resolved` lies in the founder's map folder but outside its proposed/ folder. */
+export function isFounderMapWrite(resolved: string, host: Required<PathGuardHost>): boolean {
+	const { platform, home } = host;
+	const flavor = pathFor(platform);
+	const fold = (s: string) => (foldsCase(platform) ? s.toLowerCase() : s);
+	const target = fold(resolved);
+	return founderMapRoots(host).some((r) => {
+		const root = fold(r);
+		return (
+			isPathWithin(target, root, platform) &&
+			!isPathWithin(target, flavor.join(root, "proposed"), platform)
+		);
+	});
+}
+
+/**
+ * The name of 8gent's own that `resolved` (absolute, realpath'd) is or lies in, under any data
+ * root, or null. One list with the run_command sandbox: data-root-files.ts. The founder's map is
+ * not answered here, because a file tool may write its proposed/ folder (isFounderMapWrite).
+ */
+export function ownTrustedName(resolved: string, host: PathGuardHost = {}): string | null {
+	const platform = host.platform ?? process.platform;
+	const home = host.home ?? homeDir();
+	const flavor = pathFor(platform);
+	const folds = foldsCase(platform);
+	const fold = (s: string) => (folds ? foldName(s) : s);
+	const roots = [
+		flavor.join(home, ".8gent"),
+		// Of this machine only: a test may ask about another one.
+		...(platform === process.platform ? protectedDataRoots() : []),
+	];
+	const target = fold(resolved);
+	for (const r of roots) {
+		const root = fold(resolveSafe(r, home, platform));
+		if (target === root || !isPathWithin(target, root, platform)) continue;
+		const name = trustedDataName(flavor.relative(root, target).split(flavor.sep), folds);
+		if (name && name !== "me") return name;
+	}
+	return null;
+}
+
 // ============================================
 // Public API
 // ============================================
@@ -266,16 +318,41 @@ export function validatePath(
 	host: PathGuardHost = {},
 	access: PathAccess = "write",
 ): ValidatePathResult {
+	const result = checkPath(rawPath, workingDirectory, host, access);
+	if (result.ok || access === "read" || !rawPath) return result;
+	const platform = host.platform ?? process.platform;
+	const home = host.home ?? homeDir();
+	const own = ownTrustedName(
+		resolveSafe(expandHome(rawPath, home, platform), workingDirectory, platform),
+		{
+			platform,
+			home,
+		},
+	);
+	const setting = own && TRUSTED_DATA_NAMES[own].setting;
+	return setting ? { ok: false, reason: `${result.reason}; use ${setting} instead` } : result;
+}
+
+/** A leading ~ means home, as the file tools expand it: compare what they will open (#3595). */
+function expandHome(p: string, home: string, platform: NodeJS.Platform): string {
+	return p === "~" || p.startsWith("~/") || p.startsWith("~\\")
+		? pathFor(platform).join(home, p.slice(1))
+		: p;
+}
+
+function checkPath(
+	rawPath: string,
+	workingDirectory: string,
+	host: PathGuardHost,
+	access: PathAccess,
+): ValidatePathResult {
 	const platform = host.platform ?? process.platform;
 	if (typeof rawPath !== "string" || rawPath.length === 0) {
 		return { ok: false, reason: "empty path" };
 	}
 
-	// 0. A leading ~ means home, as the file tools expand it; compare what they will
-	// open, not the spelling (a "~/.8gent/settings.json" bypass, #3595).
-	if (rawPath === "~" || rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
-		rawPath = pathFor(platform).join(host.home ?? homeDir(), rawPath.slice(1));
-	}
+	// 0. "~/.8gent/settings.json" is not a way past this (#3595).
+	rawPath = expandHome(rawPath, host.home ?? homeDir(), platform);
 
 	// 1. UNC paths are rejected before any normalisation.
 	if (isUncPath(rawPath)) {
@@ -387,6 +464,28 @@ export function validatePath(
 		return { ok: false, reason: "protected 8gent startup code" };
 	}
 
+	// 5f. The founder's map (8gi-ops#419): ~/.8gent/me (or EIGHT_ME_DIR) is the person's own.
+	// A tool may write only under its proposed/ folder; the founder confirms with /me confirm.
+	if (
+		access === "write" &&
+		isFounderMapWrite(resolved, { platform, home: host.home ?? homeDir() })
+	) {
+		return { ok: false, reason: "protected founder map" };
+	}
+
+	// 5g. Everything else 8gent acts on in its own folder (#210): permissions, programs, schedules,
+	// where words and keys go, and records. Reached when 8gent is started in the home folder.
+	if (access === "write") {
+		const own = ownTrustedName(resolved, { platform, home: host.home ?? homeDir() });
+		if (own) {
+			const { use } = TRUSTED_DATA_NAMES[own] as TrustedName;
+			return {
+				ok: false,
+				reason: `${own} is 8gent's own (${use}), and file tools do not change it`,
+			};
+		}
+	}
+
 	// 6. Protected basenames anywhere (e.g. a .netrc dropped into the project).
 	// NTFS matches names case-insensitively, so ID_RSA opens id_rsa.
 	const base = pathFor(platform).basename(resolved);
@@ -397,6 +496,9 @@ export function validatePath(
 	return { ok: true };
 }
 
+/** Every `+` with the spaces around it. A row of them is one match, and a row of spaces is read once. */
+const PLUSES = /(?<!\s)\s*\+[\s+]*/g;
+
 /**
  * True when a shell command names an agent audit file or directory. A speed
  * bump, not a parser: the file-tool checks above are the boundary. Quoting,
@@ -406,7 +508,7 @@ export function commandTouchesAuditFiles(command: string): boolean {
 	const dataDir = process.env.EIGHT_DATA_DIR;
 	const flat = command
 		.replace(/["'`\\]/g, "")
-		.replace(/\s*\+\s*/g, "")
+		.replace(PLUSES, "")
 		.toLowerCase();
 	if (/(?:^|[^a-z0-9_-])(?:permissions-)?audit\.jsonl\b/.test(flat)) return true;
 	if (/\.8gent\/+audit\b/.test(flat)) return true;
@@ -462,7 +564,7 @@ function sessionRecordPatterns(includeRoot = true): RegExp[] {
 export function commandMutatesSessionRecords(command: string): boolean {
 	const flat = command
 		.replace(/["'`\\]/g, "")
-		.replace(/\s*\+\s*/g, "")
+		.replace(PLUSES, "")
 		.toLowerCase();
 	const pats = sessionRecordPatterns();
 	const names = (t: string) => pats.some((p) => p.test(t));
@@ -566,13 +668,14 @@ function squash(s: string): string {
 	return s.toLowerCase().replace(/["'`\s+\\]/g, "");
 }
 
+// The folder before the name stops at the next separator: a match over one starts again behind it.
 const INTERPRETER_WORD =
-	/(?:^|[\s;&|(])(?:\S*\/)?(?:python[\d.]*|node|nodejs|perl|ruby|deno|bunx?|php|lua|osascript|sh|bash|zsh|dash|ksh)(?=\s)/;
+	/(?:^|[\s;&|(])(?:[^\s;&|(]*\/)?(?:python[\d.]*|node|nodejs|perl|ruby|deno|bunx?|php|lua|osascript|sh|bash|zsh|dash|ksh)(?=\s)/;
 
 /** Text a shell runs without it appearing as words: substitutions, and scripts piped into a shell. */
 const SUBSTITUTION = /\$\(|`|<\(/;
 const PIPE_TO_SHELL =
-	/\|\s*(?:sudo\s+)?(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|python[\d.]*|node|perl|ruby|bun)(?=\s|$)(?!\s+-c\b)/;
+	/\|\s*(?:sudo\s+)?(?:[^\s|]*\/)?(?:sh|bash|zsh|dash|ksh|python[\d.]*|node|perl|ruby|bun)(?=\s|$)(?!\s+-c\b)/;
 const DECODER = /(?:^|[\s|;&(])(?:base64|xxd|openssl|uudecode|gunzip|zcat|gzip\s+-d|rev)(?=\s|$)/;
 
 /** git subcommands that write the work tree or repository they run in. */
@@ -601,8 +704,39 @@ const STARTUP_MENTION = new RegExp(
 	"i",
 );
 
-/** Path-like spans inside a token (`--out=X`, `of=X`, `open(X,w)`). */
-const PATH_SPAN = /[~$\w{}./-]*\.8gent[/\\]+[\w./*?{}-]*/gi;
+/**
+ * Path-like spans inside a token (`--out=X`, `of=X`, `open(X,w)`): letters
+ * that can be in a path, up to the last `.8gent/` in their row, and what follows it. Found in one
+ * pass: as one pattern it started again at every letter, and a long word took seconds.
+ */
+const SPAN_RUN = /[~$\w{}./-]+/g;
+const SPAN_CORE = /\.8gent(?=[/\\])/gi;
+const SPAN_END = /[/\\]+[\w./*?{}-]*/y;
+function pathSpans(tok: string): string[] {
+	const cores = Array.from(tok.matchAll(SPAN_CORE), (m) => m.index);
+	if (cores.length === 0) return [];
+	const spans: string[] = [];
+	let from = 0;
+	let next = 0;
+	for (const run of tok.matchAll(SPAN_RUN)) {
+		const start = Math.max(from, run.index);
+		let core = -1; // The last `.8gent/` in this run: the pattern was greedy.
+		for (; next < cores.length && cores[next] < run.index + run[0].length; next++)
+			if (cores[next] >= start) core = cores[next];
+		if (core < 0) continue;
+		SPAN_END.lastIndex = core + ".8gent".length;
+		SPAN_END.exec(tok);
+		from = SPAN_END.lastIndex;
+		spans.push(tok.slice(start, from));
+	}
+	return spans;
+}
+
+/**
+ * Slashes at the end of a path, and `/.`. One way to match each text and one place to start: with a
+ * repeat inside a repeat, each further slash doubled the time.
+ */
+const END_SLASHES = /(?<![/\\]\.?)[/\\]+(?:\.[/\\]+)*\.?$/;
 
 function globToRegExp(glob: string, fold: boolean): RegExp {
 	let re = "";
@@ -630,8 +764,65 @@ export function commandWritesStartupCode(
 	cwd: string = process.cwd(),
 	host: PathGuardHost = {},
 ): boolean {
+	return commandWritesInto(command, cwd, host, {
+		isProtected: (abs, h) => isStartupCodePath(abs, h),
+		mention: STARTUP_MENTION,
+		split: SPLIT_MENTION,
+		globTargets: (h, last) => {
+			const { files, dirs } = startupCodeTargets(h);
+			return [...files, ...dirs, ...dirs.map((d) => pathFor(h.platform).join(d, last))];
+		},
+	});
+}
+
+/** `.8gent/me` (the folder, or anything in it) but not `.8gent/me/proposed/...`. */
+const MAP_MENTION = /\.8gent[/\\]+me(?:[/\\]+(?!proposed(?:[/\\]|$|[^\w.-]))|(?![\w.-]))/i;
+/** The same once quotes, spaces and `+` are squashed: `'.8gent','me','customer.md'`. */
+const MAP_SPLIT = /\.8gent[^a-z0-9]{0,4}me(?![a-z0-9])(?![^a-z0-9]{0,4}proposed)/;
+
+/**
+ * True when a shell command would write, delete, move or link into the founder's map
+ * (~/.8gent/me, or EIGHT_ME_DIR) outside its proposed/ folder (8SO F1 on #83). The same
+ * resolution as commandWritesStartupCode; the run_command sandbox is the boundary.
+ */
+export function commandWritesFounderMap(
+	command: string,
+	cwd: string = process.cwd(),
+	host: PathGuardHost = {},
+): boolean {
+	return commandWritesInto(command, cwd, host, {
+		isProtected: (abs, h) => isFounderMapWrite(abs, h),
+		mention: MAP_MENTION,
+		split: MAP_SPLIT,
+		globTargets: (h, last) =>
+			founderMapRoots(h).flatMap((r) => {
+				const j = pathFor(h.platform).join;
+				return [r, j(r, last), j(r, "ME.md"), j(r, "history.jsonl")];
+			}),
+	});
+}
+
+interface ShellWriteTarget {
+	/** A resolved absolute path the command may not write. */
+	isProtected(abs: string, host: Required<PathGuardHost>): boolean;
+	/** The target named in text no resolver can follow (an unknown variable, inline code). */
+	mention: RegExp;
+	/** `mention` after squash(): quotes, spaces and `+` gone, lower case. */
+	split: RegExp;
+	/** Concrete protected paths a glob is tested against; `last` is the glob's final part. */
+	globTargets(host: Required<PathGuardHost>, last: string): string[];
+}
+
+function commandWritesInto(
+	command: string,
+	cwd: string,
+	host: PathGuardHost,
+	target: ShellWriteTarget,
+): boolean {
 	const platform = host.platform ?? process.platform;
 	const home = host.home ?? homeDir();
+	const h = { platform, home };
+	const isTargetPath = (abs: string) => target.isProtected(abs, h);
 	const fold = foldsCase(platform);
 	const flavor = pathFor(platform);
 	// Unresolvable text ($(...), backticks, a script piped into a shell): refuse whenever the
@@ -643,9 +834,9 @@ export function commandWritesStartupCode(
 	if ((SUBSTITUTION.test(command) || pipedToShell) && mentionsHome) return true;
 	if (pipedToShell && DECODER.test(command)) return true;
 	// Inline interpreter code is split on ; like shell text, so judge it whole.
-	if (INTERPRETER_WORD.test(command) && SPLIT_MENTION.test(squash(command))) return true;
+	if (INTERPRETER_WORD.test(command) && target.split.test(squash(command))) return true;
 
-	const flat = command.replace(/["'`\\]/g, "").replace(/\s*\+\s*/g, "");
+	const flat = command.replace(/["'`\\]/g, "").replace(PLUSES, "");
 	const vars = new Map<string, string>([["HOME", home]]);
 	let dir = cwd;
 
@@ -654,25 +845,23 @@ export function commandWritesStartupCode(
 		if (t === "~" || t.startsWith("~/")) t = home + t.slice(1);
 		return t.includes("$") ? null : t;
 	};
-	const { files, dirs } = startupCodeTargets({ platform, home });
 	const isProtected = (tok: string): boolean => {
 		if (!tok) return false;
 		const t = expand(tok);
 		// An unknown variable: judge the literal spelling.
-		if (t === null) return STARTUP_MENTION.test(tok);
+		if (t === null) return target.mention.test(tok);
 		if (/[*?]/.test(t)) {
 			const re = globToRegExp(flavor.resolve(dir, t), fold);
-			const last = flavor.basename(t);
-			return [...files, ...dirs, ...dirs.map((d) => flavor.join(d, last))].some((p) => re.test(p));
+			return target.globTargets(h, flavor.basename(t)).some((p) => re.test(p));
 		}
-		return isStartupCodePath(resolveSafe(t, dir, platform), { platform, home });
+		return isTargetPath(resolveSafe(t, dir, platform));
 	};
 	/** The token, every `=` value in it, and every startup-code path span in it. */
-	const candidates = (tok: string): string[] => {
-		const out = [tok, ...tok.split("=").slice(1)];
-		for (const m of tok.matchAll(PATH_SPAN)) out.push(m[0]);
-		return out;
-	};
+	const candidates = (tok: string): string[] => [
+		tok,
+		...tok.split("=").slice(1),
+		...pathSpans(tok),
+	];
 	const anyProtected = (tok: string) => candidates(tok).some(isProtected);
 	/** HOME itself, ~/.8gent itself or the data dir: a swap or a copy into it lands startup code. */
 	const roots = [
@@ -687,8 +876,8 @@ export function commandWritesStartupCode(
 	const rootOrProtected = (tok: string): boolean => {
 		const t = expand(tok);
 		if (t === null) return /^~|\$\{?HOME\b|\.8gent/i.test(tok);
-		const r = resolveSafe(t.replace(/(?:[/\\]+\.?)+$/, "") || t, dir, platform);
-		return isRootPath(r) || isStartupCodePath(r, { platform, home });
+		const r = resolveSafe(t.replace(END_SLASHES, "") || t, dir, platform);
+		return isRootPath(r) || isTargetPath(r);
 	};
 	/** A script file the interpreter will run, if it exists and is small enough to read. */
 	const scriptMentions = (file: string | undefined): boolean => {
@@ -698,14 +887,17 @@ export function commandWritesStartupCode(
 			const abs = resolveSafe(t, dir, platform);
 			const st = fs.statSync(abs);
 			if (!st.isFile() || st.size > 1_000_000) return false;
-			return SPLIT_MENTION.test(squash(fs.readFileSync(abs, "utf-8")));
+			return target.split.test(squash(fs.readFileSync(abs, "utf-8")));
 		} catch {
 			return false;
 		}
 	};
 
 	for (const raw of flat.split(/;|&&|\|\||\||\n/)) {
-		let seg = raw.trim().replace(/^[({]\s*|\s*[)}]$/g, "");
+		let seg = raw
+			.trim()
+			.replace(/^[({]\s*/, "")
+			.replace(/(?<!\s)\s*[)}]$/, "");
 		if (!seg) continue;
 		// A redirect onto startup code: >, >>, &>, 2> (not >&, not 2>&1).
 		for (const m of seg.matchAll(/(?:\d|&)?>{1,2}\|?(?!&)\s*([^\s;&|<>()]+)/g))
@@ -735,7 +927,7 @@ export function commandWritesStartupCode(
 			continue;
 		}
 		// Inside startup code, anything but a read writes there, named or not (npm install).
-		const inside = isStartupCodePath(resolveSafe(dir, dir, platform), { platform, home });
+		const inside = isTargetPath(resolveSafe(dir, dir, platform));
 		if (READ_ONLY_VERBS.has(verb)) continue;
 		if (verb === "find") {
 			if (
@@ -749,7 +941,7 @@ export function commandWritesStartupCode(
 		// An interpreter can write anything it names, in ways no verb list sees: its inline
 		// code, and the script file it runs (a file written by an earlier call).
 		if (INTERPRETER_VERB.test(verb)) {
-			if (STARTUP_MENTION.test(seg) || SPLIT_MENTION.test(squash(raw))) return true;
+			if (target.mention.test(seg) || target.split.test(squash(raw))) return true;
 			const pos = args.filter((a) => !a.startsWith("-"));
 			if (scriptMentions(pos[0] === "run" ? pos[1] : pos[0])) return true;
 		}

@@ -13,7 +13,6 @@
  * any regex, scrubbed before projection and again after, never names a file.
  */
 
-import { randomUUID } from "node:crypto";
 import {
 	constants,
 	closeSync,
@@ -25,6 +24,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { resolveHome } from "../core/home";
+import { newModelId } from "../core/model-id";
 import type { MCPClient, MCPToolResult } from "./client";
 import type { ServerConfig } from "./config";
 import { clean, formatToolResult } from "./index";
@@ -270,7 +270,7 @@ function sessionDir(dataDir: string): string {
 
 /** Store a result; the handle and the file name are made here, never by the caller's data. */
 export function storeResult(text: string, dataDir: string): { handle: string; path: string } {
-	const handle = randomUUID();
+	const handle = newModelId("", 24);
 	const path = join(sessionDir(dataDir), `${handle}.txt`);
 	const fd = openSync(
 		path,

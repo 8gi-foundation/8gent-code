@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { safeBunFlags } from "../packages/core/bun-flags";
+import { systemProgram } from "../packages/core/system-program";
 import { normalizeSubcommand, unknownSubcommandLines } from "../packages/eight/subcommand-match.ts";
 import { refuseIfNested } from "../packages/permissions/nested-guard";
 import { petRequested } from "../packages/pet/opt-in";
@@ -17,7 +18,7 @@ import { nodeExecPath, tuiProcessEnv } from "./termux-exec.js";
 // An 8gent tool shell marks its child env; a second 8gent inside it refuses to start (#4715).
 refuseIfNested();
 
-const VERSION = "0.20.47";
+const VERSION = "0.20.50";
 const RELAUNCH_EXIT_CODE = 75; // packages/eight/update-resume.ts
 
 // Two different "here" directories matter, and conflating them is what broke
@@ -98,6 +99,7 @@ COMMANDS:
                               --image <path> attaches one png/jpg/gif/webp: max 20 MB, downscaled to fit 2560x2560,
                               must be inside the working directory (local vision model, text-tool path only)
   doctor                      Check system health (Ollama, models, tools, config)
+  runs                        What did CI do? The newest runs, and the newest failure explained
   model-pin [model]           Accept the current digest and quantisation of a pinned local model
   deck render <spec.json> [out.mp4]  Render a JSON deck spec into an mp4: the same deterministic
                               renderer as the render_video_deck tool, paths inside the current directory
@@ -121,6 +123,7 @@ COMMANDS:
   session <sub>               Session history & resume
   preferences <sub>           Get/set user preferences
   memory <sub>                Remember, recall, forget
+  permissions private         Forget private files you deleted (asks about each one)
   onboard                     Run onboarding (auto-detect + configure)
   status                      Show full system status
   init                        Initialize 8gent in current directory
@@ -168,6 +171,7 @@ MEMORY COMMANDS:
   memory forget <id>          Delete a memory
   memory stats                Show memory statistics
   memory serve                Serve memory read-only over stdio for other tools
+  memory sync --dry-run       Count notes from other tools that would be copied (copying is off for now)
 
 CRON COMMANDS:
   cron list                   List scheduled jobs
@@ -278,6 +282,7 @@ const DEPTH_EXEMPT_COMMANDS = new Set([
 	"symbol",
 	"search",
 	"doctor",
+	"runs",
 	"model-pin",
 	"deck",
 	"bug",
@@ -368,8 +373,11 @@ async function main() {
 		args.includes("--infinite") || args.includes("-infinite") || args.includes("-i");
 	if (hasInfiniteFlag) {
 		// Import and enable infinite mode globally
+		// Not for the daemon: it serves many chats, and this switch covers the whole process (#220).
 		const { enableInfiniteMode } = await import("../packages/permissions");
-		enableInfiniteMode();
+		if (args.find((a) => !a.startsWith("-")) === "daemon")
+			console.log("--infinite does not apply to the daemon; ignored.");
+		else enableInfiniteMode();
 		// Remove the flag from args
 		const filteredArgs = args.filter((a) => a !== "--infinite" && a !== "-infinite" && a !== "-i");
 		args.length = 0;
@@ -504,6 +512,13 @@ async function main() {
 			await tuiCommand(restArgs);
 			break;
 
+		case "skills-explain": {
+			// Copied from prime-agent: every skill as active, or skipped with the
+			// reason - the manager already holds all three lists.
+			const { explainSkills } = await import("../packages/skills/explain.ts");
+			process.stdout.write(await explainSkills());
+			return;
+		}
 		case "run": {
 			const { runRunCommand } = await import("../packages/eight/run.ts");
 			const code = await runRunCommand(restArgs);
@@ -637,6 +652,15 @@ async function main() {
 
 		case "doctor":
 			await doctorCommand();
+			break;
+
+		case "runs":
+			await runsCommand(restArgs);
+			break;
+
+		case "bless":
+			// hold, made runnable: every number dated and reproducible, refusing on regression.
+			await blessCommand(restArgs);
 			break;
 
 		case "durable-run": {
@@ -809,6 +833,10 @@ async function offerSafetyJudge(afterUpdate = false): Promise<void> {
  * so the user can grant them in two clicks.
  */
 async function permissionsCommand(args: string[]): Promise<void> {
+	if (args[0] === "private") {
+		const { runPrivateFiles } = await import("../packages/permissions/private-files-command.ts");
+		process.exit(await runPrivateFiles(process.cwd()));
+	}
 	const { checkPermissions, openPrivacyPane } = await import("../packages/hands/index.ts");
 	const shouldOpen = args.includes("--open") || args.includes("-o");
 	const report = checkPermissions();
@@ -1266,7 +1294,7 @@ async function demoCommand(args: string[]) {
 
 // Spawn Lil Eight dock pet (non-blocking, idempotent)
 async function spawnPet(sessionId?: string) {
-	const { spawn: spawnProc, execSync } = await import("node:child_process");
+	const { spawn: spawnProc, execSync, execFileSync } = await import("node:child_process");
 	const platform = process.platform; // darwin, win32, linux
 
 	// macOS: native Swift dock pet
@@ -1370,7 +1398,7 @@ async function spawnPet(sessionId?: string) {
 	} catch {}
 	// Not running - spawn it
 	if (fs.existsSync(lilEightScript)) {
-		const pet = spawnProc("bash", [lilEightScript, "start"], {
+		const pet = spawnProc(systemProgram("bash"), [lilEightScript, "start"], {
 			detached: true,
 			stdio: "ignore",
 		});
@@ -1382,8 +1410,8 @@ async function spawnPet(sessionId?: string) {
 		if (fs.existsSync(buildScript)) {
 			console.log("\x1b[36m[pet] Building Lil Eight...\x1b[0m");
 			try {
-				execSync(`bash "${buildScript}"`, { stdio: "pipe" });
-				const pet = spawnProc("bash", [lilEightScript, "start"], {
+				execFileSync(systemProgram("bash"), [buildScript], { stdio: "pipe" });
+				const pet = spawnProc(systemProgram("bash"), [lilEightScript, "start"], {
 					detached: true,
 					stdio: "ignore",
 				});
@@ -1651,7 +1679,7 @@ async function airdropCommand(args: string[]) {
 
 async function petCommand(args: string[]) {
 	const subCmd = args[0] || "start";
-	const { execSync } = await import("node:child_process");
+	const { execSync, execFileSync } = await import("node:child_process");
 	// Same checkout-only sibling asset as in spawnPet(): MODULE_DIR, not EXEC_DIR.
 	const lilEightScript = path.join(MODULE_DIR, "lil-eight.sh");
 	const root = repoRoot();
@@ -1665,7 +1693,7 @@ async function petCommand(args: string[]) {
 		}
 		console.log("Building Lil Eight first...");
 		const buildScript = path.join(root, "apps", "lil-eight", "build.sh");
-		execSync(`bash "${buildScript}"`, { stdio: "inherit" });
+		execFileSync(systemProgram("bash"), [buildScript], { stdio: "inherit" });
 	}
 
 	switch (subCmd) {
@@ -1695,7 +1723,7 @@ async function petCommand(args: string[]) {
 				);
 				process.exit(1);
 			}
-			execSync(`bash "${path.join(root, "apps", "lil-eight", "build.sh")}"`, {
+			execFileSync(systemProgram("bash"), [path.join(root, "apps", "lil-eight", "build.sh")], {
 				stdio: "inherit",
 			});
 			break;
@@ -1908,16 +1936,39 @@ function parseFlags(args: string[]): {
 } {
 	const flags: Record<string, string | boolean> = {};
 	const rest: string[] = [];
-	for (const arg of args) {
-		if (arg.startsWith("--")) {
-			const [key, val] = arg.slice(2).split("=");
-			flags[key] = val || true;
-		} else {
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i] as string;
+		if (!arg.startsWith("--")) {
 			rest.push(arg);
+			continue;
 		}
+		const eq = arg.indexOf("=");
+		const key = eq < 0 ? arg.slice(2) : arg.slice(2, eq);
+		let val = eq < 0 ? "" : arg.slice(eq + 1);
+		if (VALUE_FLAGS.has(key)) {
+			// `--model name` and `--model=name` mean the same. Without a value it is a mistake to
+			// say, never the value `true`, which crashed further on.
+			if (eq < 0 && args[i + 1] && !args[i + 1]?.startsWith("-")) val = args[++i] as string;
+			if (!val) {
+				console.error(`--${key} needs a value, for example --${key}=<${key}>`);
+				process.exit(1);
+			}
+		}
+		flags[key] = val || true;
 	}
 	return { flags, rest };
 }
+
+/** Options that are read as text. All others are switches. */
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"client",
+	"cwd",
+	"diff",
+	"limit",
+	"model",
+	"pr",
+	"provider",
+]);
 
 function jsonOut(data: unknown): void {
 	console.log(JSON.stringify(data, null, 2));
@@ -2119,7 +2170,8 @@ async function chatCommand(args: string[]) {
 	if (!resolvedModel) {
 		const errMsg =
 			choice.provider === "ollama"
-				? "No Ollama models available. Pull a model first: ollama pull qwen3:14b"
+				? // local-first-gate: fallback an error message telling the person what to run; nothing is installed by it
+					"No models available. Start llama.cpp's llama-server and pick it with /provider llama-server, or choose another provider"
 				: await noModelNotice(choice.provider, modelError);
 		if (isJson) {
 			jsonOut({ success: false, error: errMsg });
@@ -2661,6 +2713,11 @@ async function memoryCommand(args: string[]) {
 		process.exit(await serveStdio());
 	}
 
+	if (sub === "sync") {
+		const { runMemorySync } = await import("../packages/skills/import/memory-sync.ts");
+		process.exit(await runMemorySync(!!flags["dry-run"]));
+	}
+
 	const { getMemoryManager } = await import("../packages/memory");
 	const memory = getMemoryManager(cwd);
 
@@ -2671,7 +2728,13 @@ async function memoryCommand(args: string[]) {
 				console.error("Usage: 8gent memory recall <query>");
 				process.exit(1);
 			}
-			const results = await memory.recall(query, 10);
+			// Synced notes are for the person's own terminal, not for a process a model started (#148).
+			const fromModel =
+				process.env.EIGHT_PARENT_SESSION !== undefined ||
+				process.env.EIGHT_AGENT_DEPTH !== undefined;
+			if (fromModel)
+				console.error("Synced notes were left out: an 8gent session started this command.");
+			const results = await memory.recall(query, 10, { includeSynced: !fromModel });
 			if (isJson) {
 				jsonOut({ query, count: results.length, results });
 			} else {
@@ -2680,6 +2743,11 @@ async function memoryCommand(args: string[]) {
 				} else {
 					for (const r of results as any[]) {
 						const entry = r.entry || r.memory;
+						if (entry?.notePath) {
+							const part = entry.fact.split("\n").slice(1, -1).join(" ").slice(0, 400);
+							console.log(`[${(r.score || 0).toFixed(2)}] ${part}\n       from ${entry.notePath}`);
+							continue;
+						}
 						const fact = entry?.fact || entry?.value || entry?.content || JSON.stringify(entry);
 						console.log(`[${(r.score || 0).toFixed(2)}] ${fact.slice(0, 120)}`);
 					}
@@ -2749,7 +2817,7 @@ async function memoryCommand(args: string[]) {
 
 		default:
 			console.error(`Unknown memory subcommand: ${sub}`);
-			console.log("Available: recall, remember, forget, stats, serve");
+			console.log("Available: recall, remember, forget, stats, serve, sync");
 			process.exit(1);
 	}
 }
@@ -2948,7 +3016,7 @@ async function reviewCommand(args: string[]) {
 	const prNumber = flags.pr as string | undefined;
 	const diffFile = flags.diff as string | undefined;
 
-	const { reviewDiff } = await import("../packages/ci/review");
+	const { reviewDiff, reviewProviderNames } = await import("../packages/ci/review");
 	const { execSync } = await import("node:child_process");
 
 	let diff: string;
@@ -2985,6 +3053,14 @@ async function reviewCommand(args: string[]) {
 	}
 
 	const review = await reviewDiff(diff);
+	if (!review) {
+		// No provider answered. Say so as an ERROR result: a sentence that reads
+		// like a review is not a review, and the CI check has to be able to tell.
+		const msg = `No review: no reviewer provider answered (${reviewProviderNames()}).`;
+		if (isJson) jsonOut({ success: false, error: msg });
+		else console.error(msg);
+		return;
+	}
 	if (isJson) {
 		jsonOut({ success: true, review, pr: prNumber || null });
 	} else {
@@ -3104,6 +3180,181 @@ async function stackCommand(): Promise<void> {
 	console.log(text);
 }
 
+/**
+ * `8gent runs`: what did CI do, and why did it fail?
+ *
+ * Reads the forge this workspace publishes to: the newest runs, the newest failure's jobs,
+ * and the first fatal line of each failed job's log. It READS - so it works on a machine
+ * whose CI cannot check out, which is exactly the machine that needed it.
+ *
+ * The forge comes from the workspace's own remote (parseRemote, already tested), so there
+ * is nothing to configure and nothing to get wrong.
+ */
+async function runsCommand(argv: string[]) {
+	const { parseRemote } = await import("../packages/eight/doctor-environment.ts");
+	const { readRuns, formatRuns } = await import("../packages/eight/forge-runs.ts");
+
+	const flag = (name: string): string | undefined => {
+		const i = argv.indexOf(name);
+		return i === -1 ? undefined : argv[i + 1];
+	};
+	const asJson = argv.includes("--json");
+	const limit = Number(flag("--limit") ?? "10") || 10;
+
+	let remote = "";
+	try {
+		const { execSync } = require("node:child_process") as typeof import("node:child_process");
+		remote = String(
+			execSync("git remote get-url origin", {
+				encoding: "utf-8",
+				stdio: ["ignore", "pipe", "ignore"],
+				timeout: 5000,
+			}),
+		).trim();
+	} catch {
+		remote = "";
+	}
+
+	// --repo lets you read someone else's factory; it needs EIGHT_FORGE for the base url,
+	// because a bare owner/name says nothing about where the forge is.
+	const override = flag("--repo");
+	const parsed = override ? parseRemote(`https://example.invalid/${override}`) : parseRemote(remote);
+	if (!parsed) {
+		console.error(
+			remote
+				? `  ${remote} is not an http(s) or scp-style remote, so there is no forge to read`
+				: "  no origin remote here, and no --repo given: there is no forge to read",
+		);
+		process.exitCode = 1;
+		return;
+	}
+	const apiBase = override ? (process.env.EIGHT_FORGE ?? "") : parsed.apiBase;
+	if (!apiBase) {
+		console.error("  --repo needs EIGHT_FORGE set to the forge base url, e.g. http://localhost:3000");
+		process.exitCode = 1;
+		return;
+	}
+
+	// Three sources, in order: the explicit variable, git's own credential store (where a
+	// person already keeps one for this host), then the estate's file.
+	// Cheapest first, and every subprocess bounded: env, then the estate's file, then git's
+	// credential store. git was first and it HUNG - no helper, or a helper waiting on a
+	// prompt - which made the whole command hang for 200 s with no output.
+	const readToken = (): string => {
+		if (process.env.EIGHT_FORGE_TOKEN) return process.env.EIGHT_FORGE_TOKEN;
+		try {
+			const fs = require("node:fs") as typeof import("node:fs");
+			const path = require("node:path") as typeof import("node:path");
+			const f = path.join(process.env.HOME ?? "", ".8gi-repo-token");
+			if (fs.existsSync(f)) return fs.readFileSync(f, "utf-8").trim();
+		} catch {
+			// no file: ask git, which is where a person may keep one for this host
+		}
+		try {
+			const { execSync } = require("node:child_process") as typeof import("node:child_process");
+			const host = apiBase.replace(/^https?:\/\//, "");
+			const out = String(
+				execSync(`printf 'protocol=https\\nhost=${host}\\n\\n' | timeout 3 git credential fill`, {
+					encoding: "utf-8",
+					stdio: ["ignore", "pipe", "ignore"],
+					timeout: 5000,
+				}),
+			);
+			const pass = out.split("\n").find((l) => l.startsWith("password="));
+			if (pass) return pass.slice("password=".length).trim();
+		} catch {
+			// no credential for this host: the request goes unauthenticated and the reader says so
+		}
+		return "";
+	};
+
+	const report = await readRuns({
+		repoUrl: parsed.webUrl,
+		repoPath: parsed.repoPath,
+		apiBase,
+		readToken,
+		limit,
+	});
+	if (asJson) {
+		console.log(JSON.stringify(report, null, 2));
+	} else {
+		const paint = {
+			green: (s: string) => `\x1b[32m${s}\x1b[0m`,
+			red: (s: string) => `\x1b[31m${s}\x1b[0m`,
+			dim: (s: string) => `\x1b[2m${s}\x1b[0m`,
+		};
+		for (const line of formatRuns(report, paint)) console.log(line);
+	}
+	// A factory that could not be read, or a failure that could not be explained, is not a
+	// clean bill: exit non-zero so a script can tell.
+	// exitCode, not exit(): process.exit() straight after a console.log discards the
+	// buffered line, which is how this command first ran with no output at all.
+	process.exitCode = report.note || report.failing ? 1 : 0;
+}
+
+	/**
+	 * `bless [--file <path>] [--previous <path>] [--max-age-days N] [--json]`
+	 *
+	 * Exit 1 when any number is malformed, stale, regressed or has silently disappeared. Notes
+	 * (over budget) never fail the run: a known miss is not a lie, a regression is.
+	 */
+	async function blessCommand(args: string[]): Promise<void> {
+		const { checkBlessings, formatReport, parseBlessingFile } = await import("../packages/eight/bless.ts");
+		const { readFileSync } = await import("node:fs");
+		const { join } = await import("node:path");
+		const { resolveHome } = await import("../packages/core/home.ts");
+
+		const flag = (name: string): string | undefined => {
+			const i = args.indexOf(name);
+			return i === -1 ? undefined : args[i + 1];
+		};
+		const file = flag("--file") ?? join(resolveHome(), ".8gent", "blessed.json");
+		const previousPath = flag("--previous");
+		const maxAge = Number(flag("--max-age-days") ?? 30);
+		// An expiry of zero days or less is not a policy, it is a typo - and a blessing checker
+		// with a typo'd window would bless everything. Refuse it rather than guess.
+		if (!Number.isFinite(maxAge) || maxAge < 1) {
+			console.error(`bless: --max-age-days must be a number of days >= 1 (got ${flag("--max-age-days") ?? "nothing"})`);
+			process.exitCode = 2;
+			return;
+		}
+
+		let text: string;
+		try {
+			text = readFileSync(file, "utf-8");
+		} catch {
+			console.error(`bless: no blessing file at ${file}`);
+			console.error("  a blessing is a number with a date and a command; there is nothing to hold to yet");
+			process.exitCode = 1;
+			return;
+		}
+
+		const parsed = parseBlessingFile(text);
+		let previous: Awaited<ReturnType<typeof parseBlessingFile>>["numbers"] = [];
+		if (previousPath) {
+			try {
+				previous = parseBlessingFile(readFileSync(previousPath, "utf-8")).numbers;
+			} catch {
+				console.error(`bless: --previous ${previousPath} could not be read; regression checks skipped`);
+			}
+		}
+
+		const report = checkBlessings(parsed.numbers, previous, {
+			maxAgeDays: Number.isFinite(maxAge) ? maxAge : 30,
+		});
+		// Only the FILE-level problems are merged: checkBlessings already reports every malformed
+		// entry, so pushing parseBlessingFile's copy of those would print one defect twice.
+		report.problems.push(...parsed.problems.filter((p) => p.name === "<file>"));
+		report.problems.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+
+		if (args.includes("--json")) {
+			console.log(JSON.stringify(report, null, 2));
+		} else {
+			for (const line of formatReport(report)) console.log(line);
+		}
+		process.exitCode = report.problems.length > 0 ? 1 : 0;
+	}
+
 async function doctorCommand() {
 	const { execSync } = require("node:child_process");
 	const green = (s: string) => `\x1b[32m\u2713 ${s}\x1b[0m`;
@@ -3140,6 +3391,49 @@ async function doctorCommand() {
 			}
 		}
 	}
+	// The environment: can this agent reach the things it must act on? (doctor-environment.ts)
+	// Every wrong "the gate is fixed" round in this estate was a reachability failure, and
+	// none of them was visible here. An unreachable forge or a missing bun raises `issues`,
+	// so the doctor exits non-zero - and bin/gp treats that as a stop.
+	{
+		const { environmentChecks, formatEnvironment } = await import(
+			"../packages/eight/doctor-environment.ts"
+		);
+		const envReport = await environmentChecks();
+		for (const line of formatEnvironment(envReport.checks, { green, red, dim })) {
+			console.log(line);
+		}
+		issues += envReport.issues;
+		// The fourth verb: what the agent cannot decide, each with the evidence it measured,
+		// why it is not the agent (topology, access, authority, spend), and the options. An
+		// empty list prints a CLAIM - "nothing needs you" - because silence reads as a pass.
+		const { needsHuman, formatNeeds } = await import("../packages/eight/needs-human.ts");
+		const escalation = needsHuman(envReport.checks);
+		for (const line of formatNeeds(escalation, { green, dim })) {
+			console.log(line);
+		}
+		// --ledger <dir>: leave the two artifacts a run should leave behind - what was checked and
+		// what was NOT, and which statements are inference rather than measurement. Written where
+		// the caller says, so a weak spot is not published in the target repository.
+		const ledgerAt = process.argv.indexOf("--ledger");
+		if (ledgerAt !== -1) {
+			const dir = process.argv[ledgerAt + 1];
+			if (!dir || dir.startsWith("-")) {
+				console.error("  --ledger needs a directory, e.g. --ledger ~/.8gent/ledgers/2026-12-04");
+			} else {
+				const { coverageLedger, writeLedger } = await import("../packages/eight/doctor-ledger.ts");
+				const ledger = coverageLedger(envReport.checks, escalation.needs);
+				const paths = writeLedger(dir, ledger, envReport.checks, escalation.needs);
+				console.log("");
+				console.log(`  ledger    ${paths.coveragePath}`);
+				console.log(`  claims    ${paths.validationPath}`);
+				if (ledger.notChecked.length > 0) {
+					console.log(`  not checked in this run: ${ledger.notChecked.join(", ")}`);
+				}
+			}
+		}
+	}
+
 	for (const t of ["mpv", "yt-dlp", "rg"]) {
 		try {
 			execSync(`which ${t}`, { stdio: "ignore" });

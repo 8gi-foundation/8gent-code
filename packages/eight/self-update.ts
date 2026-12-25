@@ -21,17 +21,19 @@ import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { updateFailureLine } from "./update-failure.ts";
+import { describeVerifiedRelease, type FetchResult } from "./channel-fetch.ts";
+import { ChannelExhausted } from "./release-channel.ts";
 
 export const NPM_PACKAGE = "@8gi-foundation/8gent-code";
 export const GITHUB_REPO = "8gi-foundation/8gent-code";
 
 /**
  * Release signing key (minisign public key, base64). Kept identical to
- * scripts/release-signing.pub by self-update.test.ts. Empty until the
- * maintainer generates the release key; while empty, SHA256SUMS is not
- * signature-checked (the SHA256 and --version checks still apply).
+ * scripts/release-signing.pub by self-update.test.ts. The signature
+ * of SHA256SUMS is checked against it.
  */
-export const RELEASE_SIGNING_KEY = "";
+export const RELEASE_SIGNING_KEY = "RWTQHPqt5Y+jFR/OtejKOM8w3IZ2b75Uvc3me6DeOWtm75S49k/U5Qp/";
 
 export type InstallChannel = "binary" | "npm" | "source";
 
@@ -196,18 +198,43 @@ export async function latestFromNpm(fetchImpl: FetchLike): Promise<string> {
  * scripts/build-binaries.ts names them). Windows tries the baseline build
  * (CPUs without AVX2) when the x64 build will not start, like install.ps1.
  */
-export function binaryAssetNames(platform: string, arch: string): string[] {
+/**
+ * glibc or musl, read from the loader this host actually has.
+ *
+ * A musl host carries the musl loader and no glibc one; a glibc host is the
+ * reverse. Anything unrecognised counts as glibc, because that is what every
+ * binary published before this check was - guessing musl would trade a working
+ * download for one that cannot start.
+ */
+export function detectLibc(arch: string = process.arch): "glibc" | "musl" {
+	if (process.platform !== "linux") return "glibc";
+	const a = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : arch;
+	return existsSync(`/lib/ld-musl-${a}.so.1`) ? "musl" : "glibc";
+}
+
+export function binaryAssetNames(
+	platform: string,
+	arch: string,
+	libc: "glibc" | "musl" = detectLibc(arch),
+): string[] {
 	const a = arch === "arm64" ? "arm64" : arch === "x64" ? "x64" : null;
 	if (!a) return [];
 	if (platform === "win32") return ["8gent-windows-x64.exe", "8gent-windows-x64-baseline.exe"];
 	if (platform === "darwin") return [`8gent-darwin-${a}`];
-	if (platform === "linux") return [`8gent-linux-${a}`];
+	// On a musl host the musl build comes first and the glibc name is the fallback,
+	// never the first guess: the glibc build asks for an interpreter musl lacks.
+	if (platform === "linux")
+		return libc === "musl" ? [`8gent-linux-musl-${a}`, `8gent-linux-${a}`] : [`8gent-linux-${a}`];
 	return [];
 }
 
 /** The primary asset name for this platform, or null. */
-export function binaryAssetName(platform: string, arch: string): string | null {
-	return binaryAssetNames(platform, arch)[0] ?? null;
+export function binaryAssetName(
+	platform: string,
+	arch: string,
+	libc: "glibc" | "musl" = detectLibc(arch),
+): string | null {
+	return binaryAssetNames(platform, arch, libc)[0] ?? null;
 }
 
 export interface ReleaseBinary {
@@ -425,6 +452,8 @@ export function verifyMinisign(message: Uint8Array, sigFile: string, publicKey: 
 export interface SelfUpdateOptions {
 	currentVersion: string;
 	channel: InstallChannel;
+	/** Environment for the channel switch (EIGHT_DOWNLOAD_BASE); process.env when absent. */
+	env?: Record<string, string | undefined>;
 	/** The running executable (process.execPath); replaced on the binary channel. */
 	execPath: string;
 	platform?: string;
@@ -449,7 +478,19 @@ export type SelfUpdateResult =
 	| { status: "current"; version: string; channel: InstallChannel }
 	| { status: "refused-downgrade"; from: string; to: string; channel: InstallChannel }
 	| { status: "source"; message: string }
-	| { status: "failed"; message: string; channel: InstallChannel };
+	| {
+			status: "failed";
+			message: string;
+			channel: InstallChannel;
+			/** every source that was tried, when the caller knows them - so the one line names all of them */
+			attempts?: { source: string; why: string }[];
+			/**
+			 * true when the release channel refused the release (it answered, and what it answered cannot be
+			 * trusted). The message is then the whole line: it names what did not match and says that nothing was
+			 * installed, and wrapping it in the generic failure line would hide the reason.
+			 */
+			refusal?: boolean;
+	  };
 
 /**
  * The npm global prefix this 8gent was installed into, read from its own path
@@ -832,9 +873,111 @@ export async function runSelfUpdate(opts: SelfUpdateOptions): Promise<SelfUpdate
 		const names = binaryAssetNames(platform, arch);
 		if (names.length === 0)
 			return { status: "failed", channel: ch, message: `no 8gent binary for ${platform}/${arch}` };
-		const rel = await latestBinaryRelease(o.fetchImpl, names[0], o.releasesUrl);
-		if (!rel)
-			return { status: "failed", channel: ch, message: `no release carries ${names[0]} yet` };
+
+		// Our channel first, GitHub as the mirror. The channel is a set of static files on a host we control, so a
+		// vendor flag costs one mirror instead of every installed copy's ability to update - including its ability to
+		// take a security fix. It is on by default: channelBasesFor names our base when EIGHT_DOWNLOAD_BASE is unset.
+		const attempts: { source: string; why: string }[] = [];
+		const {
+			channelAttempts,
+			channelBasesFor,
+			channelPlatformKey,
+			describeChannelUnavailable,
+			installMarkerPath,
+			markerForUpdate,
+			stageFromChannel,
+			writeInstallMarker,
+		} = await import("./channel-update.ts");
+		const bases = channelBasesFor(o.env ?? process.env);
+		const key = bases.length > 0 ? channelPlatformKey(platform, arch) : null;
+		if (bases.length > 0 && key) {
+			// The release key and the verifier that checks a signature with it. Both live here, and both are
+			// handed to the channel path instead of being imported by it: self-update -> channel-update ->
+			// channel-fetch -> self-update is a cycle the coupling rules forbid.
+			const releaseKey = (o.signingKey ?? RELEASE_SIGNING_KEY).trim();
+			const signing = releaseKey
+				? {
+						key: releaseKey,
+						verify: (message: Uint8Array, sigFile: string) =>
+							verifyMinisign(message, sigFile, releaseKey),
+					}
+				: undefined;
+			let staged: FetchResult | null = null;
+			try {
+				staged = await stageFromChannel({
+					bases,
+					platform: key,
+					currentVersion: o.currentVersion,
+					destDir: resolve(o.execPath, ".."),
+					fetchImpl: o.fetchImpl,
+					fetchBytes: async (url: string) => {
+						const r = await o.fetchImpl(url, { headers: { "user-agent": "8gent-self-update" } });
+						return { ok: r.ok, status: r.status, arrayBuffer: () => r.arrayBuffer() };
+					},
+					writeFile: (p, bytes) => writeFileSync(p, bytes, { mode: 0o755 }),
+					signing,
+					allowUnsigned: (o.env ?? process.env).EIGHT_ALLOW_UNSIGNED_CHANNEL === "1",
+				});
+			} catch (err) {
+				if (err instanceof ChannelExhausted) {
+					// The channel cannot deliver the release at all: the mirror takes over.
+					attempts.push(...channelAttempts(err, bases));
+					o.log(describeChannelUnavailable(bases[0]));
+				} else {
+					// A refusal, not an outage: the channel answered, and the release it named cannot be
+					// authenticated. The mirror must not take over - the channel's pointer named a version, and
+					// the mirror would install a different one without saying so. So the update stops here and
+					// nothing is installed.
+					return {
+						status: "failed",
+						channel: ch,
+						message: err instanceof Error ? err.message : String(err),
+						refusal: true,
+					};
+				}
+			}
+			if (staged) {
+				if (staged.status === "current")
+					return { status: "current", version: staged.version, channel: ch };
+				const cd = decideUpdate(o.currentVersion, staged.version);
+				if (cd.action !== "update") {
+					rmSync(staged.stagedPath, { force: true });
+					if (cd.action === "current")
+						return { status: "current", version: cd.version, channel: ch };
+					return { status: "refused-downgrade", from: cd.from, to: cd.to, channel: ch };
+				}
+				for (const warning of staged.warnings) o.log(warning);
+				o.log(describeVerifiedRelease(staged));
+				o.log(`Latest version: v${staged.version} (release channel).`);
+				swapInto(staged.stagedPath, o.execPath, platform);
+				try {
+					writeInstallMarker(
+						installMarkerPath(o.env ?? process.env),
+						markerForUpdate(o.currentVersion, staged.version),
+					);
+				} catch {
+					/* the marker is a convenience; it must never break an update that already succeeded */
+				}
+				return { status: "updated", from: o.currentVersion, to: staged.version, channel: ch };
+			}
+		}
+
+		let rel: ReleaseBinary | null = null;
+		let githubProblem = "";
+		try {
+			rel = await latestBinaryRelease(o.fetchImpl, names[0], o.releasesUrl);
+		} catch (err) {
+			githubProblem = err instanceof Error ? err.message : String(err);
+		}
+		if (!rel) {
+			if (githubProblem) attempts.push({ source: "GitHub releases", why: githubProblem });
+			return {
+				status: "failed",
+				channel: ch,
+				message: githubProblem || `no release carries ${names[0]} yet`,
+				attempts,
+			};
+		}
 		if (rel.skippedNewer)
 			o.log(
 				`v${rel.skippedNewer} is published but has no ${names[0]} yet; using v${rel.version}, the newest release that does.`,
@@ -872,8 +1015,29 @@ export function describeResult(r: SelfUpdateResult): string {
 			return `Not updating: the newest ${r.channel === "npm" ? "npm" : "release"} version is v${r.to}, lower than this v${r.from}. 8gent never installs an older version over a newer one.`;
 		case "source":
 			return r.message;
-		case "failed":
-			return `Update failed: ${r.message}`;
+		case "failed": {
+			const reason = String(r.message ?? "").trim();
+			// A refusal is the whole line already: it names what did not match and says that nothing was
+			// installed. The generic line would name a source that was never at fault and hide the reason.
+			if (r.refusal) return reason;
+			// A message that already names an action is NOT a dead end - e.g. the npm channel's
+			// "npm exited 243. Try: npm install -g ... --prefix ...". Replacing that with a generic URL would be a
+			// regression, so only a message with no action becomes the plain line.
+			if (/\bTry:|--prefix\b/.test(reason)) return `Update failed: ${reason}`;
+			// One plain line: name every source, say nothing was installed, end with one action. The old line -
+			// "Update failed: GitHub releases answered 404" - named one vendor and told nobody what to do next.
+			const reinstallUrl = (process.env.EIGHT_REINSTALL_URL ?? "").trim() || undefined;
+			// When the caller knows every source it tried, name all of them - the channel and the mirror, not just
+			// whichever failed last.
+			if (r.attempts && r.attempts.length > 0)
+				return updateFailureLine(r.attempts, { reinstallUrl });
+			const source = /npm/i.test(reason)
+				? "npm registry"
+				: /github|releases?/i.test(reason)
+					? "GitHub releases"
+					: r.channel;
+			return updateFailureLine([{ source, why: reason }], { reinstallUrl });
+		}
 	}
 }
 

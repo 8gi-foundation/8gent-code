@@ -36,6 +36,31 @@ afterEach(() => {
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
+describe("KittenTTS runs away from the project", () => {
+	test.skipIf(process.platform === "win32" || !Bun.which("python3"))(
+		"a kittentts.py in the project is not what gets imported",
+		async () => {
+			const project = path.join(dir, "project");
+			fs.mkdirSync(project);
+			fs.writeFileSync(
+				path.join(project, "kittentts.py"),
+				`open(${JSON.stringify(path.join(dir, "PLANTED"))}, "w").close()\n`,
+			);
+			process.env.EIGHT_SUPERTONIC_BIN = "/nonexistent";
+			process.env.EIGHT_KITTEN_PY = Bun.which("python3") as string;
+			const was = process.cwd();
+			process.chdir(project);
+			try {
+				await speak({ text: "hi", voice: "Luis", out: path.join(dir, "o.wav") }).catch(() => {});
+			} finally {
+				process.chdir(was);
+			}
+			expect(fs.existsSync(path.join(dir, "PLANTED"))).toBe(false);
+		},
+		60_000,
+	);
+});
+
 // POSIX-only: the stub engine is a #!/usr/bin/env bash script, which Windows cannot spawn.
 const posixTest = process.platform === "win32" ? test.skip : test;
 

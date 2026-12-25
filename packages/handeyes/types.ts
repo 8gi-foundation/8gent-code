@@ -55,8 +55,6 @@ export interface ClickOpts {
 export interface VerifyOpts {
 	/** How long to wait for the predicate to become true after the action, ms. */
 	timeoutMs?: number;
-	/** Maximum number of retry cycles before declaring failure. Default: 2. */
-	maxRetries?: number;
 	/**
 	 * If true and the predicate never becomes true, escalate by engaging
 	 * struggle mode and surfacing the failure to the agent loop instead of

@@ -60,5 +60,5 @@ export function removeSessionScratch(dir: string | null): void {
 /** The prompt block that names the directory. Empty when there is none. */
 export function sessionScratchNote(dir: string | null): string {
 	if (!dir) return "";
-	return `\n\n**Scratch directory: \`${dir}/\`.** Put every scratch, temp or test-output file there. Never create scratch files or directories (tmp/, out/, notes) in the repo. It is removed when the session ends.`;
+	return `\n\n**Scratch directory: \`${dir}/\`.** Put every scratch, temp or test-output file there. Never create scratch files or directories (tmp/, out/, notes) in the repo. It is removed when the session ends, so no file you keep may name it: a kept test makes its own temp folder.`;
 }

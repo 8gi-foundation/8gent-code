@@ -45,6 +45,7 @@ import {
 	osReadRuleStatus,
 	ownPrivateFilters,
 	refreshSecurityEnvForTests,
+	runCommandSandboxStatus,
 	sandboxFooterReason,
 	wrapRunCommand,
 } from "./run-command-sandbox";
@@ -125,6 +126,12 @@ beforeAll(() => {
 	// A link planted in the home before the session, pointing into a credential store.
 	fs.symlinkSync(".ssh", path.join(home, "sshlink"));
 	process.env.EIGHT_FAKE_HOME = home;
+	// The run's own test home lies in the shared temp folder. Left in the remembered values it is a
+	// private folder there, and every command then grants the rest of that folder entry by entry.
+	Reflect.deleteProperty(process.env, "EIGHT_DATA_DIR");
+	Reflect.deleteProperty(process.env, "EIGHT_HOME");
+	process.env.HOME = home;
+	refreshSecurityEnvForTests();
 });
 
 afterAll(() => {
@@ -132,6 +139,7 @@ afterAll(() => {
 		if (saved[k] === undefined) Reflect.deleteProperty(process.env, k);
 		else process.env[k] = saved[k];
 	}
+	refreshSecurityEnvForTests();
 	_resetSystemOne();
 	resetReadAllow();
 	fs.rmSync(base, { recursive: true, force: true });
@@ -564,6 +572,19 @@ const direct = (root: string, command: string) => {
 	return `${r.stdout}${r.stderr}`;
 };
 
+/**
+ * Whether run_command puts bwrap in front of the command here, read from the same status the
+ * wrapper reads (#120). The workflow's EIGHT_OS_READ_E2E_BWRAP=1 says bwrap was installed for the
+ * run, so there it must be applied; a host that has bwrap without that variable (a build machine) gets
+ * the bwrap expectations too, instead of the Landlock-alone ones.
+ */
+const underBwrap = () => {
+	const s = runCommandSandboxStatus();
+	const applied = s.applied && s.mechanism === "bwrap";
+	if (process.env.EIGHT_OS_READ_E2E_BWRAP === "1") expect(applied).toBe(true);
+	return applied;
+};
+
 /** The command ran (no text check stopped it) and the read was refused by the OS. */
 const expectKernelRefusal = (out: string) => {
 	expect(out).not.toContain("[BLOCKED]");
@@ -577,7 +598,7 @@ const expectKernelRefusal = (out: string) => {
  * the Landlock-alone run proves the Landlock refusal.
  */
 const expectKeyRefusal = (out: string) => {
-	if (process.env.EIGHT_OS_READ_E2E_BWRAP === "1") {
+	if (underBwrap()) {
 		expect(out).not.toContain("[BLOCKED]");
 		expect(out).toMatch(/Permission denied|PermissionError|No such file|FileNotFoundError/);
 	} else expectKernelRefusal(out);
@@ -606,7 +627,7 @@ describe.if(live)("live: run_command under the Landlock read rule", () => {
 		on();
 		const w = wrapRunCommand("true", spec("true"));
 		expect(w).toContain("landlock_restrict_self");
-		if (process.env.EIGHT_OS_READ_E2E_BWRAP === "1") expect(w).toMatch(/^'[^']*\/bwrap' /);
+		if (underBwrap()) expect(w).toMatch(/^'[^']*\/bwrap' /);
 		else expect(w).not.toContain("bwrap");
 	});
 
@@ -718,8 +739,14 @@ describe.if(live)("live: run_command under the Landlock read rule", () => {
 			home,
 			`python3 -c "import os;os.rename('.8gent/mem'+'ory.db','.8gent/notes')"`,
 		);
-		expect(db).toMatch(/Permission denied|PermissionError/);
+		// Under bwrap the data root is read-only, so the kernel refuses before Landlock is asked.
+		expect(db).toMatch(
+			runCommandSandboxStatus().applied
+				? /Read-only file system/
+				: /Permission denied|PermissionError/,
+		);
 		expect(fs.existsSync(path.join(home, ".8gent", "memory.db"))).toBe(true);
+		expect(fs.existsSync(path.join(home, ".8gent", "notes"))).toBe(false);
 	});
 
 	test("flag on, rooted at home: ordinary home files and own config still read", async () => {

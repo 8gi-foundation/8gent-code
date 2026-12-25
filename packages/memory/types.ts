@@ -9,6 +9,8 @@
  *   Working    — active session context (TTL-based, ephemeral)
  */
 
+import { newModelId } from "../core/model-id";
+
 // ── Enums & Unions ────────────────────────────────────────────────────
 
 export type MemoryType = "core" | "episodic" | "semantic" | "procedural" | "working";
@@ -26,6 +28,7 @@ export type SourceType =
 	| "consolidation"
 	| "extraction"
 	| "import"
+	| "synced_note" // a note synced from another tool: synced-note.ts
 	| "observation"
 	| `auto:${string}`
 	| `user:${string}`;
@@ -101,6 +104,7 @@ export interface MemoryBase {
 	version: number;
 	source: SourceType;
 	sourceId?: string;
+	contentHash?: string; // sha256 of the source file, for synced notes
 }
 
 // ── Memory Type Interfaces ────────────────────────────────────────────
@@ -188,6 +192,8 @@ export interface SearchOptions {
 	minImportance?: number;
 	limit?: number;
 	includeDeleted?: boolean;
+	/** Also return notes synced from other tools. Off by default: they hold private facts (#146). */
+	includeSynced?: boolean;
 }
 
 export interface SearchResult {
@@ -292,12 +298,7 @@ export interface V1RecallResult {
 // ── Helper: Generate IDs ──────────────────────────────────────────────
 
 export function generateId(prefix: "mem" | "ent" | "rel" | "ver" | "trc" | "trs"): string {
-	const bytes = new Uint8Array(6);
-	crypto.getRandomValues(bytes);
-	const hex = Array.from(bytes)
-		.map((b) => b.toString(16).padStart(2, "0"))
-		.join("");
-	return `${prefix}_${hex}`;
+	return newModelId(`${prefix}_`, 24);
 }
 
 // ── Helper: Estimate Tokens ───────────────────────────────────────────

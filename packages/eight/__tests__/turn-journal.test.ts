@@ -133,7 +133,7 @@ describe("TurnJournal — tool result preview cap", () => {
 		const big = "y".repeat(5000);
 		const out = TurnJournal.clampToolPreview(big);
 		// Format must match ArtifactStore (#2463): [ARTIFACT <hash> <size>]
-		expect(out).toMatch(/^\[ARTIFACT [0-9a-f]{8} [0-9.]+(KB|MB)\]$/);
+		expect(out).toMatch(/^\[ARTIFACT [0-9a-f]{12} [0-9.]+(KB|MB)\]$/);
 	});
 
 	it("persisted tool calls keep previews <= 1KB on disk", async () => {

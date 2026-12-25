@@ -11,17 +11,23 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { askOneYes, forcedUnattended, ownedPaneAncestry } from "../core/one-yes";
+import { trustedEnvValue } from "../core/security-env";
 import { activeShellKind } from "../core/shell";
-import { blockedReason, commandArgvs } from "./always-blocked";
+import { blockedReason, commandArgvs, readableArgvs } from "./always-blocked";
 import { writeFileAtomic } from "./atomic-write";
 import { commandInFolder } from "./cd-prefix";
 import {
+	GIT_PROGRAM_REASON,
 	type GitState,
 	allowListIsLocalOnly,
+	changesGitProgram,
+	commandDir,
 	commandSegments,
 	everySegmentSafe,
 	mustAskReason,
+	plainSend,
 	repoGitState,
+	sendIn,
 } from "./command-policy";
 import { currentPermissionMode } from "./permission-mode.js";
 import {
@@ -33,9 +39,11 @@ import {
 	strictFingerprint,
 } from "./resume-safety";
 import { readOnlyInlinePython } from "./s1-inline-python";
+import { SEND_WORDS, type Send } from "./send-acts";
+import { noteSendAnswer, sendCovered } from "./send-gate";
 import { type ActiveShellKind, posixRulesApply } from "./shell-tools";
 import { unresolvedDeleteReason } from "./structural-spellings";
-import { requestTuiApproval } from "./tui-approval-channel.js";
+import { requestTuiApproval, requestTuiDecision } from "./tui-approval-channel.js";
 
 /**
  * A headless channel's way to ask its human (#3621). The daemon binds one per
@@ -46,6 +54,8 @@ export interface ChannelApprovalRequest {
 	action: string;
 	details: string;
 	command: string;
+	/** Asked about this one call: no standing answer covers it, and none is offered (#201). */
+	exact?: boolean;
 }
 /** How a channel approval ended. Only "approved" lets the command run. */
 export type ChannelOutcome =
@@ -90,6 +100,10 @@ export function runWithoutApprovalSurface<T>(fn: () => T): T {
 	return _noCardSurface.run(true, fn);
 }
 
+/** This turn came from a channel with a person who can answer a card. */
+export const channelCanAsk = (): boolean =>
+	_channelApprover.getStore() !== undefined && !forcedUnattended();
+
 /** Run fn so a dangerous shell command inside it asks `approver` instead of being denied. */
 export function runWithChannelApprover<T>(approver: ChannelApprover, fn: () => T): T {
 	return _channelApprover.run({ approver }, fn);
@@ -110,14 +124,20 @@ function sessionKey(command: string, where?: string): string {
 
 /**
  * Headless opt-in: with no terminal, anything that would prompt is refused
- * unless this process sets EIGHT_HEADLESS_APPROVE=1. Never read from a saved file.
+ * unless this process sets EIGHT_HEADLESS_APPROVE=1. Never read from a saved file, nor from a
+ * project's own .env, which a chat can write (#220).
  * Never in an owned terminal session or with EIGHT_UNATTENDED set: nobody is present
  * there, whatever the variable says (one-yes.ts forcedUnattended).
  */
 export function headlessApproveOptIn(
 	env: Record<string, string | undefined> = process.env,
 ): boolean {
-	return !forcedUnattended(env) && env.EIGHT_HEADLESS_APPROVE === "1";
+	return !forcedUnattended(env) && trustedEnvValue("EIGHT_HEADLESS_APPROVE", env) === "1";
+}
+
+/** EIGHT_AUTO_APPROVE=1 for the daemon, by the same rule. */
+export function autoApproveOptIn(env: Record<string, string | undefined> = process.env): boolean {
+	return trustedEnvValue("EIGHT_AUTO_APPROVE", env) === "1";
 }
 
 export interface PermissionConfig {
@@ -939,6 +959,29 @@ export class PermissionManager {
 	}
 
 	/**
+	 * A person's yes to exactly this call, in every mode (#201). No opt-in, saved answer or
+	 * auto-approve counts, and with nobody to ask the answer is no.
+	 */
+	async askThisCall(action: string, details: string, call: string): Promise<boolean> {
+		if (forcedUnattended()) return false;
+		const scope = _channelApprover.getStore();
+		if (scope) {
+			scope.last = await scope.approver({ action, details, command: call, exact: true });
+			return scope.last === "approved";
+		}
+		if (_noCardSurface.getStore()) return false;
+		const card = await requestTuiDecision({ action, details, command: call, full: true });
+		if (card !== null) return card === "approve";
+		if (this.isHeadless()) return false;
+		// Control characters out, so the text shown is the text that runs.
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+		const shown = call.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?");
+		return askOneYes(`\n[PERMISSION REQUIRED]\n${action}\n${details}\n${shown}\n\nAllow? [y/N]:`, {
+			label: "permission",
+		});
+	}
+
+	/**
 	 * Why a person must approve this command every time, or null (#3748): a
 	 * push to the default branch, a network command that sends data, or any
 	 * network command while a local provider is pinned.
@@ -952,11 +995,72 @@ export class PermissionManager {
 		// A recursive delete of a value the line does not show asks, even in Infinite mode (#4514).
 		const unresolved = unresolvedDeleteReason(command);
 		if (unresolved) return unresolved;
-		return mustAskReason(command, {
+		return this.policyReason(command, (s) => this.sendCovered(s));
+	}
+
+	/** The ask-every-time rules, with the sends `covered` lets through. */
+	private policyReason(command: string, covered: (send: Send) => boolean): string | null {
+		const reason = mustAskReason(command, {
 			git: this.gitState,
 			pinnedLocalProvider:
 				this.pinnedLocalProvider || allowListIsLocalOnly(process.env.EIGHT_PROVIDERS_ALLOW),
+			covered,
 		});
+		if (reason) return reason;
+		// The second reading also looks inside a subshell, a condition and a loop.
+		if (readableArgvs(command).some((argv) => changesGitProgram(argv))) return GIT_PROGRAM_REASON;
+		const open = this.commandSends(command).find((s) => !covered(s));
+		return open ? `it is ${SEND_WORDS[open.act]}` : null;
+	}
+
+	/** Its sends are all that makes this line ask, and none of them is a forced or a main push. */
+	private onlySends(command: string): boolean {
+		return !this.isAlwaysBlocked(command).blocked && !this.policyReason(command, (s) => !s.hard);
+	}
+
+	/** Every push, pull request, issue, deploy or setting change on this line (send-acts.ts). */
+	commandSends(command: string): Send[] {
+		const found: Send[] = [];
+		mustAskReason(command, { git: this.gitState, pinnedLocalProvider: false, collect: found });
+		// One that only the second reading finds (in a subshell, a loop) is never taken as named.
+		for (const argv of readableArgvs(command)) {
+			const send = sendIn(argv, this.gitState);
+			if (send && !found.some((f) => f.act === send.act)) found.push({ ...send, hard: true });
+		}
+		return found;
+	}
+
+	/** With nobody there, are ordinary commands approved (--yes, EIGHT_HEADLESS_APPROVE)? */
+	approvesOrdinary(): boolean {
+		return this.config.autoApprove || headlessApproveOptIn();
+	}
+
+	/** May this send go with no question? Text typed into a terminal has no known folder, so no name covers it. */
+	sendCovered(send: Send): boolean {
+		if (send.act === "push" && !send.hard && !this.plainRemote(send.remote)) return false;
+		return sendCovered(send, commandDir() ?? null, undefined, this.isInfiniteMode());
+	}
+
+	/** The remote is one git knows by name, with no push rules of its own that could force or mirror. */
+	private plainRemote(remote: string | undefined): boolean {
+		try {
+			const git = this.gitState;
+			const branch = git.currentBranch();
+			const last = (key: string) => git.config(key).at(-1);
+			const name =
+				remote ??
+				((branch && last(`branch.${branch}.pushRemote`)) ||
+					last("remote.pushDefault") ||
+					(branch && last(`branch.${branch}.remote`)) ||
+					"origin");
+			return (
+				git.config(`remote.${name}.url`).length > 0 &&
+				git.config(`remote.${name}.push`).length === 0 &&
+				git.config(`remote.${name}.mirror`).length === 0
+			);
+		} catch {
+			return false;
+		}
 	}
 
 	/**
@@ -1026,6 +1130,13 @@ export class PermissionManager {
 			return true;
 
 		if (!posixRulesApply(command, shell)) return false;
+
+		// A line with a send in it is safe only as that send alone, agreed to by the person. Its first
+		// words, or a pattern for them, say nothing about what stands around it.
+		if (this.commandSends(command).length > 0) {
+			const send = plainSend(command, this.gitState);
+			return send !== null && this.sendCovered(send);
+		}
 
 		// Safe prefixes and the user's allowed patterns approve a line only when
 		// EVERY segment of it matches one (#3748): `cat x | <anything>` no longer
@@ -1102,6 +1213,9 @@ export class PermissionManager {
 			cwd?: string;
 		} = {},
 	): Promise<boolean> {
+		const sends = command ? this.commandSends(command) : [];
+		if (sends.length > 0)
+			details = `This sends something out of your computer: ${sends.map((s) => SEND_WORDS[s.act]).join(", ")}.`;
 		// A refusal must never quote an earlier call's channel outcome.
 		const channel = _channelApprover.getStore();
 		if (channel) channel.last = undefined;
@@ -1183,6 +1297,7 @@ export class PermissionManager {
 			command ? commandInFolder(command, opts.where) : undefined,
 		);
 		request.approved = approved;
+		for (const s of sends) noteSendAnswer(s.act, approved);
 		this.log.requests.push(request);
 		if (infiniteAsk) {
 			this.auditInfiniteMode(
@@ -1265,6 +1380,17 @@ export class PermissionManager {
 			// A person approves these every time; with no terminal there is no
 			// one to ask, so they are refused, never offered elsewhere (#3748).
 			const mustAsk = command ? this.mustAskReason(command) : null;
+			// A send is the one kind a person on this turn's channel may answer, about this one call.
+			const channel = _channelApprover.getStore();
+			if (mustAsk && command && channel && this.onlySends(command)) {
+				channel.last = await channel.approver({
+					action,
+					details,
+					command: shown ?? command,
+					exact: true,
+				});
+				return channel.last === "approved";
+			}
 			if (mustAsk) {
 				console.log(`[permissions] DENIED (no terminal to ask; ${mustAsk}): ${command}`);
 				return false;

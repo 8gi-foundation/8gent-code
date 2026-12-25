@@ -259,10 +259,12 @@ describe.skipIf(!HAS_BIRTH || !POSIX)("(3) every other shape keeps the existing 
 	});
 
 	test("a hard link to an older file keeps the old birth time: not the session's", async () => {
-		writeFileSync(join(outside, "old.png"), "old");
+		// The older file is in the project: the sandbox refuses a hard link from outside into it,
+		// because the project may connect to its own sockets and outside may not (#199).
+		writeFileSync(join(ws, "old.png"), "old");
 		await new Promise((r) => setTimeout(r, 1100));
 		const agent = executorAgent(new ToolExecutor(ws, "born-a"));
-		await build(agent, `${BUILD}ln ${join(outside, "old.png")} linked.png\n`);
+		await build(agent, `${BUILD}ln ${join(ws, "old.png")} linked.png\n`);
 		expectJudgedAndBlocked(await agent.run("rm -f video/linked.png"), "video/linked.png");
 	});
 });

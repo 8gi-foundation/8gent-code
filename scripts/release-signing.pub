@@ -1,16 +1,14 @@
 # 8gent release signing key (minisign public key).
 #
-# release-binaries.yml signs each release's SHA256SUMS with the matching secret
-# key (repository secret MINISIGN_SECRET_KEY) and attaches SHA256SUMS.minisig.
+# Each release's SHA256SUMS is signed with the matching secret key; the
+# signature is SHA256SUMS.minisig.
 # scripts/install.sh, scripts/install.ps1 and packages/eight/self-update.ts
 # embed the key on the line below and verify that signature before trusting the
 # checksums. Tests keep all copies identical to this file.
 #
-# Empty = no release key yet: releases are not signed and nothing checks a
-# signature. To create it (maintainer only, once):
-#   minisign -G -W -p 8gent-release.pub -s 8gent-release.key
-#   - put the whole of 8gent-release.key into the MINISIGN_SECRET_KEY secret
-#   - put the second line of 8gent-release.pub (base64, starts with RW) below
-#     and in the three embedded copies, in one PR
-# Keep 8gent-release.key offline after that; never commit it.
-
+# To make a key (maintainer only, once), with minisign 2 or newer and a password:
+#   minisign -G -E -p 8gent-release.pub -s 8gent-release.key
+# -E makes an Ed25519 key, the only kind 8gent reads. Its public line starts with RW.
+# That line goes below and into the three embedded copies: scripts/apply-release-key.sh
+# Keep 8gent-release.key off every server; never commit it.
+RWTQHPqt5Y+jFR/OtejKOM8w3IZ2b75Uvc3me6DeOWtm75S49k/U5Qp/

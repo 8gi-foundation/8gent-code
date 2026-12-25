@@ -499,6 +499,28 @@ describe("parseToolCalls - bare / ```json calls from small local models", () => 
 		]);
 	});
 
+	test("a fenced call with its arguments beside the name keeps them", () => {
+		const call = (body: string) => parseToolCalls(`\`\`\`tool_call\n${body}\n\`\`\``, { knownTools: REGISTERED });
+		expect(call('{"name": "read_file", "path": "a.md", "limit": 5}')).toEqual([
+			{ name: "read_file", arguments: { path: "a.md", limit: 5 } },
+		]);
+		expect(call('{"id": "c1", "type": "function", "name": "read_file"}')).toEqual([
+			{ name: "read_file", arguments: {} },
+		]);
+		// With no fence it is still ordinary JSON, never a call.
+		expect(parseToolCalls('{"name": "read_file", "path": "a.md"}', { knownTools: REGISTERED })).toEqual([]);
+	});
+
+	test("a fenced block with only a tool's name is that call with no arguments", () => {
+		const text = "PLAN: 1. Look.\n\n```tool_call\nlist_files\n```\n";
+		expect(parseToolCalls(text, { knownTools: REGISTERED })).toEqual([
+			{ name: "list_files", arguments: {} },
+		]);
+		expect(stripToolCalls(text, { knownTools: REGISTERED }).trim()).toBe("PLAN: 1. Look.");
+		// Words in a block are not a name.
+		expect(parseToolCalls("```tool_call\nlist the files\n```", { knownTools: REGISTERED })).toEqual([]);
+	});
+
 	test("keeps the prose around bare calls", () => {
 		const text = [
 			"Reading the outline first.",

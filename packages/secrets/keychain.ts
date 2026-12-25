@@ -9,6 +9,8 @@
  * fine and faster.
  */
 
+import { systemProgram } from "../core/system-program";
+
 const DEFAULT_SERVICE = "8gent-secrets";
 const INDEX_KEY = "__index__";
 
@@ -129,7 +131,7 @@ export class KeychainVault {
 		args: string[],
 	): Promise<{ success: boolean; stdout: string; stderr: string }> {
 		try {
-			const proc = Bun.spawn(["security", ...args], {
+			const proc = Bun.spawn([systemProgram("security"), ...args], {
 				stdout: "pipe",
 				stderr: "pipe",
 			});

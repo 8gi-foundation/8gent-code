@@ -14,6 +14,8 @@
 
 import type { LLMClient, LLMResponse, Message, MessageContent } from "../types";
 import { modelFetch } from "../../ai/model-fetch";
+import { deanonymizeDeep, outboundFor } from "../../ai/pii-egress";
+import { createStreamDeanonymizer } from "../../permissions/pii-anonymizer";
 import { TurnTimeoutError } from "../turn-timeout";
 
 const DEFAULT_BASE_URL = "http://localhost:11434/v1";
@@ -59,20 +61,24 @@ export class ApfelClient implements LLMClient {
 		this.baseUrl = resolveBaseUrl(baseUrl);
 	}
 
+	/** An address on another machine gets pseudonyms; one on this machine gets the text as it is. */
+	private outbound(messages: Message[], tools?: object[]) {
+		const flat = messages.map((m) => ({ role: m.role, content: flattenContent(m.content) }));
+		return outboundFor("apfel", this.model, this.baseUrl, flat, tools);
+	}
+
 	async chat(messages: Message[], tools?: object[]): Promise<LLMResponse> {
 		rejectIfVision(messages);
 
+		const out = this.outbound(messages, tools);
 		const body: Record<string, unknown> = {
 			model: this.model,
-			messages: messages.map((m) => ({
-				role: m.role,
-				content: flattenContent(m.content),
-			})),
+			messages: out.messages,
 			stream: false,
 		};
 		if (tools && tools.length > 0) {
 			// Pass-through for forward compat. Apple Foundation v1 ignores tools.
-			body.tools = tools;
+			body.tools = out.tools;
 		}
 
 		let response: Response;
@@ -93,7 +99,7 @@ export class ApfelClient implements LLMClient {
 			throw new Error(`apfel error: ${response.status} ${response.statusText} - ${errorText}`);
 		}
 
-		const data = await response.json();
+		const data = deanonymizeDeep(await response.json(), out.map);
 
 		return {
 			model: data.model || this.model,
@@ -115,12 +121,10 @@ export class ApfelClient implements LLMClient {
 	async *stream(messages: Message[]): AsyncGenerator<string> {
 		rejectIfVision(messages);
 
+		const out = this.outbound(messages);
 		const body = {
 			model: this.model,
-			messages: messages.map((m) => ({
-				role: m.role,
-				content: flattenContent(m.content),
-			})),
+			messages: out.messages,
 			stream: true,
 		};
 
@@ -141,6 +145,8 @@ export class ApfelClient implements LLMClient {
 			throw new Error(`apfel stream error: ${response.status} ${response.statusText}`);
 		}
 
+		// A pseudonym split across two pieces is held until it is whole.
+		const restorer = createStreamDeanonymizer(out.map);
 		const reader = response.body.getReader();
 		const decoder = new TextDecoder();
 		let buffer = "";
@@ -154,11 +160,16 @@ export class ApfelClient implements LLMClient {
 				buffer = buffer.slice(idx + 1);
 				if (line.startsWith("data:")) {
 					const payload = line.slice(5).trim();
-					if (payload === "[DONE]") return;
+					if (payload === "[DONE]") {
+						const rest = restorer.flush();
+						if (rest) yield rest;
+						return;
+					}
 					try {
 						const parsed = JSON.parse(payload);
 						const delta = parsed.choices?.[0]?.delta?.content;
-						if (delta) yield delta as string;
+						const text = delta ? restorer.push(delta as string) : "";
+						if (text) yield text;
 					} catch {
 						// Ignore non-JSON keep-alive lines.
 					}
@@ -166,6 +177,8 @@ export class ApfelClient implements LLMClient {
 				idx = buffer.indexOf("\n");
 			}
 		}
+		const rest = restorer.flush();
+		if (rest) yield rest;
 	}
 
 	async generate(prompt: string): Promise<string> {

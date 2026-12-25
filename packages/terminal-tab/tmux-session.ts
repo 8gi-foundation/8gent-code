@@ -40,6 +40,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { buildChildEnv } from "../eight/harness/child-env";
+import { NESTED_ENV } from "../permissions/nested-guard";
 import { stripControl } from "./ansi-strip.js";
 import { isPidAlive } from "./session-store.js";
 
@@ -116,9 +118,20 @@ export function tmuxArgv(args: string[], run: TmuxRun = currentRun): string[] {
 	return ["-S", run.socketPath, ...args];
 }
 
+/**
+ * The environment every tmux call gets. The first call starts the server, which keeps what it was
+ * given for its whole life and shows it to anyone who reaches the socket, so it gets the tool
+ * allowlist and never this process's keys (#171). The allowlist has what tmux needs: HOME, PATH,
+ * SHELL, TERM and the locale. TMUX_TMPDIR is not needed, every call names its socket. A name a
+ * person passes to commands (EIGHT_SHELL_ENV_PASS) is not for this server either.
+ */
+function tmuxEnv(): NodeJS.ProcessEnv {
+	return buildChildEnv({ ...process.env, EIGHT_SHELL_ENV_PASS: undefined }) as NodeJS.ProcessEnv;
+}
+
 /** Run tmux on this run's private server, argv only, never a shell string. */
 function tmux(args: string[]) {
-	return execFileAsync("tmux", tmuxArgv(args));
+	return execFileAsync("tmux", tmuxArgv(args), { env: tmuxEnv() });
 }
 
 /** Create `dir` if needed and set it to 0700 (an older version may have left it looser). */
@@ -159,6 +172,7 @@ export type TmuxSyncRunner = (argv: string[]) => string;
 
 export const realTmuxSync: TmuxSyncRunner = (argv) =>
 	execFileSync("tmux", argv, {
+		env: tmuxEnv(),
 		encoding: "utf-8",
 		stdio: ["ignore", "pipe", "ignore"],
 		timeout: 3000,
@@ -219,8 +233,8 @@ function recordedOwner(dir: string, id: string): number | null {
  * Startup sweep of other runs' sockets. A socket is removed (its server
  * stopped, then the socket and owner record deleted) only when its owner
  * record names a process that no longer exists. A missing or unreadable
- * record, a live process, or this run's own id: left alone. Returns the ids
- * swept.
+ * record, a live process, or this run's own id: left alone. Then the start
+ * files dead runs left (sweepStartScripts). Returns the ids swept.
  */
 export function sweepDeadRuns(
 	dir: string = TMUX_SOCKET_DIR,
@@ -251,7 +265,72 @@ export function sweepDeadRuns(
 		rmSync(join(dir, `${id}.pid`), { force: true });
 		swept.push(id);
 	}
+	sweepStartScripts(dir, names, alive, self);
 	return swept;
+}
+
+/** A start file's name: the run id that wrote it, then the session id (writeStartScript). */
+const START_NAME = /^(\d+-[0-9a-f]{8})\.([A-Za-z0-9_-]+)\.start$/;
+
+/** Anything at `p`, a dangling link included (existsSync follows links). */
+function present(p: string): boolean {
+	try {
+		lstatSync(p);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Where a run writes the start file of one session. */
+export function startScriptPath(run: TmuxRun, sessionId: string): string {
+	return join(run.dir, `${run.id}.${sessionId}.start`);
+}
+
+/**
+ * Start files a crash left (8SO F2 on #164). Each holds a session's command line and its sandbox
+ * rules until the session's shell reads and removes it; if 8gent dies between the write and that
+ * moment, it stays. Removed here only when every one of these holds:
+ * - the name is one writeStartScript makes, and the file is a regular file (never a link) owned
+ *   by this user, in a real directory (never a link) owned by this user;
+ * - it is not this run's, and the run that wrote it is gone: its process is not alive, and it has
+ *   no socket and no owner record left (sweepDeadRuns removes both only once its tmux server is
+ *   proved stopped). A run still alive, or a server that may still start the shell, keeps its
+ *   files, so a start file still waiting to run is never removed.
+ */
+export function sweepStartScripts(
+	dir: string,
+	names: string[],
+	alive: (pid: number) => boolean,
+	self: TmuxRun,
+	uid: number | undefined = process.getuid?.(),
+): string[] {
+	try {
+		const st = lstatSync(dir);
+		if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) return [];
+	} catch {
+		return [];
+	}
+	const removed: string[] = [];
+	for (const n of names) {
+		const m = START_NAME.exec(n);
+		if (!m) continue;
+		const id = m[1] as string;
+		if (id === self.id) continue;
+		const pid = Number.parseInt(id, 10);
+		if (!(pid > 0) || alive(pid)) continue;
+		if (present(join(dir, `${id}.sock`)) || present(join(dir, `${id}.pid`))) continue;
+		const p = join(dir, n);
+		try {
+			const st = lstatSync(p);
+			if (!st.isFile() || (uid !== undefined && st.uid !== uid)) continue;
+			rmSync(p, { force: true });
+			removed.push(n);
+		} catch {
+			/* already gone */
+		}
+	}
+	return removed;
 }
 
 /** Create a session log as an empty 0600 file (tmux appends to it, keeping the mode). */
@@ -434,7 +513,7 @@ export function sessionShellCommand(
 		.filter(([k]) => k !== "EIGHT_UNATTENDED")
 		.map(([k, v]) => `${k}=${shellSingleQuote(v)}`)
 		.join(" ");
-	return `exec /usr/bin/env -i TERM="$TERM" ${vars ? `${vars} ` : ""}${UNATTENDED_VAR} /bin/sh -c ${shellSingleQuote(composed)}`;
+	return `exec /usr/bin/env -i TERM="$TERM" ${vars ? `${vars} ` : ""}${nestedMark()} ${UNATTENDED_VAR} /bin/sh -c ${shellSingleQuote(composed)}`;
 }
 
 /**
@@ -443,6 +522,9 @@ export function sessionShellCommand(
  * unset it, so the child also finds its tmux server among its parents; this is the plain marker.
  */
 const UNATTENDED_VAR = "EIGHT_UNATTENDED=1";
+
+/** The tool shell mark (nested-guard.ts): an 8gent started in a pane refuses to run, as in run_command. */
+const nestedMark = () => `${NESTED_ENV}=${process.pid}`;
 
 /** Build the argv for `tmux new-session -d -s <id> -x C -y R -c CWD CMD...`. */
 export function buildTmuxNewSessionArgs(
@@ -553,14 +635,26 @@ export async function spawnTmuxSession(opts: TmuxSpawnOpts): Promise<TmuxSession
 	}
 }
 
+/**
+ * tmux refuses a command over about 16 KB, and a command with its sandbox rules is longer than
+ * that. So the line goes in an owner-only file in the 0700 run folder, which removes itself as
+ * its first act.
+ */
+function writeStartScript(sessionId: string, line: string): string {
+	ensurePrivateDir(currentRun.dir);
+	const file = startScriptPath(currentRun, sessionId);
+	writeFileSync(file, `rm -f -- "$0"\n${line}\n`, { mode: 0o600, flag: "wx" });
+	return file;
+}
+
 async function startSession(
 	sessionId: string,
 	cwd: string,
 	logPath: string,
 	opts: TmuxSpawnOpts,
 ): Promise<TmuxSessionHandle> {
-	// 1. Start the detached session
-	const newArgs = buildTmuxNewSessionArgs({
+	// 1. Start the detached session with its log
+	const argv = buildTmuxNewSessionArgs({
 		sessionId,
 		command: opts.command,
 		cmdArgs: opts.args,
@@ -568,7 +662,18 @@ async function startSession(
 		cols: opts.cols,
 		rows: opts.rows,
 	});
-	await tmux(newArgs);
+	const line = argv.pop() as string;
+	const script = writeStartScript(sessionId, line);
+	try {
+		// The log starts in the same tmux call. As a second call, a command that ends at once is
+		// gone before the log is attached and its output is lost. Every part here is app made.
+		// Two words, not one: tmux runs one word through the account's login shell, and a service
+		// account has none ("This account is currently not available").
+		await tmux([...argv, "/bin/sh", script, ";", ...buildPipePaneArgs(sessionId, logPath)]);
+	} catch (err) {
+		rmSync(script, { force: true });
+		throw err;
+	}
 	try {
 		const { stdout } = await tmux(["display-message", "-p", "#{pid}"]);
 		recordServerPid(Number.parseInt(stdout.trim(), 10));
@@ -576,11 +681,7 @@ async function startSession(
 		/* the socket path in ps still marks the server */
 	}
 
-	// 2. Wire the pipe-pane logger
-	const pipeArgs = buildPipePaneArgs(sessionId, logPath);
-	await tmux(pipeArgs);
-
-	// 3. Probe pid of the running command (the pane's foreground pid)
+	// 2. Probe pid of the running command (the pane's foreground pid)
 	let pid = 0;
 	try {
 		const { stdout } = await tmux(["list-panes", "-t", exactPane(sessionId), "-F", "#{pane_pid}"]);
@@ -665,7 +766,7 @@ export function readSessionLog(logPath: string, byteOffset = 0): ParsedLogTail {
 /** Synchronous probe — used by the agent runtime to decide if tmux backend is available. */
 export function isTmuxAvailable(): boolean {
 	try {
-		execFileSync("tmux", ["-V"], { stdio: "ignore" });
+		execFileSync("tmux", ["-V"], { stdio: "ignore", env: tmuxEnv() });
 		return true;
 	} catch {
 		return false;

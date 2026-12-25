@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { contentModelId } from "../core/model-id";
 
 // ---- Public types --------------------------------------------------------
 
@@ -46,12 +47,18 @@ export interface TurnRecord {
 	latencyMs: number;
 	status: "ok" | "errored";
 	error?: string;
+	/**
+	 * What produced this turn. Without these a record can be REPORTED but not reproduced: the
+	 * same prompt against two models of the same family gives different output, and nothing else
+	 * on disk says which one ran. Optional so pre-existing records still parse.
+	 */
+	model?: string;
+	provider?: string;
 }
 
 // ---- Constants -----------------------------------------------------------
 
 const PREVIEW_BYTES = 1024;
-const HASH_PREFIX_LEN = 8;
 
 // ---- Helpers -------------------------------------------------------------
 
@@ -100,7 +107,7 @@ export class TurnJournal {
 		if (typeof result !== "string") return result;
 		const byteLen = Buffer.byteLength(result, "utf8");
 		if (byteLen <= PREVIEW_BYTES) return result;
-		const hash = sha256Hex(result).slice(0, HASH_PREFIX_LEN);
+		const hash = contentModelId(result);
 		return `[ARTIFACT ${hash} ${formatSize(byteLen)}]`;
 	}
 

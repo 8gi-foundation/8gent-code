@@ -10,14 +10,18 @@ echo "Explain this code" | 8gent chat --stdin
 
 | Flag | Meaning |
 |---|---|
-| `--yes` | Approve ordinary commands without asking |
+| `--yes` | Approve ordinary commands without asking. It does not cover a push, a pull request, an issue, a deploy, a setting or a rented service |
+| `--allow-send push,pr` | Name what this run may send out with nobody there to say yes: `push`, `pr`, `issue`, `deploy`, `setting`, `rented`, `vercel-read`. It covers this project and its own remotes, this run only, and never a push to main or a forced push. Such a command must stand alone: with anything else on the line it does not run. With `--yes`, the rest of the line is approved too |
 | `--output-format stream-json` | One JSON event per line |
 | `--provider=<p>`, `--model=<m>` | Choose the model |
 | `--cwd=<dir>` | Working directory |
 | `--max-turns=<n>` | Cap the turns |
 | `--image <path>` | Attach one image |
 | `--no-workspace-boundary` | No workspace root, and no read boundary for shell commands |
-| `--allow-read <dir>` | Also read that folder |
+| `--allow-read <dir>` | Also read that folder. Helpers of `--lead` do not get it |
+| `--lead` | The run may split the job and hand parts to helpers. A helper gets the same permission checks as the run |
+
+This covers the commands 8gent runs directly. It does not look inside a script, a package command such as `npm run` or `bun run`, or a git command that runs another program for you. Those can still use the network. Leave a run alone only in a project whose scripts you trust.
 
 Exit code is 0 on success, 1 on error.
 

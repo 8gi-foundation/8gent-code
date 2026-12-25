@@ -11,6 +11,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { type DecisionGate, logToolDecision } from "@8gent/audit";
 import { parse as parseYaml } from "yaml";
 import { resolveHome } from "../core/home.js";
@@ -41,6 +42,28 @@ import type {
 // a path can be planted (a hostile cwd) or absent (an npm install, a compiled binary), and a
 // missing defaults file must stop 8gent, not quietly run with no immutable rules.
 import DEFAULT_POLICY_TEXT from "./default-policies.yaml" with { type: "text" };
+// Every built-in rules file an earlier release shipped, byte for byte, named by its sha256.
+import SHIPPED_4B24 from "./shipped-policies/4b2468fd5d0f.yaml" with { type: "text" };
+import SHIPPED_4B79 from "./shipped-policies/4b7978d7c13f.yaml" with { type: "text" };
+import SHIPPED_7BC5 from "./shipped-policies/7bc5868522b1.yaml" with { type: "text" };
+import SHIPPED_A1FC from "./shipped-policies/a1fc7a5e4b3d.yaml" with { type: "text" };
+import SHIPPED_B0B9 from "./shipped-policies/b0b9bffa2310.yaml" with { type: "text" };
+
+/**
+ * When default-policies.yaml changes: copy the old file into shipped-policies/, import it
+ * here, put the new sha256 below, and add it as a new row to STORED in
+ * policy-update.test.ts (never rewrite a row). Without that, everyone who used an earlier release
+ * has every tool refused after the update. policy-update.test.ts fails until it is done.
+ */
+export const DEFAULT_POLICY_SHA256 =
+	"f3442aa9bfbd5df4fda73abcc47278f5b15d82cbd21b7c1ebebb2c2fa189cfb1";
+export const SHIPPED_POLICY_TEXTS: readonly string[] = [
+	SHIPPED_4B79,
+	SHIPPED_7BC5,
+	SHIPPED_4B24,
+	SHIPPED_A1FC,
+	SHIPPED_B0B9,
+];
 
 const DEFAULT_POLICY_LABEL = "default-policies.yaml (built in)";
 
@@ -230,19 +253,200 @@ function sha256(content: string): string {
 	return crypto.createHash("sha256").update(content, "utf-8").digest("hex");
 }
 
+const joinPolicies = (texts: readonly string[]): string => texts.join("\n---\n");
+
 /**
- * Verify or store a policy file checksum.
+ * True when the stored checksum is that of an earlier release's built-in rules plus the
+ * same other rules files as now: 8gent itself was updated, and nothing else changed.
+ *
+ * Two things must hold. The built-in rules in use are the ones this release ships, so
+ * rules edited in a source checkout do not pass as an update. And the person's own rules
+ * are hashed with each earlier file, so a changed, added or removed one still fails.
+ */
+export function isUpdateFromShipped(stored: string, texts: readonly string[]): boolean {
+	const [builtIn, ...own] = texts;
+	if (builtIn === undefined || sha256(builtIn) !== DEFAULT_POLICY_SHA256) return false;
+	return SHIPPED_POLICY_TEXTS.some((old) => sha256(joinPolicies([old, ...own])) === stored);
+}
+
+/**
+ * The command that deletes the record, for the person's own terminal, or null when there is
+ * no command that stays safe. In the usual place it is written with ~, so it stays on one row
+ * in a 40-column window.
+ *
+ * A longer one can be broken over rows and copied like that. Inside single quotes a broken
+ * path never ends early, so it cannot name another file. That holds for plain characters
+ * only: not for a path with a quote in it, and not on Windows, where a new line ends the
+ * command. There the person gets the name of the file to delete.
+ */
+export function deleteRecordCommand(
+	file = POLICY_CHECKSUM_PATH,
+	home = os.homedir(),
+	accountHome = os.userInfo().homedir,
+	platform: string = process.platform,
+): string | null {
+	if (platform === "win32") return null;
+	// With $HOME changed for 8gent only, ~ in the person's own terminal is another folder.
+	if (home === accountHome && file === path.join(home, ".8gent", "policy-checksum")) {
+		return "rm ~/.8gent/policy-checksum";
+	}
+	return /^\/[\w./-]+$/.test(file) ? `rm '${file}'` : null;
+}
+
+/** The words that differ between a changed, a missing and a new rules file. */
+interface OwnRulesCase {
+	what: string[];
+	ifYou: string[];
+	after: string;
+	ifNot: string;
+	undo: string;
+}
+
+const OPEN_IT = "open the file and check it says what you want.";
+const FILE_STAYS =
+	"Your rules file stays. Start 8gent again and it uses the rules as they are now.";
+const NOT_YOU = "If it was NOT you, or you are not sure:";
+
+const OWN_CHANGED: OwnRulesCase = {
+	what: [
+		"The file that says what 8gent may do on this computer may have changed since 8gent first read it:",
+		USER_POLICY_PATH,
+		"This can also happen when another version of 8gent was used here before.",
+		"8gent cannot tell which.",
+	],
+	ifYou: ["If YOU changed it, or used another version of 8gent here:", OPEN_IT],
+	after: FILE_STAYS,
+	ifNot: "If it was NEITHER of these, or you are not sure:",
+	undo: "Put the file back as it was",
+};
+const OWN_MISSING: OwnRulesCase = {
+	what: [
+		"Your file that says what 8gent may do on this computer may be missing:",
+		USER_POLICY_PATH,
+		"This can also happen if you never had one, and another version of 8gent was used here before.",
+		"8gent cannot tell which.",
+	],
+	ifYou: ["If YOU removed it, or never had one:", "be sure you want only 8gent's built-in rules."],
+	after: "Start 8gent again and it uses its own built-in rules.",
+	ifNot: "If you HAD one and did not remove it, or you are not sure:",
+	undo: "Put the file back",
+};
+const OWN_NEW: OwnRulesCase = {
+	what: ["There is a new file that says what 8gent may do on this computer:", USER_POLICY_PATH],
+	ifYou: ["If YOU added it:", OPEN_IT],
+	after: FILE_STAYS,
+	ifNot: NOT_YOU,
+	undo: "Move that file somewhere else",
+};
+
+/** The way out when the person's own file is the likely cause: only they can say it was them. */
+function ownRulesLines(own: OwnRulesCase): string[] {
+	const command = deleteRecordCommand();
+	return [
+		...own.what,
+		"",
+		...own.ifYou,
+		command
+			? "Then close 8gent and run this in your own terminal:"
+			: "Then close 8gent and delete 8gent's note of the old rules yourself:",
+		"",
+		command ?? POLICY_CHECKSUM_PATH,
+		"",
+		command ? "This deletes only 8gent's note of the old rules." : "Delete only that file.",
+		own.after,
+		"",
+		`${own.ifNot} do not ${command ? "run that command" : "delete 8gent's note"}.`,
+		"Someone or something else may have changed what 8gent is allowed to do.",
+		`${own.undo}, then start 8gent again.`,
+		"If you cannot, leave 8gent stopped and get help.",
+	];
+}
+
+/** The built-in rules as a file, when 8gent runs from its source code. A release has none. */
+function builtInSourceFile(): string | null {
+	const file = fileURLToPath(new URL("./default-policies.yaml", import.meta.url));
+	return fs.existsSync(file) ? file : null;
+}
+
+/** The built-in rules were edited. No delete command: that would accept the edited rules. */
+function editedBuiltInLines(ownUnchanged: boolean, sourceFile: string | null): string[] {
+	const ownRules = ownUnchanged
+		? "Your own rules have not changed."
+		: "8gent cannot tell whether your own rules changed too.";
+	if (sourceFile) {
+		return [
+			"This 8gent runs from its source code, and its file of built-in rules is not the one we released:",
+			sourceFile,
+			"If you did not change it, someone or something else may have.",
+			ownRules,
+			"",
+			"Close 8gent, put that file back as it was, then start 8gent again.",
+			"If you changed it on purpose, the comment above DEFAULT_POLICY_SHA256 in policy-engine.ts says what else has to change.",
+		];
+	}
+	return [
+		"The 8gent on this computer is not the one we released.",
+		"Part of it has been changed.",
+		"If you did not change it, someone or something else may have.",
+		ownRules,
+		"",
+		"Close 8gent, install it again from 8gent.dev, then start it.",
+		"Your own rules stay.",
+		"If it still stops, leave it stopped and get help.",
+	];
+}
+
+/**
+ * What the person reads when the rules are not the recorded ones. 8gent never clears this
+ * itself: every tool is refused in this state, so the person does it, outside 8gent.
+ *
+ * One checksum covers the built-in rules and the person's own together. So the text says
+ * only what that proves: edited built-in rules, and a file that was not there before. A
+ * changed or missing file looks the same as a record from an 8gent with other built-in rules.
+ *
+ * One sentence to a line, because the terminal app cuts a long output line, and an empty line
+ * around the command, because some chats join the lines of a paragraph.
+ */
+export function changedRulesMessage(
+	stored: string,
+	hash: string,
+	texts: readonly string[],
+	sourceFile = builtInSourceFile(),
+): string {
+	const [builtIn = "", ...own] = texts;
+	const releases = [DEFAULT_POLICY_TEXT, ...SHIPPED_POLICY_TEXTS];
+	const recorded = (rules: readonly string[]) =>
+		releases.some((release) => sha256(joinPolicies([release, ...rules])) === stored);
+
+	let why: string[];
+	if (sha256(builtIn) !== DEFAULT_POLICY_SHA256) {
+		why = editedBuiltInLines(recorded(own), sourceFile);
+	} else if (own.length === 0) why = ownRulesLines(OWN_MISSING);
+	else why = ownRulesLines(recorded([]) ? OWN_NEW : OWN_CHANGED);
+	return [
+		"8gent has stopped, and every tool is off.",
+		...why,
+		"",
+		"8gent cannot do this for you.",
+		`(Policy integrity check failed: checksum mismatch, recorded ${stored.slice(0, 12)}, now ${hash.slice(0, 12)}.)`,
+	].join("\n");
+}
+
+/**
+ * Verify or store the checksum of the built-in rules and the person's own.
  * On first load, stores the hash. On subsequent loads, compares.
  * Returns null if valid/first-run, or an error string if mismatch.
  */
-function verifyChecksum(yamlContent: string): string | null {
-	const hash = sha256(yamlContent);
+function verifyChecksum(texts: readonly string[]): string | null {
+	const hash = sha256(joinPolicies(texts));
 
 	try {
 		if (fs.existsSync(POLICY_CHECKSUM_PATH)) {
 			const storedHash = fs.readFileSync(POLICY_CHECKSUM_PATH, "utf-8").trim();
-			if (storedHash !== hash) {
-				return `Policy checksum mismatch: expected ${storedHash.slice(0, 12)}..., got ${hash.slice(0, 12)}...`;
+			// The stored checksum stays as it is after an update: an older 8gent on the same
+			// machine still finds its own, and this check gives the same answer every time.
+			if (storedHash !== hash && !isUpdateFromShipped(storedHash, texts)) {
+				return changedRulesMessage(storedHash, hash, texts);
 			}
 			return null;
 		}
@@ -255,7 +459,7 @@ function verifyChecksum(yamlContent: string): string | null {
 		fs.writeFileSync(POLICY_CHECKSUM_PATH, `${hash}\n`);
 		return null;
 	} catch (err) {
-		return `Policy checksum verification failed: ${err}`;
+		return `8gent has stopped every tool: the record of its rules, ${POLICY_CHECKSUM_PATH}, cannot be read or written. (Policy integrity check failed: ${err})`;
 	}
 }
 
@@ -324,8 +528,7 @@ export function loadPolicies(yamlPath?: string): PolicyRule[] {
 
 	// Verify policy integrity via checksum
 	if (allYamlContent.length > 0) {
-		const combinedContent = allYamlContent.join("\n---\n");
-		const checksumResult = verifyChecksum(combinedContent);
+		const checksumResult = verifyChecksum(allYamlContent);
 		if (checksumResult) {
 			_integrityWarning = checksumResult;
 			console.warn(`[policy-engine] WARNING: ${checksumResult}`);
@@ -826,6 +1029,24 @@ export function evaluatePolicy(
 	if (shadow) return shadow;
 
 	if (!_loaded) loadPolicies();
+
+	// Policy integrity is part of the decision, not a diagnostic printed
+	// beside it. A policy file whose checksum does not match the stored one
+	// has been changed since it was trusted, so the rules read from it are not
+	// the rules that were signed off - and applying them is the whole point of
+	// checking.
+	//
+	// This gate was missing. The warning had exactly one reader
+	// (`verifyPolicies()`) and that had exactly one caller - a command that
+	// prints a line and bumps a counter. So a tampered policy file did not
+	// stop a delegation; it produced a red line in a command the user has to
+	// know to run. Fail closed instead.
+	if (_integrityWarning) {
+		return {
+			allowed: false,
+			reason: _integrityWarning,
+		};
+	}
 
 	const agentId = context.agentId as string | undefined;
 

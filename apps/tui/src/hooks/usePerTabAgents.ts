@@ -235,6 +235,12 @@ export function usePerTabAgents() {
 		}
 	}, []);
 
+	/** Any live tab's conversation holds synced note text (#148): the saved copy says so. */
+	const anyReadSyncedNotes = useCallback(
+		() => [...agentsRef.current.values()].some((a) => a.hasReadSyncedNotes()),
+		[],
+	);
+
 	/** Abort + drop the Agent for this tab. Called when a tab is closed. */
 	const removeTabAgent = useCallback(
 		(tabId: string) => {
@@ -289,6 +295,7 @@ export function usePerTabAgents() {
 		// agent registry
 		getAgent,
 		setAgent,
+		anyReadSyncedNotes,
 		getOrCreateAgent,
 		abortTab,
 		abortAll,

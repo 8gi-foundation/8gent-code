@@ -154,11 +154,18 @@ export class ToolG8 {
 			// already says what to do (.env + process.env).
 			// A boundary block names no alternative: the one it used to give was the command
 			// class just blocked (#4715), and the tool result says what to do instead.
-			result.alternative =
-				result.reason?.includes("[no-secrets-in-files]") ||
-				result.reason?.includes("[workspace-boundary]")
-					? undefined
-					: this.suggestAlternative(action);
+			// Changed rules refuse every tool, so naming another tool would be wrong: the
+			// person has to read the reason, and only they can act on it.
+			if (result.reason?.includes("Policy integrity check failed")) {
+				result.alternative =
+					"Tell the person this, word for word. Every other tool is refused too.";
+			} else {
+				result.alternative =
+					result.reason?.includes("[no-secrets-in-files]") ||
+					result.reason?.includes("[workspace-boundary]")
+						? undefined
+						: this.suggestAlternative(action);
+			}
 		}
 
 		// Audit log (fire-and-forget, never blocks)

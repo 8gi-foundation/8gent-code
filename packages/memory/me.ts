@@ -16,6 +16,12 @@
  *
  * Index line shape (ME.md): `- [Title](file.md) - hook`
  *
+ * Founder's map (8gi-ops#419): type `term` is a business word, the body its
+ * definition, with optional `synonyms`, `lives_in` (where its number lives),
+ * `built_from` and `source` lines. The 8gent writes only to `proposed/`, which
+ * loadMe never reads; `/me confirm` moves a proposal into the map and appends
+ * the prior text to `history.jsonl`; `/me undo` restores it.
+ *
  * Deterministic: matching is token overlap, ordering is score then name.
  * No embeddings, no network, no second store.
  */
@@ -27,7 +33,7 @@ import { estimateTokens } from "./types.js";
 
 type Env = Record<string, string | undefined>;
 
-export const ME_TYPES = ["user", "feedback", "project", "reference"] as const;
+export const ME_TYPES = ["user", "feedback", "project", "reference", "term"] as const;
 export type MeType = (typeof ME_TYPES)[number];
 
 export interface MeFact {
@@ -37,7 +43,16 @@ export interface MeFact {
 	body: string;
 	/** File name inside the folder, e.g. `repo-truth.md`. */
 	file: string;
+	/** Term fields: other words for it, where its number lives, what it is built from, who said it. */
+	synonyms?: string;
+	lives_in?: string;
+	built_from?: string;
+	source?: string;
 }
+
+const TERM_FIELDS = ["synonyms", "lives_in", "built_from", "source"] as const;
+export const PROPOSED_DIR = "proposed";
+const HISTORY_FILE = "history.jsonl";
 
 export interface Me {
 	dir: string;
@@ -53,7 +68,11 @@ export function meEnabled(env: Env = process.env): boolean {
 }
 
 export function meDir(env: Env = process.env): string {
-	return env.EIGHT_ME_DIR || path.join(os.homedir(), ".8gent", "me");
+	// A relative EIGHT_ME_DIR is under home, as path-guard resolves it, so the guard and the
+	// loader always name the same folder (8SO F5 on #83).
+	return env.EIGHT_ME_DIR
+		? path.resolve(os.homedir(), env.EIGHT_ME_DIR)
+		: path.join(os.homedir(), ".8gent", "me");
 }
 
 /** Parse one fact file. Returns null when the frontmatter shape is missing. */
@@ -63,6 +82,7 @@ export function parseFact(file: string, text: string): MeFact | null {
 	let name = "";
 	let description = "";
 	let type = "";
+	const extra: Partial<Record<(typeof TERM_FIELDS)[number], string>> = {};
 	for (const raw of m[1].split(/\r?\n/)) {
 		const kv = /^\s*([A-Za-z_]+):\s*(.*)$/.exec(raw);
 		if (!kv) continue;
@@ -70,9 +90,11 @@ export function parseFact(file: string, text: string): MeFact | null {
 		if (kv[1] === "name") name = value;
 		else if (kv[1] === "description") description = value;
 		else if (kv[1] === "type") type = value;
+		else if ((TERM_FIELDS as readonly string[]).includes(kv[1]) && value)
+			extra[kv[1] as (typeof TERM_FIELDS)[number]] = value;
 	}
 	if (!name || !(ME_TYPES as readonly string[]).includes(type)) return null;
-	return { name, description, type: type as MeType, body: m[2].trim(), file };
+	return { name, description, type: type as MeType, body: m[2].trim(), file, ...extra };
 }
 
 /** Regular files only: lstat, so a symlink is never followed. */
@@ -142,14 +164,15 @@ const STOP = new Set([
 function tokens(text: string): Set<string> {
 	const out = new Set<string>();
 	for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) {
-		if (w.length >= 3 && !STOP.has(w)) out.add(w);
+		// A trailing s is dropped on both sides, so "clients" finds a term that says "client".
+		if (w.length >= 3 && !STOP.has(w)) out.add(w.length > 3 ? w.replace(/s$/, "") : w);
 	}
 	return out;
 }
 
-/** Number of distinct query words found in the fact's name, description or body. */
+/** Number of distinct query words found in the fact's name, description, body or synonyms. */
 export function scoreFact(fact: MeFact, query: Set<string>): number {
-	const have = tokens(`${fact.name} ${fact.description} ${fact.body}`);
+	const have = tokens(`${fact.name} ${fact.description} ${fact.body} ${fact.synonyms ?? ""}`);
 	let n = 0;
 	for (const q of query) if (have.has(q)) n++;
 	return n;
@@ -168,11 +191,20 @@ export function buildMeContext(me: Me, query?: string, maxTokens = 1500): string
 			.map((f) => ({ f, s: scoreFact(f, q) }))
 			.filter((x) => x.s > 0)
 			.sort((a, b) => b.s - a.s || a.f.name.localeCompare(b.f.name));
-		for (const { f } of ranked) parts.push(`### ${f.name}\n${f.body}`);
+		for (const { f } of ranked) parts.push(renderFact(f));
 	}
 	const out = parts.join("\n\n");
 	if (estimateTokens(out) <= maxTokens) return out;
 	return out.slice(0, Math.max(0, maxTokens * 4));
+}
+
+/** A term shows its other words and pointers; history never reaches the prompt. */
+function renderFact(f: MeFact): string {
+	if (f.type !== "term") return `### ${f.name}\n${f.body}`;
+	const lines = [`### ${f.name}${f.synonyms ? ` (also: ${f.synonyms})` : ""}`, f.body];
+	if (f.lives_in) lines.push(`Lives in: ${f.lives_in}`);
+	if (f.built_from) lines.push(`Built from: ${f.built_from}`);
+	return lines.join("\n");
 }
 
 /** The `## ME` block for one turn, or null when the flag is off or the folder is empty. */
@@ -201,7 +233,9 @@ function oneLine(s: string): string {
 function appendIndexLine(dir: string, line: string): void {
 	const p = path.join(dir, INDEX_FILE);
 	if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
-		throw new Error(`${INDEX_FILE} is a symlink; not writing through it.`);
+		throw new Error(
+			`${INDEX_FILE} is a link to a file somewhere else, so 8gent did not change it.`,
+		);
 	}
 	const cur = readIfFile(p) ?? "";
 	const sep = cur === "" || cur.endsWith("\n") ? "" : "\n";
@@ -284,4 +318,160 @@ export function importMe(src: string, dest: string): ImportResult {
 		else res.skipped++;
 	}
 	return res;
+}
+
+export interface TermInput {
+	name: string;
+	definition: string;
+	synonyms?: string;
+	lives_in?: string;
+	built_from?: string;
+	source?: string;
+}
+
+/** A term name is its slug, so it can never name a path outside the folder. */
+function termName(name: string): string {
+	const slug = slugify(name);
+	if (slug !== name.trim().toLowerCase()) throw new Error(`Not a term name: ${name}`);
+	return slug;
+}
+
+/** Refuse to write through a symlink, as the index writer does. */
+function refuseLink(p: string): void {
+	if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		throw new Error(
+			`${path.basename(p)} is a link to a file somewhere else, so 8gent did not change it.`,
+		);
+	}
+}
+
+function writeRegular(p: string, text: string): void {
+	refuseLink(p);
+	fs.writeFileSync(p, text);
+}
+
+/** The one shape a term file has: every field one line, description derived from the definition. */
+function serialiseTerm(t: TermInput): string {
+	const name = termName(t.name);
+	const def = oneLine(t.definition);
+	if (!def) throw new Error("A term needs a definition.");
+	const extra = TERM_FIELDS.filter((k) => t[k]?.trim()).map(
+		(k) => `${k}: ${oneLine(t[k] ?? "")}\n`,
+	);
+	const desc = def.length > 80 ? `${def.slice(0, 77)}...` : def;
+	return `---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: term\n${extra.join("")}---\n${def}\n`;
+}
+
+/** The 8gent's only write: `proposed/<name>.md`. Answers never read it. */
+export function proposeTerm(dir: string, t: TermInput): string {
+	const name = termName(t.name);
+	const text = serialiseTerm(t);
+	const pdir = path.join(dir, PROPOSED_DIR);
+	fs.mkdirSync(pdir, { recursive: true });
+	const file = path.join(pdir, `${name}.md`);
+	writeRegular(file, text);
+	return file;
+}
+
+/** Any control (Cc) or format (Cf) character except newline and tab. */
+const HIDDEN_CHARS = /(?![\n\t])[\p{Cc}\p{Cf}]/u;
+
+/**
+ * What `/me confirm` would write for a proposal, rebuilt from its parsed term fields, or null
+ * when it is not a term named for its file. A file in proposed/ can be hand-written with any
+ * text (8SO F2 on #83), so nothing is copied raw: the founder confirms exactly what they saw.
+ * Throws, naming the term, when the file holds hidden characters (8SO N1 on #83).
+ */
+export function committedTerm(dir: string, name: string): { text: string; fact: MeFact } | null {
+	const n = termName(name);
+	const raw = readIfFile(path.join(dir, PROPOSED_DIR, `${n}.md`));
+	// Control and format characters (ESC[8m conceal, U+202E right-to-left, zero-width) can hide
+	// or reorder words on screen, so the founder would confirm text they never saw (8SO N1 on #83).
+	// The whole file is checked before parsing, so the preview and the commit share one checked value.
+	if (raw !== null && HIDDEN_CHARS.test(raw)) {
+		throw new Error(
+			`Refused ${n}: its text has hidden characters that can hide or reorder words on screen, so you could not see all of it. Ask for ${n} to be proposed again in plain text.`,
+		);
+	}
+	const f = raw === null ? null : parseFact(`${n}.md`, raw);
+	if (!f || f.type !== "term" || f.name !== n || !oneLine(f.body)) return null;
+	const text = serialiseTerm({
+		name: n,
+		definition: f.body,
+		synonyms: f.synonyms,
+		lives_in: f.lives_in,
+		built_from: f.built_from,
+		source: f.source,
+	});
+	const fact = parseFact(`${n}.md`, text);
+	return fact ? { text, fact } : null;
+}
+
+/**
+ * The founder's view of a proposal: exactly the lines an answer will read once it is
+ * confirmed, plus its source. Null when /me confirm would refuse it.
+ */
+export function proposalPreview(dir: string, name: string): string | null {
+	let c: ReturnType<typeof committedTerm>;
+	try {
+		c = committedTerm(dir, name);
+	} catch {
+		return null;
+	}
+	if (!c) return null;
+	const shown = renderFact(c.fact);
+	return c.fact.source ? `${shown}\nSource: ${c.fact.source}` : shown;
+}
+
+export function listProposals(dir: string): MeFact[] {
+	return loadMe(path.join(dir, PROPOSED_DIR)).facts;
+}
+
+/** Founder's confirm: the proposal becomes `<name>.md`; the prior text goes to history. */
+export function confirmTerm(dir: string, name: string): boolean {
+	const n = termName(name);
+	const src = path.join(dir, PROPOSED_DIR, `${n}.md`);
+	const committed = committedTerm(dir, n);
+	if (!committed) return false;
+	const target = path.join(dir, `${n}.md`);
+	const hp = path.join(dir, HISTORY_FILE);
+	refuseLink(target);
+	refuseLink(hp);
+	const line = JSON.stringify({
+		term: n,
+		at: new Date().toISOString(),
+		before: readIfFile(target),
+	});
+	fs.appendFileSync(hp, `${line}\n`);
+	fs.writeFileSync(target, committed.text);
+	fs.rmSync(src);
+	return true;
+}
+
+/** Restore the text a term had before its last confirm (none: the term goes). */
+export function undoTerm(dir: string, name: string): boolean {
+	const n = termName(name);
+	const hp = path.join(dir, HISTORY_FILE);
+	const lines = (readIfFile(hp) ?? "").split("\n").filter(Boolean);
+	// One unreadable line does not take undo away for every term (8SO F3 on #83).
+	const entry = (l: string): { term: string; before: string | null } | null => {
+		try {
+			const v = JSON.parse(l);
+			const ok =
+				v && typeof v.term === "string" && (v.before === null || typeof v.before === "string");
+			return ok ? v : null;
+		} catch {
+			return null;
+		}
+	};
+	let i = lines.length - 1;
+	while (i >= 0 && entry(lines[i])?.term !== n) i--;
+	if (i < 0) return false;
+	const before = entry(lines[i])?.before ?? null;
+	const target = path.join(dir, `${n}.md`);
+	if (before === null) fs.rmSync(target, { force: true });
+	else writeRegular(target, before);
+	lines.splice(i, 1);
+	writeRegular(hp, lines.map((l) => `${l}\n`).join(""));
+	return true;
 }

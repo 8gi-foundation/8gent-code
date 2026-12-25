@@ -32,6 +32,7 @@ With no arguments, `8gent` opens the TUI.
 - `8gent memory forget <id>` - delete a memory.
 - `8gent memory stats` - memory statistics.
 - `8gent memory serve` - serve memory read-only over stdio for other tools.
+- `8gent memory sync --dry-run` - show how many memory notes from other tools would be copied into 8gent's memory. Copying itself is off for now: without `--dry-run` it changes nothing, and no setting turns it on. The other tool's files are never changed. When a copied note goes, because its file was edited or deleted, sync says: "Removed from 8gent's memory on this computer. Chats that read these notes may still hold their text in saved history. Delete those chats to remove it."
 - `8gent preferences get` - show all preferences.
 - `8gent preferences set <key> <val>` - set a preference.
 - `8gent preferences sync` - sync with the cloud (needs auth).
@@ -89,7 +90,7 @@ With no arguments, `8gent` opens the TUI.
 
 ### Global flags
 
-`-h/--help`, `-v/--version`, `--json`, `--yes`, `--model=<m>`, `--provider=<p>`, `--cwd=<dir>`, `--fast`, `--resume[=<name>]`, `--continue [id]`, `--no-durable`, `--durable-retry`, `--durable-skip`, `-p/--print`, `--mode <json|text|rpc>`, `--tools a,b`, `--no-session`, `--session-dir <dir>`, `--infinite`, `--pet`, `--rpc`, `--text-tools`, `--output-format <fmt>`. A command that starts with a flag opens the TUI with that flag.
+`-h/--help`, `-v/--version`, `--json`, `--yes`, `--allow-send push,pr`, `--model=<m>`, `--provider=<p>`, `--cwd=<dir>`, `--fast`, `--resume[=<name>]`, `--continue [id]`, `--no-durable`, `--durable-retry`, `--durable-skip`, `-p/--print`, `--mode <json|text|rpc>`, `--tools a,b`, `--no-session`, `--session-dir <dir>`, `--infinite`, `--pet`, `--rpc`, `--text-tools`, `--output-format <fmt>`. A command that starts with a flag opens the TUI with that flag.
 
 ## Slash commands
 

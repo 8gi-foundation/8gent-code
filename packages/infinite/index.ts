@@ -13,7 +13,11 @@
  */
 
 import { EventEmitter } from "node:events";
-import { disableInfiniteMode, enableInfiniteMode } from "../permissions";
+import {
+	type PermissionModeHolder,
+	createPermissionHolder,
+	setHolderMode,
+} from "../permissions/permission-mode";
 import { lint, render, validate } from "../tools/prompt-template";
 
 // ============================================
@@ -128,6 +132,8 @@ export class InfiniteRunner extends EventEmitter {
 	private state: InfiniteState;
 	private aborted = false;
 	private agent: any = null;
+	/** Infinite mode for this loop's own agent. No other chat sees it (#220). */
+	private readonly permission: PermissionModeHolder = createPermissionHolder("ask");
 
 	constructor(task: string, config: InfiniteConfig = {}) {
 		super();
@@ -186,8 +192,8 @@ export class InfiniteRunner extends EventEmitter {
 	async run(): Promise<InfiniteState> {
 		this.emit("start", this.state);
 
-		// ENABLE INFINITE MODE - bypass all permission checks
-		enableInfiniteMode();
+		// Infinite for this loop only, never the process-wide switch (#220).
+		if (!this.aborted) setHolderMode(this.permission, "infinite");
 
 		try {
 			// Import Agent dynamically to avoid circular deps
@@ -202,6 +208,7 @@ export class InfiniteRunner extends EventEmitter {
 				// checks — the maker-checker gate is what keeps destructive tools
 				// from executing without an approved CheckerDecision.
 				unattended: true,
+				permission: this.permission,
 			});
 
 			// Check Ollama availability
@@ -295,8 +302,7 @@ export class InfiniteRunner extends EventEmitter {
 				recovery: "Fatal error - could not recover",
 			});
 		} finally {
-			// DISABLE INFINITE MODE when done
-			disableInfiniteMode();
+			setHolderMode(this.permission, "ask");
 		}
 
 		return this.state;
@@ -307,6 +313,8 @@ export class InfiniteRunner extends EventEmitter {
 	 */
 	abort(): void {
 		this.aborted = true;
+		setHolderMode(this.permission, "ask");
+		this.agent?.abort();
 		this.emit("abort", this.state);
 	}
 

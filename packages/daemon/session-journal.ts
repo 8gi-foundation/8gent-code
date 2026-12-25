@@ -276,6 +276,13 @@ export class SessionJournal {
 		}));
 	}
 
+	/** The conversation now holds text that stays on this computer (#141): so does the session a restart brings back. */
+	markStayLocal(sessionId: string): void {
+		const entry = this.read().find((e) => e.sessionId === sessionId);
+		if (entry && !entry.overrides?.stayLocal)
+			this.upsert({ ...entry, overrides: { ...entry.overrides, stayLocal: true } });
+	}
+
 	markTurnEnd(sessionId: string): void {
 		this.updateTurn(sessionId, () => undefined);
 	}
@@ -362,7 +369,11 @@ export interface ResumePool {
 		options?: { journal?: boolean },
 	): void;
 	getAgent(sessionId: string): {
-		adoptTimeTravelFork(sourceSessionId: string, checkpointId: string): { messages: unknown[] };
+		adoptTimeTravelFork(
+			sourceSessionId: string,
+			checkpointId: string,
+			unknownStaysHere?: boolean,
+		): { messages: unknown[] };
 		getTimeTravelSessionId(): string;
 	} | null;
 }
@@ -414,7 +425,12 @@ export function resumeJournaledSessions(
 		try {
 			const latest = store.latest(entry.ttSessionId);
 			if (latest && agent) {
-				const { messages } = agent.adoptTimeTravelFork(entry.ttSessionId, latest.id);
+				const { messages } = agent.adoptTimeTravelFork(
+					entry.ttSessionId,
+					latest.id,
+					// An older Telegram save may hold a voice note and not say so.
+					entry.channel === "telegram",
+				);
 				result.checkpointId = latest.id;
 				result.messageCount = messages.length;
 				result.toolCallCount = latest.toolCallCount;

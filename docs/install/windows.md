@@ -15,7 +15,7 @@ This puts `8gent.exe` in `%LOCALAPPDATA%\Programs\8gent\bin` and adds it to your
 8gent doctor
 ```
 
-To run from source instead (Bun, git clone, `bun run tui`, WSL, gotchas) see [CONTRIBUTOR-WINDOWS.md](../CONTRIBUTOR-WINDOWS.md) and [the user install guide](../user/install.md).
+To run from source instead (Bun, git clone, `bun run tui`, WSL, gotchas) see [WINDOWS-FROM-SOURCE.md](../WINDOWS-FROM-SOURCE.md) and [the user install guide](../user/install.md).
 
 ## 2. Pick a model server
 
@@ -46,7 +46,7 @@ Another address: `$env:LM_STUDIO_HOST = "http://localhost:1234"` (no `/v1`).
 
 ### llama-server on an NVIDIA RTX card
 
-With this on, 8gent never contacts Ollama. Everything stays on your machine.
+With this on, 8gent never contacts Ollama. The model runs on your machine, so your prompts stay there.
 
 1. Download the Windows CUDA build of `llama-server.exe` from https://github.com/ggml-org/llama.cpp/releases (pick the asset with `win` and `cuda` in its name; keep the CUDA runtime DLL zip from the same release beside it if one is listed). Install the current NVIDIA driver.
 

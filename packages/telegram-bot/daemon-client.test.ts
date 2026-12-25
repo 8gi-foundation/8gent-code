@@ -246,3 +246,163 @@ describe("DaemonClient on a session the TUI can join (#4834)", () => {
 		expect(seen).toEqual(["telegram's own"]);
 	});
 });
+
+describe("a server that takes the connection and then says nothing", () => {
+	type Heard = Record<string, unknown> & { conn: number };
+	/** A real server. Connections up to `mute` get no answer; the later ones get a session. */
+	function serve(mute: number) {
+		const heard: Heard[] = [];
+		let made = 0;
+		let open = 0;
+		let most = 0;
+		const sockets: Array<{ send(data: string): unknown }> = [];
+		const server = Bun.serve<{ conn: number }>({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch: (req, s) =>
+				s.upgrade(req, { data: { conn: ++made } }) ? undefined : new Response("no"),
+			websocket: {
+				open(ws) {
+					sockets.push(ws);
+					most = Math.max(most, ++open);
+				},
+				close() {
+					open--;
+				},
+				message(ws, raw) {
+					const m = JSON.parse(String(raw));
+					heard.push({ ...m, conn: ws.data.conn });
+					if (ws.data.conn <= mute) return;
+					if (m.type === "session:create")
+						ws.send(JSON.stringify({ type: "session:created", sessionId: "sess_A" }));
+					if (m.type === "session:resume")
+						ws.send(JSON.stringify({ type: "session:resumed", sessionId: m.sessionId }));
+				},
+			},
+		});
+		return {
+			url: `ws://127.0.0.1:${server.port}`,
+			heard,
+			sockets,
+			made: () => made,
+			open: () => open,
+			most: () => most,
+			stop: () => server.stop(true),
+		};
+	}
+	const until = async (what: () => boolean) => {
+		for (let i = 0; i < 300 && !what(); i++) await Bun.sleep(10);
+		expect(what()).toBe(true);
+	};
+
+	it("is dropped after the limit, and the next connection is used, one at a time", async () => {
+		const s = serve(2);
+		const client = new DaemonClient({ url: s.url, connectTimeoutMs: 150, reconnectDelayMs: 20 });
+		await client.connect();
+		expect(client.getSessionId()).toBe("sess_A");
+		expect(s.made()).toBe(3);
+		expect(s.most()).toBe(1);
+
+		client.sendPrompt("only once");
+		await until(() => s.heard.some((h) => h.type === "prompt"));
+		// A late answer from a dropped connection changes nothing.
+		s.sockets[0].send(JSON.stringify({ type: "session:created", sessionId: "sess_LATE" }));
+		await Bun.sleep(400); // Longer than the limit: a connection in use is not dropped by it.
+		expect(client.getSessionId()).toBe("sess_A");
+		expect(s.made()).toBe(3);
+		expect(s.heard.map((h) => [h.conn, h.type])).toEqual([
+			[1, "session:create"],
+			[2, "session:create"],
+			[3, "session:create"],
+			[3, "prompt"],
+		]);
+		client.close();
+		s.stop();
+	});
+
+	it("close() while it connects ends everything, and connect() says so", async () => {
+		const s = serve(99);
+		const client = new DaemonClient({ url: s.url, connectTimeoutMs: 100, reconnectDelayMs: 20 });
+		const connecting = client.connect().then(
+			() => "connected",
+			(err: Error) => err.message,
+		);
+		await until(() => s.heard.length === 1);
+		client.close();
+		expect(await connecting).toBe("daemon-client: closed");
+		await Bun.sleep(400);
+		expect(s.made()).toBe(1);
+		expect(s.open()).toBe(0);
+		s.stop();
+	});
+
+	it("close() between two tries ends everything", async () => {
+		const s = serve(99);
+		const client = new DaemonClient({ url: s.url, connectTimeoutMs: 50, reconnectDelayMs: 200 });
+		const connecting = client.connect().catch((err: Error) => err.message);
+		await until(() => s.heard.length === 1 && s.open() === 0);
+		client.close();
+		expect(await connecting).toBe("daemon-client: closed");
+		await Bun.sleep(400);
+		expect(s.made()).toBe(1);
+		s.stop();
+	});
+
+	it("a daemon that says no to the session is heard, not waited for", async () => {
+		const sockets: FakeSocket[] = [];
+		const client = new DaemonClient({
+			url: "ws://test",
+			reconnectDelayMs: 0,
+			socketFactory: () => {
+				const s = new FakeSocket();
+				sockets.push(s);
+				return s;
+			},
+		});
+		const first = client.connect();
+		sockets[0].open();
+		sockets[0].receive({ type: "session:created", sessionId: "sess_A" });
+		await first;
+		sockets[0].close();
+		await until(() => sockets.length === 2);
+		sockets[1].open(); // Open, and the session is not given back yet: that is not connected.
+		const again = client.connect().then(
+			() => "connected",
+			(err: Error) => err.message,
+		);
+		sockets[1].receive({ type: "error", message: "unknown message type" });
+		sockets[1].receive({ type: "error", message: "session cannot be shared" });
+		expect(await again).toBe("daemon-client: session cannot be shared");
+		client.close();
+	});
+
+	it("what a dropped connection says late is not heard, and its end opens no second one", async () => {
+		const sockets: FakeSocket[] = [];
+		const client = new DaemonClient({
+			url: "ws://test",
+			connectTimeoutMs: 20,
+			reconnectDelayMs: 0,
+			socketFactory: () => {
+				const s = new FakeSocket();
+				s.close = () => {
+					s.readyState = 2; // Closing: the other side has not agreed yet.
+				};
+				sockets.push(s);
+				return s;
+			},
+		});
+		const connecting = client.connect();
+		sockets[0].open();
+		await until(() => sockets.length === 2);
+		sockets[0].receive({ type: "session:created", sessionId: "sess_LATE" });
+		expect(client.getSessionId()).toBeNull();
+		sockets[0].onclose?.();
+		sockets[1].open();
+		sockets[1].receive({ type: "session:created", sessionId: "sess_B" });
+		await connecting;
+		await Bun.sleep(60);
+		expect(client.getSessionId()).toBe("sess_B");
+		expect(sockets.length).toBe(2);
+		client.close();
+	});
+});

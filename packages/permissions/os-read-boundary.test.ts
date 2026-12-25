@@ -29,11 +29,16 @@ import {
 	HOME_NEVER_READ,
 	OS_READ_BOUNDARY_FLAG,
 	type OsReadSpec,
+	SOCKET_FOLDERS_NOTE,
 	buildRunCommandProfile,
 	canApplySeatbelt,
+	commandBoundaryPaths,
+	macSockets,
 	osReadRules,
 	ownPrivateFilters,
 	protectedRunCommandPaths,
+	refusalPrelude,
+	runCommandSandboxStatus,
 	snapshotSecurityEnv,
 	wrapRunCommand,
 } from "./run-command-sandbox";
@@ -169,7 +174,14 @@ describe("flag and spec", () => {
 		expect(osReadSpec("cat x", { cwd: ws })).toBeUndefined();
 		const p = protectedRunCommandPaths();
 		expect(buildRunCommandProfile(p, undefined)).toBe(buildRunCommandProfile(p));
-		expect(buildRunCommandProfile(p)).not.toContain("file-read-data");
+		// Saved chats are the one read deny outside the flag (#153); nothing else is.
+		const denies = buildRunCommandProfile(p)
+			.split("\n")
+			.filter((l) => l.includes("file-read-data"));
+		expect(denies).toHaveLength(1);
+		expect(buildRunCommandProfile({ ...p, savedChats: [], savedChatFiles: [] })).not.toContain(
+			"file-read-data",
+		);
 	});
 
 	test("a .env may turn the flag on, never off", () => {
@@ -373,7 +385,22 @@ describe("generated profile", () => {
 // Slice 2 (Linux, Landlock) must leave the macOS profile exactly as v0.20.26 built it. Fixed
 // inputs (nothing on this disk is read for them) and a hash of the whole profile text.
 describe.if(process.platform === "darwin")("the macOS profile is pinned byte for byte", () => {
-	test("fixed inputs give the v0.20.26 profile", () => {
+	// Re-pinned for #153: the only change is the nine saved-chat names in the private set, 266
+	// characters in each of the three rules that carry it (33695 + 3 x 266).
+	// Re-pinned for #159: `runs[^/]*` and `runs` join the private set (3 x 39 characters), and
+	// one saved-chat file, runs.jsonl, joins the three never-read rules and gets the always-on
+	// read deny (917 more: 34493 + 117 + 917).
+	// Re-pinned for #160 and #164 (8SO F1): term/ joins the protected folders, so the fixed inputs
+	// carry it as a real profile does. It joins the write and link deny (233 characters), and the
+	// comment and network rule that keep a command away from the terminal sessions' tmux server
+	// take it from that list, in any letter case (349): 36109 characters (35527 + 233 + 349).
+	// Re-pinned for #199: the launch-route rules (launchers not run, their services not reached,
+	// unix sockets only in the command's own folders and the named system ones) are inserted
+	// before the terminal server rule. Nothing else moves: 36924 characters (36109 + 815).
+	// Re-pinned for the join of #199 and #82: the inputs now name the programs 8gent starts, a
+	// socket place and a server's folder, so both sides' rules are held by this one pin: 39134
+	// characters. Without those inputs and the moved-socket rule it is the 36924 above.
+	test("fixed inputs give the v0.20.26 profile plus the saved-chat names and files and the terminal server rule", () => {
 		const keep = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR };
 		process.env.PATH = "/usr/bin:/bin:/nonexistent-8gent/home/.bun/bin";
 		process.env.TMPDIR = "/nonexistent-8gent/T";
@@ -383,7 +410,17 @@ describe.if(process.platform === "darwin")("the macOS profile is pinned byte for
 				{
 					roots: [`${P}/home/.8gent`],
 					files: [`${P}/home/.8gent/hooks.yaml`],
-					dirs: [`${P}/home/.8gent/keys`, `${P}/home/.8gent/bin`],
+					dirs: [`${P}/home/.8gent/keys`, `${P}/home/.8gent/bin`, `${P}/home/.8gent/term`],
+					savedChatFiles: [`${P}/home/.8gent/runs.jsonl`],
+					runtime: {
+						files: [`${P}/keg/bun`],
+						dirs: [`${P}/lib/8gent-code`],
+						pinned: [`${P}/keg`],
+						shadowDirs: [`${P}/home/.bun/bin`],
+						missingDirs: [`${P}/home/.local/bin`],
+					},
+					socketPlaces: [`${P}/ws`],
+					socketFolders: [`${P}/srv`],
 				},
 				{
 					root: `${P}/ws`,
@@ -392,9 +429,9 @@ describe.if(process.platform === "darwin")("the macOS profile is pinned byte for
 					homes: [`${P}/home`],
 				},
 			);
-			expect(text.length).toBe(33695);
+			expect(text.length).toBe(39134);
 			expect(createHash("sha256").update(text).digest("hex")).toBe(
-				"25959a01dcfc3f1d6dfd11f921961e0a9ce8283b87c4a8a6771bd32b8543e4bb",
+				"8754962a37b8f424a7bc531bb9202ef594997cdf8236a75d29fd04b38cc4ef4a",
 			);
 		} finally {
 			process.env.PATH = keep.PATH;
@@ -414,8 +451,20 @@ describe.if(process.platform === "darwin")("the macOS profile is pinned byte for
 		}
 		const out = wrapRunCommand("cat x", s);
 		expect(out).not.toContain("landlock");
-		expect(out).toBe(
-			`/usr/bin/sandbox-exec -p '${buildRunCommandProfile(protectedRunCommandPaths(), s).replaceAll("'", `'\\''`)}' /bin/sh -c 'cat x'`,
+		// That profile plus the command's own socket places, and the command after the one-line
+		// refusals for the closed launch routes (#199).
+		const quoted = (t: string) => `'${t.replaceAll("'", `'\\''`)}'`;
+		const p = {
+			...commandBoundaryPaths(),
+			...macSockets([s?.root, process.cwd()]),
+			keepSockets: [],
+		};
+		// Servers come and go between two calls, so the folders that hold their sockets are left out.
+		const steady = (t: string) => t.replace(new RegExp(`(${SOCKET_FOLDERS_NOTE})\\n.*`), "$1");
+		expect(steady(out)).toBe(
+			steady(
+				`/usr/bin/sandbox-exec -p ${quoted(buildRunCommandProfile(p, s))} /bin/sh -c ${quoted(`${refusalPrelude()}\ncat x`)}`,
+			),
 		);
 		// "auto" builds the very same profile where Seatbelt applies.
 		process.env[OS_READ_BOUNDARY_FLAG] = "auto";
@@ -501,11 +550,17 @@ describe.if(process.platform !== "win32")(
 			test(`rooted at home: ${command}`, async () => {
 				expect(await run(home, command)).toMatch(/PRIVATE-KEY|MEMORY-DB/);
 			});
-		// No text check stops it. Where Seatbelt applies, the #4132 rule already shuts the key.
+		// No text check stops it. Where Seatbelt applies, the #4132 rule already shuts the key;
+		// where bwrap applies (Linux), its empty tmpfs over keys/ does, so the read finds nothing.
 		test(`rooted at home: ${SIGNING_KEY_GAP}`, async () => {
 			const out = await run(home, SIGNING_KEY_GAP);
+			const s = runCommandSandboxStatus();
 			if (canApplySeatbelt()) expectKernelRefusal(out);
-			else expect(out).toContain("SIGNING-KEY");
+			else if (s.applied && s.mechanism === "bwrap") {
+				expect(out).not.toContain("SIGNING-KEY");
+				expect(out).not.toContain("[BLOCKED]");
+				expect(out).toMatch(/No such file|FileNotFoundError/);
+			} else expect(out).toContain("SIGNING-KEY");
 		});
 	},
 );

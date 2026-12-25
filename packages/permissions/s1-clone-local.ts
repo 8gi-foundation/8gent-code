@@ -53,6 +53,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import * as path from "node:path";
+import { GIT_READ_CONFIG, GIT_READ_ENV } from "../core/git-read";
 import { promptControlText } from "../decide/guard";
 import { decideRules } from "../decide/rules";
 import { _setPasswdHomeForTests, accountHome } from "./s1-account-home";
@@ -121,7 +122,7 @@ function cloneTreeSafe(dir: string, destRel: string): boolean {
 	try {
 		const out = execFileSync(
 			"git",
-			["--no-replace-objects", "-C", dir, "ls-tree", "-r", "-z", "HEAD"],
+			[...GIT_READ_CONFIG, "--no-replace-objects", "-C", dir, "ls-tree", "-r", "-z", "HEAD"],
 			{
 				encoding: "utf8",
 				timeout: 5000,
@@ -132,6 +133,7 @@ function cloneTreeSafe(dir: string, destRel: string): boolean {
 					GIT_CONFIG_NOSYSTEM: "1",
 					GIT_NO_REPLACE_OBJECTS: "1",
 					HOME: "/nonexistent",
+					...GIT_READ_ENV,
 				} as unknown as NodeJS.ProcessEnv,
 			},
 		);

@@ -109,7 +109,7 @@ describe("callLocalModelWithReroute", () => {
 		expect(outcome.ok).toBe(false);
 		if (!outcome.ok) {
 			expect(outcome.message).not.toContain("404");
-			expect(outcome.message.toLowerCase()).toContain("ollama pull");
+			expect(outcome.message.toLowerCase()).toContain("llama-server");
 			expect(outcome.message).toContain("add a cloud provider key");
 		}
 	});

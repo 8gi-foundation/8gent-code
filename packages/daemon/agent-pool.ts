@@ -7,12 +7,13 @@
 
 import { Agent } from "../eight/agent";
 import { sessionApiKey } from "../eight/failover-provider-config";
-import { LOCAL_PROVIDERS } from "../eight/registry";
 import type { AgentConfig, AgentEventCallbacks } from "../eight/types";
 import { currentProviderPin } from "../orchestration/provider-pin";
 import { getProviderManager } from "../providers";
 import { discoverModelsAt } from "../providers/declared";
+import { modelOnDevice } from "../providers/local-providers";
 import { getUsageMonitor } from "../providers/usage-monitor";
+import { CELL_GATE_FAILED_MESSAGE, CELL_REFUSED_CHANNELS, type CellGate } from "./cell-mode";
 import { type ApprovalTurn, withChannelApprovals } from "./channel-approvals";
 import {
 	CLASSROOM_AGENT_SCOPE,
@@ -24,6 +25,7 @@ import {
 } from "./classroom";
 import { dataDirPath, getDataDir } from "./data-dir";
 import { bus } from "./events";
+import { FileNotes } from "./file-notes";
 import { classifyInput, gateInput } from "./input-gate";
 import { type QueueRequest, type QueueStatus, type Receipt, WorkQueue } from "./queue";
 import type { SessionJournal } from "./session-journal";
@@ -39,6 +41,14 @@ export interface PoolConfig {
 	apiKey?: string;
 	/** Max tool-call turns per chat() invocation */
 	maxTurns?: number;
+	/** The pool runtime's endpoint, when not the runtime's default (a founder cell's CELL_MODEL_URL). */
+	baseUrl?: string;
+}
+
+/** A founder cell (8gi-ops#95): one tenant, and a gate before and after every model call. */
+export interface PoolCell {
+	tenant: string;
+	gate: CellGate;
 }
 
 interface SessionEntry {
@@ -98,7 +108,26 @@ export interface SessionOverrides {
 	 * provider, so a resumed session stays pinned (#3762). Pins only; never loosens.
 	 */
 	providerPinned?: boolean;
+	/**
+	 * The gateway saw that this session's client is the terminal on this computer, so it may read
+	 * synced notes (#148). Absent means no: whatever creates a session has to say so.
+	 */
+	syncedNotes?: boolean;
+	/**
+	 * The conversation holds text that goes only to models on this computer (#141). Written to the
+	 * journal, so a session brought back after a restart is still held to it. Pins only; never loosens.
+	 */
+	stayLocal?: boolean;
 }
+
+/**
+ * The channels whose sessions may read synced notes (#148): only the terminal on this computer.
+ * Every other channel, one added later included, can carry a reply off the computer.
+ */
+const NOTES_CHANNELS: ReadonlySet<string> = new Set(["tui"]);
+
+export const STAY_LOCAL_REFUSED =
+	"Not sent: a voice note stays on this computer, and the model in use runs somewhere else. Send text.";
 
 const DEFAULT_MODEL = process.env.EIGHGENT_MODEL || "eight:latest";
 const DEFAULT_RUNTIME = "ollama" as const;
@@ -230,6 +259,10 @@ export class AgentPool {
 	 * or the list could not be fetched.
 	 */
 	private readonly modelVerification = new Map<string, "ok" | Error>();
+	/** Set only in a founder cell (8gi-ops#95). Null: every path below is unchanged. */
+	private readonly cell: PoolCell | null;
+	/** Who read which file, and notes owed when another session writes it (#79). */
+	private readonly fileNotes = new FileNotes();
 
 	constructor(
 		config: Partial<PoolConfig> = {},
@@ -237,8 +270,10 @@ export class AgentPool {
 			journal?: SessionJournal;
 			queue?: WorkQueue;
 			listModels?: (runtime: string) => Promise<string[]>;
+			cell?: PoolCell;
 		} = {},
 	) {
+		this.cell = options.cell ?? null;
 		this.journal = options.journal ?? null;
 		this.queue = options.queue ?? (workQueueEnabled() ? openWorkQueue() : null);
 		this.listModels = options.listModels ?? defaultListModels;
@@ -255,6 +290,7 @@ export class AgentPool {
 			workingDirectory: config.workingDirectory || process.cwd(),
 			apiKey: config.apiKey,
 			maxTurns: config.maxTurns || 15, // Hard limit for Telegram - prevents free model loops
+			baseUrl: config.baseUrl,
 		};
 
 		// Clean up idle sessions every 5 minutes
@@ -363,6 +399,7 @@ export class AgentPool {
 				);
 				this.sessions.delete(id);
 				this.unjournal(id);
+				this.fileNotes.forget(id);
 				bus.emit("session:end", { sessionId: id, reason: "idle-timeout" });
 			}
 		}
@@ -429,6 +466,17 @@ export class AgentPool {
 		 */
 		options: { journal?: boolean } = {},
 	): void {
+		// A founder cell (8gi-ops#95) holds one tenant: no officer or Telegram
+		// session, and never a session for another tenant. Checked before anything is evicted.
+		if (this.cell) {
+			if (CELL_REFUSED_CHANNELS.has(channel)) {
+				throw new Error(`channel "${channel}" is not available in a founder cell`);
+			}
+			if (overrides?.tenantId !== undefined && overrides.tenantId !== this.cell.tenant) {
+				throw new Error("this cell serves one tenant only; another tenant's session was refused");
+			}
+		}
+
 		// Per-channel cap: evict oldest idle session on the same channel first.
 		const cap = this.capFor(channel);
 		if (this.countOn(channel) >= cap) {
@@ -481,11 +529,12 @@ export class AgentPool {
 
 		// F4: Table sessions must run inference on a LOCAL runtime. A Table agent
 		// processes UNTRUSTED channel text; if the runtime is cloud, that text
-		// would egress off-box. Any LOCAL provider (8gent/ollama/lmstudio/apfel/
-		// apple-foundation - see LOCAL_PROVIDERS) is kept as-is, so an officer
-		// explicitly pinned to lmstudio/apfel/apple-foundation stays there. Only a
-		// CLOUD runtime is downgraded to the safe local default ("ollama"), unless
-		// the operator sets the explicit, logged consent flag.
+		// would egress off-box. A runtime whose model is on this machine
+		// (modelOnDevice: the provider, its address and the model tag) is kept
+		// as-is, so an officer explicitly pinned to lmstudio/apfel/apple-foundation
+		// stays there. Any other is downgraded to the local default ("ollama"),
+		// unless the operator sets the explicit, logged consent flag. When that
+		// default is not on this machine either, the session is refused (#141).
 		//
 		// A per-session `overrides.runtime` (e.g. an officer's backend) takes
 		// precedence over the pool default before the gate is applied.
@@ -501,7 +550,23 @@ export class AgentPool {
 			overrides?.runtime ??
 			(pin?.runtime as AgentConfig["runtime"] | undefined) ??
 			this.config.runtime;
-		if (isTableSession && !LOCAL_PROVIDERS.has(runtime)) {
+		// Per-session backend routing: an override pins this session to a specific
+		// local model / endpoint / persona; otherwise the pool defaults apply.
+		const backendFor = (rt: AgentConfig["runtime"]) => ({
+			model:
+				overrides?.model ??
+				(pin !== undefined && rt === pin.runtime ? pin.model : undefined) ??
+				this.config.model,
+			// Optional explicit endpoint (e.g. an officer's local backend port).
+			// createClient() ignores it for clients that don't speak HTTP.
+			// Else the pool's own endpoint, for the pool's runtime only (a founder cell's model).
+			baseUrl: overrides?.baseUrl ?? (rt === this.config.runtime ? this.config.baseUrl : undefined),
+		});
+		const onDevice = (rt: AgentConfig["runtime"]) => {
+			const b = backendFor(rt);
+			return modelOnDevice(rt, b.model, process.env, b.baseUrl);
+		};
+		if (isTableSession && !onDevice(runtime)) {
 			if (process.env.EIGHT_TABLE_CONSENT_CLOUD === "1") {
 				console.warn(
 					`[agent-pool] EIGHT_TABLE_CONSENT_CLOUD=1: session ${sessionId} permitted on cloud runtime "${runtime}" (logged consent) - untrusted channel text will egress off-box`,
@@ -511,13 +576,15 @@ export class AgentPool {
 					`[agent-pool] table session ${sessionId}: forcing LOCAL runtime "ollama" (requested runtime "${runtime}" is not on-box) so untrusted channel text stays on-box; set EIGHT_TABLE_CONSENT_CLOUD=1 to override`,
 				);
 				runtime = "ollama";
+				if (!onDevice(runtime))
+					throw new Error(
+						"Table session not started: the Ollama model it would use is not on this machine, and channel text stays here. Point OLLAMA_HOST at this machine and pick a local model, or set EIGHT_TABLE_CONSENT_CLOUD=1 to allow it.",
+					);
 			}
 		}
 
-		// Per-session backend routing: an override pins this session to a specific
-		// local model / endpoint / persona; otherwise the pool defaults apply.
 		const onPin = pin !== undefined && runtime === pin.runtime;
-		const model = overrides?.model ?? (onPin ? pin.model : undefined) ?? this.config.model;
+		const { model, baseUrl } = backendFor(runtime);
 
 		// Fail closed on a hosted runtime (#5100): the model must be on the live
 		// list of the provider this session names. No other provider is tried.
@@ -535,9 +602,7 @@ export class AgentPool {
 			model,
 			runtime,
 			...(onPin || overrides?.providerPinned ? { providerPinned: true } : {}),
-			// Optional explicit endpoint (e.g. an officer's local backend port).
-			// createClient() ignores it for clients that don't speak HTTP.
-			baseUrl: overrides?.baseUrl,
+			baseUrl,
 			// Optional per-session persona (officer character prompt). Undefined
 			// leaves the agent on its DEFAULT_SYSTEM_PROMPT.
 			systemPrompt: isClassroom ? CLASSROOM_SYSTEM_PROMPT : overrides?.systemPrompt,
@@ -566,6 +631,12 @@ export class AgentPool {
 			// maker-checker gate enforces at the executor: branch pushes auto-approve
 			// (audited), but rm / push-to-main / credentials / deploy hard-block.
 			unattended: channel === "delegation",
+			noSyncedNotes: overrides?.syncedNotes !== true || !NOTES_CHANNELS.has(channel),
+			// Channel text stays here for the whole session: no failover, helper or later switch to
+			// a model elsewhere without the same consent (#141).
+			stayLocal:
+				overrides?.stayLocal === true ||
+				(isTableSession && process.env.EIGHT_TABLE_CONSENT_CLOUD !== "1"),
 		};
 
 		const agent = new Agent(agentConfig);
@@ -574,7 +645,8 @@ export class AgentPool {
 		// Wave 4 GATE: every session must carry a tenantId. Default to
 		// "system" only for legacy callers — production paths must pass
 		// the resolved tenantId explicitly.
-		const tenantId = overrides?.tenantId ?? process.env.EIGHGENT_DEFAULT_TENANT ?? "system";
+		const tenantId =
+			this.cell?.tenant ?? overrides?.tenantId ?? process.env.EIGHGENT_DEFAULT_TENANT ?? "system";
 		this.sessions.set(sessionId, {
 			agent,
 			channel,
@@ -613,6 +685,12 @@ export class AgentPool {
 		);
 	}
 
+	/** Which model this session's next turn goes to, and whether it runs on this computer (#141). */
+	sessionRunsOn(sessionId: string): (ReturnType<Agent["runsOn"]> & { held: boolean }) | null {
+		const agent = this.sessions.get(sessionId)?.agent;
+		return agent ? { ...agent.runsOn(), held: agent.staysHere() } : null;
+	}
+
 	/** Send a message to an agent and stream the response via the event bus */
 	/**
 	 * `turn` is set only for a turn the Telegram bridge started on its own
@@ -622,7 +700,7 @@ export class AgentPool {
 		sessionId: string,
 		text: string,
 		turn?: ApprovalTurn,
-		options: { continuation?: boolean; messageId?: string } = {},
+		options: { continuation?: boolean; messageId?: string; stayLocal?: boolean } = {},
 	): Promise<string> {
 		const entry = this.sessions.get(sessionId);
 		if (!entry) {
@@ -713,6 +791,22 @@ export class AgentPool {
 			this.release(entry);
 			return msg;
 		}
+		// Founder cell (8gi-ops#95): the daily cap and the usage meter, before the model.
+		if (this.cell) {
+			const gate = await this.cell.gate.before().catch(
+				// A gate that throws is a stop: fail closed.
+				(): { allowed: false; message: string } => ({
+					allowed: false,
+					message: CELL_GATE_FAILED_MESSAGE,
+				}),
+			);
+			if (!gate.allowed) {
+				bus.emit("agent:stream", { sessionId, chunk: gate.message, final: true });
+				forget();
+				this.release(entry);
+				return gate.message;
+			}
+		}
 		const warning = usage.getWarning();
 		if (warning) {
 			bus.emit("agent:stream", {
@@ -720,6 +814,18 @@ export class AgentPool {
 				chunk: `[usage warning] ${warning}`,
 				final: false,
 			});
+		}
+
+		// A voice note's text (#141): asked of the agent that will send it, now. Refused before the
+		// text reaches the history or the journal when its model is elsewhere.
+		if (options.stayLocal) {
+			if (!entry.agent.stayHere()) {
+				bus.emit("agent:stream", { sessionId, chunk: STAY_LOCAL_REFUSED, final: true });
+				forget();
+				this.release(entry);
+				return STAY_LOCAL_REFUSED;
+			}
+			this.journalTool(sessionId, () => this.journal?.markStayLocal(sessionId));
 		}
 
 		// #4082: the turn is on disk before anything is shown, so a crash can
@@ -736,13 +842,16 @@ export class AgentPool {
 
 		const startMs = Date.now();
 		try {
-			const modelCall = (): Promise<string> => entry.agent.chat(text);
+			// #79: files this session read that another session changed since, as a note only.
+			const note = this.fileNotes.take(sessionId);
+			const modelText = note ? `${note}\n\n${text}` : text;
+			const modelCall = (): Promise<string> => entry.agent.chat(modelText);
 			const response = await (turn
 				? withChannelApprovals(sessionId, turn, entry.agent.getWorkingDirectory(), modelCall)
 				: modelCall());
 
 			// Track token usage (estimate: ~4 chars/token).
-			const promptTokens = Math.ceil(text.length / 4);
+			const promptTokens = Math.ceil(modelText.length / 4); // the file note costs tokens too (#79)
 			const completionTokens = Math.ceil(response.length / 4);
 			// Wave 4 GATE: per-tenant attribution. Mirrors local budget AND
 			// emits an `llm` event for off-box shipping via Vector + Loki.
@@ -767,6 +876,7 @@ export class AgentPool {
 				completionTokens,
 				latencyMs: Date.now() - startMs,
 			});
+			if (this.cell) await this.cell.gate.after(promptTokens + completionTokens).catch(() => {});
 
 			// Emit the full final response (distinct from stream chunks)
 			bus.emit("agent:stream", { sessionId, chunk: response, final: true });
@@ -783,6 +893,7 @@ export class AgentPool {
 			// with an answer or an error, so it is never continued (#4082).
 			this.journalTool(sessionId, () => this.journal?.clearInFlight(sessionId));
 			this.journalTool(sessionId, () => this.journal?.markTurnEnd(sessionId));
+			this.fileNotes.endTurn(sessionId); // no pre-write snapshot outlives its turn (#79)
 			this.release(entry);
 		}
 	}
@@ -814,6 +925,8 @@ export class AgentPool {
 
 		this.sessions.delete(sessionId);
 		this.unjournal(sessionId);
+		this.fileNotes.forget(sessionId);
+		entry.agent.stopInfiniteLoops?.();
 		// A destroyed session must not keep running its in-flight turn.
 		if (entry.busy) {
 			try {
@@ -946,8 +1059,22 @@ export class AgentPool {
 
 	/** Build event callbacks that bridge Agent events to the daemon EventBus */
 	private buildEventCallbacks(sessionId: string): AgentEventCallbacks {
+		// #79: file notes take events only from this session while it lives. The
+		// entry is bound at the first tool event (always inside a turn), so a tool
+		// still finishing after destroy, even under a reused id, is ignored.
+		let owner: SessionEntry | undefined;
+		const live = (): SessionEntry | undefined => {
+			const entry = this.sessions.get(sessionId);
+			owner ??= entry;
+			return entry !== undefined && entry === owner ? entry : undefined;
+		};
 		return {
 			onToolStart: (event) => {
+				const entry = live();
+				if (entry) {
+					const cwd = entry.agent.getWorkingDirectory();
+					this.fileNotes.toolStart(sessionId, cwd, event.toolName, event.args, event.toolCallId);
+				}
 				this.journalTool(sessionId, () =>
 					this.journal?.markToolStart(sessionId, {
 						id: event.toolCallId,
@@ -965,6 +1092,12 @@ export class AgentPool {
 			},
 
 			onToolEnd: (event) => {
+				const entry = live();
+				if (entry) {
+					const { toolName, args, toolCallId, success } = event;
+					const cwd = entry.agent.getWorkingDirectory();
+					this.fileNotes.toolEnd(sessionId, cwd, toolName, args, toolCallId, success);
+				}
 				this.journalTool(sessionId, () => this.journal?.markToolEnd(sessionId, event.toolCallId));
 				bus.emit("tool:result", {
 					sessionId,

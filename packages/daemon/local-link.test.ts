@@ -7,11 +7,13 @@ import * as path from "node:path";
 import {
 	DISCOVERY_FILE,
 	TOKEN_FILE,
+	announceDaemon,
 	discoverDaemons,
 	ensureTokenFile,
 	readDiscovery,
 	readTokenFile,
 	removeDiscovery,
+	withdrawDaemon,
 	writeDiscovery,
 } from "./local-link";
 
@@ -22,7 +24,12 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 const mode = (f: string) => fs.statSync(f).mode & 0o777;
 
-describe("operator token file", () => {
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+
+// POSIX only: file modes 0600 and 0700 have no meaning on Windows.
+describe.skipIf(process.platform === "win32")("operator token file", () => {
 	it("is created 0600 in a 0700 directory, 64 hex, and reused on the next start", () => {
 		const dir = path.join(root, "data");
 		const t = ensureTokenFile(dir);
@@ -65,7 +72,8 @@ describe("operator token file", () => {
 	});
 });
 
-describe("discovery file", () => {
+// POSIX only: it asserts POSIX symlink semantics.
+describe.skipIf(process.platform === "win32")("discovery file", () => {
 	const mine = (dir: string, over: Record<string, unknown> = {}) => ({
 		url: "ws://127.0.0.1:18790",
 		pid: process.pid,
@@ -112,16 +120,19 @@ describe("discovery file", () => {
 		expect(readDiscovery(root)).toBeNull();
 	});
 
-	it("is found under ~/.8gent and ~/.8gent/*, live ones only, root first", () => {
+	it("is found in ~/.8gent, and for another data directory through ~/.8gent/daemons, live ones only", () => {
 		const base = path.join(root, ".8gent");
-		writeDiscovery(base, mine(base, { url: "ws://127.0.0.1:18789" }));
+		announceDaemon(root, mine(base, { url: "ws://127.0.0.1:18789" }));
 		const bot = path.join(base, "eightgent-data");
-		writeDiscovery(bot, mine(bot));
+		announceDaemon(root, mine(bot));
 		const stale = path.join(base, "old-data");
-		writeDiscovery(stale, mine(stale, { pid: 2_147_483_000 }));
+		announceDaemon(root, mine(stale, { pid: 2_147_483_000 }));
 		const found = discoverDaemons(root);
 		expect(found.map((d) => d.url)).toEqual(["ws://127.0.0.1:18789", "ws://127.0.0.1:18790"]);
 		expect(found[1].dir).toBe(bot);
+		expect(readDiscovery(bot)?.url).toBe("ws://127.0.0.1:18790");
+		withdrawDaemon(root, bot);
+		expect(discoverDaemons(root).map((d) => d.dir)).toEqual([base]);
 		expect(discoverDaemons(path.join(root, "nowhere"))).toEqual([]);
 	});
 });

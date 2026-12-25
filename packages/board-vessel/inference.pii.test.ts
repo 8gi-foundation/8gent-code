@@ -49,17 +49,8 @@ beforeEach(() => {
 
 afterEach(() => {
 	globalThis.fetch = realFetch;
-	process.env.INFERENCE_MODE = savedEnv.INFERENCE_MODE;
-	process.env.MODEL_PROXY_URL = savedEnv.MODEL_PROXY_URL;
-	process.env.OLLAMA_HOST = savedEnv.OLLAMA_HOST;
-	for (const k of [
-		"OPENROUTER_API_KEY",
-		"MINIMAX_API_KEY",
-		"MINIMAX_BASE_URL",
-		"VESSEL_PROVIDER",
-	] as const) {
-		restore(k);
-	}
+	// Unset stays unset: assigning undefined stores the text "undefined" for every later test file.
+	for (const k of Object.keys(savedEnv) as (keyof typeof savedEnv)[]) restore(k);
 });
 
 /** Stub fetch capturing the outbound body + url, returning a canned reply. */

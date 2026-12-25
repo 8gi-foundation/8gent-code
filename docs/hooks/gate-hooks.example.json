@@ -1,0 +1,38 @@
+{
+	"_note": "Example only, not installed. To use it, copy it to ~/.8gent/hooks.json and check that each gate exits 0 or 2 on an 8gent payload. The hooks block is the settings.json shape. Every gate script must be COPIED into ~/.8gent/hooks/, which run_command cannot write: a script anywhere else (~/.claude/hooks/, the project, a relative path) makes every tool call refuse. Name the interpreter bare (bun, sh). A listed script that does not exist refuses every matching call. With any entry here, a tool with no gate mapping refuses.",
+	"hooks": {
+		"PreToolUse": [
+			{
+				"matcher": "Agent|Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/agent-gate.ts"
+					}
+				]
+			},
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/rule-gate.ts"
+					}
+				]
+			},
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/merge-guard.ts"
+					},
+					{
+						"type": "command",
+						"command": "bun run ~/.8gent/hooks/security-validator.ts"
+					}
+				]
+			}
+		]
+	}
+}

@@ -9,6 +9,67 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.50]
+
+### 8gent asks before it acts in more places
+
+- 8gent asks you before it pushes, opens a pull request or an issue, deploys, changes a setting on a service, uses a rented service, or reads your Vercel account. The question says what goes out and where.
+- It also asks before it uses your mouse, keyboard or clipboard, and before a picture of your screen goes to a model that is not on your computer.
+- When nobody is there to answer, the answer is No. A run you start by itself, such as `8gent run`, does not run these commands unless you name them at the start: `8gent run --allow-send push,pr "..."`. The names are `push`, `pr`, `issue`, `deploy`, `setting`, `rented` and `vercel-read`. They hold for that run, for this project and its own remotes, and never for a push to main or a forced push. `--yes` does not cover them.
+- This covers the commands 8gent runs directly. It does not look inside a script, a package command such as `npm run` or `bun run`, or a git command that runs another program for you. Those can still use the network. Leave a run alone only in a project whose scripts you trust.
+- A named send goes only as a command of its own. With anything else on the same line, 8gent asks, unless you started it with `--yes`, which approves the rest of the line. The mouse, keyboard and clipboard stay off when nobody is there.
+
+### What you may notice
+
+- On Mac and Linux, if a private file (one written in a conversation that stays on your computer) was deleted or moved, commands in chats with a rented model start slower, because 8gent looks for the file first. In a very large project this can take up to 20 seconds. If 8gent cannot finish looking, the command stops and tells you what to do.
+- Very long commands are checked faster.
+- Git settings that can start a program ask you every time, and are refused when nobody is there. Reading settings, and settings such as `user.name`, go as before.
+- Git over ssh refuses a server whose key has changed.
+
+### Also new since 0.20.47, the last public release
+
+- `8gent update` asks our own download server first, and GitHub when that does not answer.
+- Your own checks can run before a tool does: see docs/hooks/README.md.
+- You can watch a running session from your phone, over your own private network. It is off until you set it up.
+- A run that did nothing no longer ends as a success.
+- The changes of 0.20.48 are listed below.
+
+### Not on Windows yet
+
+- `8gent permissions private` makes 8gent forget private files you deleted. On Windows it cannot look for a moved file yet, so there it says so and forgets nothing.
+
+## [0.20.48] - 2026-11-22
+
+### Added
+- turn-gate: record each harness send-back and the turn's exit in the session file (#331) ([#333](https://github.com/8gi-foundation/8gent-code/pull/333))
+- eight: log first-reply wait for local runs (#229 step 1) ([#238](https://github.com/8gi-foundation/8gent-code/pull/238))
+- harness: harness protocol spec, conformance rubric and spawner adapter (flag off) ([#234](https://github.com/8gi-foundation/8gent-code/pull/234))
+- eight: opt-in KV cache type for the local server (EIGHT_KV_CACHE) ([#233](https://github.com/8gi-foundation/8gent-code/pull/233))
+
+### Changed
+- orchestration: restore the ../eight mock after child-finishes-own-note (#294) ([#299](https://github.com/8gi-foundation/8gent-code/pull/299))
+- voice: lower the live-loop tick floor to what a blocking spawn cannot reach (#294) ([#300](https://github.com/8gi-foundation/8gent-code/pull/300))
+- ci: give the packed-surface check an explicit 30 s timeout (#200) ([#202](https://github.com/8gi-foundation/8gent-code/pull/202))
+- release PR commits are authored by the maintainer ([#237](https://github.com/8gi-foundation/8gent-code/pull/237))
+- Per-session usage records, a stdin reader and a sorted list (slice 1 of #222) ([#223](https://github.com/8gi-foundation/8gent-code/pull/223))
+- rows 1, 5, 6, 7 of 177 stop depending on the machine (layout, symlinks, pid length) ([#207](https://github.com/8gi-foundation/8gent-code/pull/207))
+
+### Fixed
+- turn-gate: an unattended turn that ends on an announcement after its send-back is closed honestly (#331) ([#337](https://github.com/8gi-foundation/8gent-code/pull/337))
+- turn-gate: an unattended answer-only reply that asks or announces is sent back once (#331) ([#335](https://github.com/8gi-foundation/8gent-code/pull/335))
+- turn-gate: an unattended turn that ends on an announced next step is sent back once (#331) ([#332](https://github.com/8gi-foundation/8gent-code/pull/332))
+- turn-gate: an unattended turn that ends on a question is sent back once (#326) ([#327](https://github.com/8gi-foundation/8gent-code/pull/327))
+- permissions: an unattended turn gets a refusal, not a card nobody can answer ([#313](https://github.com/8gi-foundation/8gent-code/pull/313))
+- tui: the header shows the branch alone when it has no upstream ([#307](https://github.com/8gi-foundation/8gent-code/pull/307))
+- permissions: audio block names its rule, NaN score pinned; code-body exemption removed ([#303](https://github.com/8gi-foundation/8gent-code/pull/303))
+- tools: run_command stops a hung child and tells the model ([#311](https://github.com/8gi-foundation/8gent-code/pull/311))
+- compaction: one escaping serializer so a tool result cannot forge a turn (#226) ([#236](https://github.com/8gi-foundation/8gent-code/pull/236))
+- orchestration: spawnCLIAgent children lead their own process group ([#235](https://github.com/8gi-foundation/8gent-code/pull/235))
+- permissions: the workspace boundary expands variables from the command shell's own environment ([#209](https://github.com/8gi-foundation/8gent-code/pull/209))
+
+### Security
+- security: redact more token shapes and protect learned.jsonl (#243) ([#244](https://github.com/8gi-foundation/8gent-code/pull/244))
+
 ## [0.20.47] - 2026-11-11
 
 ### Fixed
@@ -1953,7 +2014,7 @@ Otherwise no action needed - your sessions, agent, tools, and `/spawn` all keep 
 - **CLUI integration components** - ThinkingView, EvidencePanel, PlanKanban, AuthGate, SettingsPanel adapted from TUI to React DOM with Framer Motion animations
 - **TUI voice components** - `useVoiceInput` hook (Ctrl+Space toggle) and `VoiceIndicator` component with recording status, audio levels, and download progress
 - **CLI auth commands** - `8gent auth login`, `8gent auth logout`, `8gent auth status`, `8gent auth whoami`
-- **20 BMAD planning documents** - project briefs, PRDs, architecture docs, and epics for all 5 phases across `docs/bmad/`
+- **20 8mad planning documents** - project briefs, PRDs, architecture docs, and epics for all 5 phases across `docs/8mad/`
 - **Local vision & OCR model support** - vision router now auto-discovers OCR-specialized models (dots.ocr, deepseek-ocr, glm-ocr) alongside general vision models (qwen2.5-vl, minicpm-v, internvl2)
 - **`/vision` slash command** - configure vision/OCR models from TUI: `/vision status`, `/vision model <name>`, `/vision ocr <name>`, `/vision pull` for recommendations
 - **Vision config in `.8gent/config.json`** - user-configurable `defaultModel`, `ocrModel`, fallback chains, provider preference (local/cloud), timeout
@@ -2000,7 +2061,7 @@ Otherwise no action needed - your sessions, agent, tools, and `/spawn` all keep 
 ## [0.5.0] - 2026-03-14
 
 ### Added
-- **Universal BMAD planning** - system prompt now classifies tasks as Code, Creative, Research, Planning, or Communication with tailored approaches for each
+- **Universal 8mad planning** - system prompt now classifies tasks as Code, Creative, Research, Planning, or Communication with tailored approaches for each
 - **Proactive planner wired into agent loop** - updates prediction context on every tool call, tracks modified files and errors
 - **Evidence collection in agent core** - fire-and-forget evidence gathering after file writes, commands, and git commits; session summary on finish
 - **AST `indexFolder()` implementation** - recursively parses TS/JS files, populates symbol maps and file outlines
@@ -2019,7 +2080,7 @@ Otherwise no action needed - your sessions, agent, tools, and `/spawn` all keep 
 - Removed `...config` spread in EvidenceCollector that was overwriting defaults
 
 ### Changed
-- Version bump to 0.5.0 (new features: BMAD wiring, evidence, AST, momentum)
+- Version bump to 0.5.0 (new features: 8mad wiring, evidence, AST, momentum)
 
 ---
 

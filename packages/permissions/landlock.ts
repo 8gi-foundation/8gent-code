@@ -46,6 +46,8 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { systemProgram } from "../core/system-program";
+import { OWN_PRIVATE_NAMES } from "./private-data";
 
 /**
  * What any program needs to start on Linux and Termux: the OS, libraries, config, /proc, /sys,
@@ -92,9 +94,8 @@ export const LINUX_HOME_NEVER_READ = [
 	".local/share/keyrings",
 ] as const;
 
-/** Under a data root, the first name that holds the private set (read-boundary.ts OWN_PRIVATE). */
-const OWN_PRIVATE_TOP =
-	/^(memory[^/]*|brain[^/]*|clients|browser-[^/]*|audit[^/]*|backups|app-backups|cron[^/]*)$/i;
+/** Under a data root, the first name that holds the private set (private-data.ts). */
+const OWN_PRIVATE_TOP = new RegExp(`^${OWN_PRIVATE_NAMES}$`, "i");
 /** Under a data root, credential-shaped first names (read-allow.ts SECRET_PATH). */
 const OWN_SECRET_TOP =
 	/^(keys|secrets|telegram[^/]*|sessions|[^/]*token[^/]*|\.env[^/]*|[^/]*\.env|credentials[^/]*)$/i;
@@ -301,7 +302,10 @@ def sc(*a):
 class RA(C.Structure):
     _fields_ = [("fs", C.c_uint64)]
 class PB(C.Structure):
-    _pack_ = 1
+    # No _pack_: Python 3.14 deprecates it without an explicit _layout_, and the
+    # warning went to stderr where the read-boundary tests assert their output.
+    # The kernel copies exactly the 12 bytes this struct carries (u64 access,
+    # s32 fd at offset 8), which natural alignment already gives.
     _fields_ = [("access", C.c_uint64), ("fd", C.c_int32)]
 RF, RD, RMD, RMF, REF = 4, 8, 16, 32, 1 << 13
 OP = getattr(os, "O_PATH", 0o10000000)
@@ -417,9 +421,7 @@ export function landlockPython(
 
 /** The shell the wrapped command runs in: /bin/sh, or Termux's (Android has no /bin/sh). */
 export function landlockShell(exists: (p: string) => boolean = fs.existsSync): string {
-	for (const p of ["/bin/sh", "/data/data/com.termux/files/usr/bin/sh", "/system/bin/sh"])
-		if (exists(p)) return p;
-	return "/bin/sh";
+	return systemProgram("sh", exists);
 }
 
 export type LandlockStatus =

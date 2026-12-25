@@ -18,6 +18,7 @@
 
 import { isCloudProvider } from "../../providers";
 import type { LLMClient, LLMResponse, Message, ReadyCheck } from "../types";
+import { leavesMachine } from "../../ai/pii-egress";
 import { anonymizeOutbound, deanonymizeResponse, resolveLocalFallback } from "./pii-gate";
 
 export class OpenRouterClient implements LLMClient {
@@ -38,14 +39,15 @@ export class OpenRouterClient implements LLMClient {
 		// and identifiers, which for a coding agent is a correctness hazard, not
 		// a safety win. Same base-URL test the registry stack applies, so the two
 		// stacks agree on what counts as local.
-		if (!isCloudProvider({ baseUrl: this.baseUrl })) {
+		// An Ollama cloud model behind a local address does leave, so the tag counts too.
+		if (!leavesMachine("ollama", this.model, this.baseUrl)) {
 			return this.chatRaw(messages, tools);
 		}
 
 		// ── PII gate (cloud-egress boundary) ────────────────────────────────
 		// HARD RULE: no PII may reach OpenRouter. Anonymize + verify before send;
 		// de-anonymize the reply. Fail closed to a local model on any failure.
-		const gate = anonymizeOutbound(messages);
+		const gate = anonymizeOutbound(messages, tools);
 		if (!gate.clean) {
 			const local = resolveLocalFallback();
 			if (!local) {
@@ -58,7 +60,7 @@ export class OpenRouterClient implements LLMClient {
 			return local.chat(messages, tools);
 		}
 
-		const response = await this.chatRaw(gate.messages, tools);
+		const response = await this.chatRaw(gate.messages, gate.tools);
 		return deanonymizeResponse(response, gate.map);
 	}
 

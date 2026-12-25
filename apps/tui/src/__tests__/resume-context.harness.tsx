@@ -3,6 +3,8 @@
  * (written 2024, two exchanges) is reopened in the real App and one more
  * question is sent; the test reads what the fake model was sent.
  * MODE=boot: launched with --resume <id>.
+ * MODE=held: as boot, but the stored chat read synced notes and the model is not on this
+ * computer, so the question is refused (#148).
  * MODE=picker: launched plain; /resume lists it by its first prompt, Enter opens it.
  */
 import * as fs from "node:fs";
@@ -17,7 +19,14 @@ const WHEN = "2024-03-01T10:00:00.000Z";
 function seed(): void {
 	const dir = `${process.env.EIGHT_DATA_DIR}/sessions`;
 	const s = SessionStore.create(
-		{ id: ID, cwd: process.cwd(), model: "shell-test:1b", provider: "ollama", createdAt: WHEN },
+		{
+			id: ID,
+			cwd: process.cwd(),
+			model: "shell-test:1b",
+			provider: "ollama",
+			createdAt: WHEN,
+			readSyncedNotes: MODE === "held",
+		},
 		dir,
 	);
 	s.append({ role: "user", content: "Add a clamp helper and remember the codeword PINEAPPLE-42." });
@@ -34,7 +43,7 @@ function seed(): void {
 async function main() {
 	seed();
 	const app =
-		MODE === "boot"
+		MODE !== "picker"
 			? await bootApp(160, 60, { provider: "ollama", model: "none", resume: ID })
 			: await bootApp(160, 60);
 	let m: number;
@@ -58,7 +67,11 @@ async function main() {
 	}
 	await tick(500);
 	m = await app.submit("What was the codeword and the sha?");
-	await waitFor(() => app.since(m).includes("FAKE_DONE"), "reply", 30000);
+	await waitFor(
+		() => app.since(m).includes(MODE === "held" ? "Not sent:" : "FAKE_DONE"),
+		"reply",
+		30000,
+	);
 	await tick(500);
 	app.emit({ phase: "done", screen: frameOf(app) });
 	process.exit(0);

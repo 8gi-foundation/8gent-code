@@ -7,10 +7,10 @@
  */
 
 import { exec } from "node:child_process";
-import * as crypto from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { newModelId } from "../core/model-id";
 
 const execAsync = promisify(exec);
 
@@ -42,7 +42,7 @@ export class WorktreeManager {
 			mkdirSync(this.worktreesDir, { recursive: true });
 		}
 
-		const hash = crypto.randomBytes(4).toString("hex");
+		const hash = newModelId("", 12);
 		const branchName = `agent/${personaId}-${hash}`;
 		const worktreePath = join(this.worktreesDir, `${personaId}-${hash}`);
 

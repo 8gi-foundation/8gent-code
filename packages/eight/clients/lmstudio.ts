@@ -4,6 +4,7 @@
 
 import type { LLMClient, LLMResponse, Message } from "../types";
 import { modelFetch } from "../../ai/model-fetch";
+import { deanonymizeDeep, outboundFor } from "../../ai/pii-egress";
 
 export class LMStudioClient implements LLMClient {
 	private baseUrl: string;
@@ -27,12 +28,23 @@ export class LMStudioClient implements LLMClient {
 		maxTokens: number = Number(process.env.LM_STUDIO_MAX_TOKENS) || 4000,
 	) {
 		this.model = model;
-		this.baseUrl = baseUrl;
+		// A base with "/v1" is as common as one without (the registry's own has it), and this client adds
+		// "/v1" itself: kept, every check went to /v1/v1 and each child 8gent was "not reachable".
+		this.baseUrl = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 		this.apiKey = apiKey;
 		this.maxTokens = Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4000;
 	}
 
+	/** A server on another machine gets pseudonyms; one on this machine gets the text as it is. */
+	private outbound(messages: { role: string; content: Message["content"] }[], tools?: object[]) {
+		return outboundFor("lmstudio", this.model, this.baseUrl, messages, tools);
+	}
+
 	async chat(messages: Message[], tools?: object[]): Promise<LLMResponse> {
+		const out = this.outbound(
+			messages.map((m) => ({ role: m.role, content: m.content })),
+			tools,
+		);
 		// modelFetch: no hidden Bun 300 s cap; EIGHT_TURN_TIMEOUT_MS bounds the step.
 		const response = await modelFetch(`${this.baseUrl}/v1/chat/completions`, {
 			method: "POST",
@@ -42,11 +54,8 @@ export class LMStudioClient implements LLMClient {
 			},
 			body: JSON.stringify({
 				model: this.model,
-				messages: messages.map((m) => ({
-					role: m.role,
-					content: m.content,
-				})),
-				tools,
+				messages: out.messages,
+				tools: tools && out.tools,
 				max_tokens: this.maxTokens,
 				stream: false,
 			}),
@@ -57,7 +66,7 @@ export class LMStudioClient implements LLMClient {
 			throw new Error(`LM Studio error: ${response.statusText} - ${errorText}`);
 		}
 
-		const data = await response.json();
+		const data = deanonymizeDeep(await response.json(), out.map);
 
 		const choice = data.choices?.[0];
 		const message = choice?.message ?? {};
@@ -110,6 +119,7 @@ export class LMStudioClient implements LLMClient {
 	}
 
 	async generate(prompt: string): Promise<string> {
+		const out = this.outbound([{ role: "user", content: prompt }]);
 		const response = await modelFetch(`${this.baseUrl}/v1/completions`, {
 			method: "POST",
 			headers: {
@@ -118,7 +128,7 @@ export class LMStudioClient implements LLMClient {
 			},
 			body: JSON.stringify({
 				model: this.model,
-				prompt,
+				prompt: out.messages[0]?.content,
 				max_tokens: this.maxTokens,
 				stream: false,
 			}),
@@ -128,7 +138,7 @@ export class LMStudioClient implements LLMClient {
 			throw new Error(`LM Studio error: ${response.statusText}`);
 		}
 
-		const data = await response.json();
+		const data = deanonymizeDeep(await response.json(), out.map);
 		return data.choices?.[0]?.text || "";
 	}
 

@@ -29,7 +29,10 @@ const fresh = () => {
 };
 
 type Runtime = { name: string; cmd: string[] };
-const RUNTIMES: Runtime[] = [{ name: "bun", cmd: ["bun", path.join(ROOT, "bin/8gent.ts")] }];
+// An ABSOLUTE path to the runtime, not a bare name. The old line spawned "bun" from PATH,
+// which on Windows is the Windows PATH and has no bun - so the whole kill test was skipped
+// there for a reason that had nothing to do with durability.
+const RUNTIMES: Runtime[] = [{ name: "bun", cmd: [process.execPath, path.join(ROOT, "bin/8gent.ts")] }];
 if (fs.existsSync(NODE22) && fs.existsSync(NODE_CLI)) {
 	RUNTIMES.push({ name: "node22", cmd: [NODE22, NODE_CLI] });
 }
@@ -92,6 +95,9 @@ async function totalTicks(rt: Runtime): Promise<number> {
 }
 
 for (const rt of RUNTIMES) {
+	// No platform skip: the client is spawned from process.execPath, so this runs wherever
+	// the suite runs. What it proves - a killed process loses nothing and duplicates nothing -
+	// is a claim about the run store, not about a shell.
 	describe(`kill at every tick, resume from another client (${rt.name})`, () => {
 		test("variant key: file written once, message sent once, at every position", async () => {
 			const N = await totalTicks(rt);

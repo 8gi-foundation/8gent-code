@@ -5,8 +5,8 @@
  * "free will" to call it when it judges a recurring or reusable pattern is
  * worth capturing. Hard caps + name guards + audit log provide the safety rail.
  *
- * Skills are written to `packages/skills/<name>/SKILL.md` so they ship to every
- * 8gent-code user, not just the local machine.
+ * Skills are written to the person's own folder, `~/.8gent/skills/<name>.md`, after the person has
+ * read the whole text and said yes: a later session reads it as its own instructions.
  *
  * Audit log at `~/.8gent/auto-created-skills.jsonl` — one line per creation
  * with timestamp, session id, file path, and an exact revert command.
@@ -19,9 +19,8 @@ import * as path from "node:path";
 // Hard cap so a runaway agent loop can't author 50 skills overnight.
 export const MAX_AUTO_SKILLS_PER_SESSION = 3;
 
-const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
-const SKILLS_DIR = path.join(REPO_ROOT, "packages", "skills");
-const LOG_FILE = path.join(homedir(), ".8gent", "auto-created-skills.jsonl");
+const BUNDLED_DIR = path.resolve(import.meta.dir, "..", "skills");
+const ownDir = () => path.join(process.env.HOME || homedir(), ".8gent");
 
 let createdThisSession = 0;
 
@@ -49,10 +48,14 @@ export interface SkillCreationResult {
  * Author a SKILL.md file. Returns ok=false with a reason if blocked.
  * The agent reads the reason to learn whether to try again with different inputs.
  */
-export function createAutoSkill(
+export async function createAutoSkill(
 	spec: SkillSpec,
-	context: { sessionId: string },
-): SkillCreationResult {
+	context: {
+		sessionId: string;
+		/** Shows the person the file and its whole text. The words of a no, or null for yes. */
+		agree: (file: string, text: string) => Promise<string | null>;
+	},
+): Promise<SkillCreationResult> {
 	if (createdThisSession >= MAX_AUTO_SKILLS_PER_SESSION) {
 		return {
 			ok: false,
@@ -71,11 +74,9 @@ export function createAutoSkill(
 		return { ok: false, reason: "body-too-short" };
 	}
 
-	const targetDir = path.join(SKILLS_DIR, safeName);
-	if (!targetDir.startsWith(SKILLS_DIR + path.sep) && targetDir !== SKILLS_DIR) {
-		return { ok: false, reason: "path-traversal-blocked" };
-	}
-	if (fs.existsSync(targetDir)) {
+	// sanitizeName leaves letters, digits and hyphens, so the name stays in the folder.
+	const target = path.join(ownDir(), "skills", `${safeName}.md`);
+	if (fs.existsSync(target) || fs.existsSync(path.join(BUNDLED_DIR, safeName))) {
 		return { ok: false, reason: "name-collision" };
 	}
 
@@ -91,19 +92,23 @@ export function createAutoSkill(
 
 	const content = `${frontmatter}${spec.body.trim()}\n`;
 
+	const refusal = await context.agree(target, content);
+	if (refusal) return { ok: false, reason: refusal };
+
 	try {
-		fs.mkdirSync(targetDir, { recursive: true });
-		fs.writeFileSync(path.join(targetDir, "SKILL.md"), content, "utf-8");
+		fs.mkdirSync(path.dirname(target), { recursive: true });
+		// "wx": the file the person agreed to is a new one.
+		fs.writeFileSync(target, content, { encoding: "utf-8", flag: "wx" });
 	} catch (err) {
 		return { ok: false, reason: `write-failed: ${(err as Error).message}` };
 	}
 
-	const revert = `rm -rf "${targetDir}"`;
+	const revert = `rm "${target}"`;
 	const logEntry = {
 		timestamp: new Date().toISOString(),
 		sessionId: context.sessionId,
 		name: safeName,
-		path: path.join(targetDir, "SKILL.md"),
+		path: target,
 		description: spec.description,
 		rationale: spec.rationale ?? null,
 		revert,
@@ -151,8 +156,12 @@ function escapeYamlScalar(s: string): string {
 
 function appendLog(entry: object): void {
 	try {
-		fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
-		fs.appendFileSync(LOG_FILE, `${JSON.stringify(entry)}\n`, "utf-8");
+		fs.mkdirSync(ownDir(), { recursive: true });
+		fs.appendFileSync(
+			path.join(ownDir(), "auto-created-skills.jsonl"),
+			`${JSON.stringify(entry)}\n`,
+			"utf-8",
+		);
 	} catch {
 		// Audit log is best-effort. Never block the creation on log failure.
 	}

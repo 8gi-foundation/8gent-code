@@ -10,6 +10,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { systemProgram } from "../core/system-program";
 import { decodeJwt } from "./clerk.js";
 import type { TokenPayload } from "./types.js";
 
@@ -157,7 +158,7 @@ async function runSecurity(
 	args: string[],
 ): Promise<{ success: boolean; stdout: string; stderr: string }> {
 	try {
-		const proc = Bun.spawn(["security", ...args], {
+		const proc = Bun.spawn([systemProgram("security"), ...args], {
 			stdout: "pipe",
 			stderr: "pipe",
 		});

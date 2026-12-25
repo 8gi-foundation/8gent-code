@@ -44,9 +44,9 @@ const bodies: Body[] = [];
 function remember(text: string): void {
 	const db = new Database(memoryDb);
 	db.run(
-		"CREATE TABLE IF NOT EXISTS memories (scope TEXT, content_text TEXT, importance REAL, created_at INTEGER, deleted_at INTEGER)",
+		"CREATE TABLE IF NOT EXISTS memories (scope TEXT, content_text TEXT, importance REAL, created_at INTEGER, deleted_at INTEGER, source TEXT NOT NULL)",
 	);
-	db.run("INSERT INTO memories VALUES ('global', ?, 1, ?, NULL)", [text, Date.now()]);
+	db.run("INSERT INTO memories VALUES ('global', ?, 1, ?, NULL, 'user')", [text, Date.now()]);
 	db.close();
 }
 

@@ -34,10 +34,30 @@ const originalFlag = process.env.PROVIDERS_ALLOW_HOST_CLI;
 // surfaces rate limits as exit code 7, the other uses `exec <prompt>` and
 // surfaces auth failures on a generic non-zero exit with a stderr hint.
 beforeAll(() => {
-	makeStub(stubDir, "stub-ok", "#!/bin/sh\necho ok\nexit 0\n");
-	makeStub(stubDir, "stub-ratelimit", "#!/bin/sh\necho 'rate limit exceeded' >&2\nexit 7\n");
-	makeStub(stubDir, "stub-exec-ok", "#!/bin/sh\necho exec-ok\nexit 0\n");
-	makeStub(stubDir, "stub-auth", "#!/bin/sh\necho 'please run login first' >&2\nexit 2\n");
+	// The stubs answer `--version` and exit 0, because a working binary
+	// does. The availability probe runs `--version` once, so a stub that
+	// fails on every argument is a stub that does not start - and the
+	// point of the probe is exactly that.
+	makeStub(
+		stubDir,
+		"stub-ok",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho ok\nexit 0\n",
+	);
+	makeStub(
+		stubDir,
+		"stub-ratelimit",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho 'rate limit exceeded' >&2\nexit 7\n",
+	);
+	makeStub(
+		stubDir,
+		"stub-exec-ok",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho exec-ok\nexit 0\n",
+	);
+	makeStub(
+		stubDir,
+		"stub-auth",
+		"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'stub 1.0'; exit 0; fi\necho 'please run login first' >&2\nexit 2\n",
+	);
 
 	process.env.PATH = `${stubDir}:${originalPath ?? ""}`;
 });
@@ -45,7 +65,7 @@ beforeAll(() => {
 afterAll(() => {
 	process.env.PATH = originalPath;
 	if (originalFlag === undefined) {
-		process.env.PROVIDERS_ALLOW_HOST_CLI = undefined;
+		Reflect.deleteProperty(process.env, "PROVIDERS_ALLOW_HOST_CLI");
 	} else {
 		process.env.PROVIDERS_ALLOW_HOST_CLI = originalFlag;
 	}
@@ -58,7 +78,7 @@ afterAll(() => {
 
 describe("host-CLI delegation: availability gating", () => {
 	it("reports unavailable when PROVIDERS_ALLOW_HOST_CLI is unset", () => {
-		process.env.PROVIDERS_ALLOW_HOST_CLI = undefined;
+		Reflect.deleteProperty(process.env, "PROVIDERS_ALLOW_HOST_CLI");
 		const result = checkHostCliAvailability("stub-ok");
 		expect(result.available).toBe(false);
 		expect(result.reason).toContain("PROVIDERS_ALLOW_HOST_CLI");
@@ -96,7 +116,7 @@ describe("host-CLI delegation: availability gating", () => {
 			process.env.PROVIDERS_ALLOW_HOST_CLI = "1";
 			expect(isHostCliAvailable("stub-ok")).toBe(true);
 			expect(isHostCliAvailable("stub-does-not-exist-zzz")).toBe(false);
-			process.env.PROVIDERS_ALLOW_HOST_CLI = undefined;
+			Reflect.deleteProperty(process.env, "PROVIDERS_ALLOW_HOST_CLI");
 			expect(isHostCliAvailable("stub-ok")).toBe(false);
 		},
 	);
@@ -104,7 +124,7 @@ describe("host-CLI delegation: availability gating", () => {
 
 describe("HostCliClient: primary-style spec (-p prompt, exit 7 rate limit)", () => {
 	it("throws HostCliUnavailableError when flag is not set", async () => {
-		process.env.PROVIDERS_ALLOW_HOST_CLI = undefined;
+		Reflect.deleteProperty(process.env, "PROVIDERS_ALLOW_HOST_CLI");
 		const client = new HostCliClient({
 			spec: { binary: "stub-ok", rateLimitExitCode: 7 },
 		});
@@ -176,7 +196,7 @@ describe("HostCliClient: secondary-style spec (exec subcommand, auth via stderr)
 	});
 
 	it("availability check is false when flag is missing", () => {
-		process.env.PROVIDERS_ALLOW_HOST_CLI = undefined;
+		Reflect.deleteProperty(process.env, "PROVIDERS_ALLOW_HOST_CLI");
 		expect(checkHostCliAvailability("stub-exec-ok").available).toBe(false);
 	});
 });

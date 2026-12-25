@@ -107,6 +107,7 @@ function make(over: Record<string, unknown> = {}, envOver: Record<string, string
 			return "{}";
 		},
 		spokenModel: async () => "Spoken draft.",
+		staysHere: async () => true,
 		sendVoiceNote: async (o: any) => {
 			said.push(o);
 			return { sent: true, reason: "ok" };
@@ -284,7 +285,7 @@ describe("G7: voice only, capped before getFile", () => {
 		expect(t.transcribed).toEqual(["E"]);
 	});
 	test("a cloud runtime gets the fixed needs-local sentence, only for the admitted operator", async () => {
-		const t = await ready(make({}, { DEFAULT_RUNTIME: "openrouter" }));
+		const t = await ready(make({ staysHere: async () => false }));
 		await t.b.handleGroupVoice(voiceMsg({}, CONTRIBUTOR));
 		expect(bodies).toEqual([]);
 		await t.b.handleGroupVoice(voiceMsg());
@@ -933,7 +934,7 @@ describe("instant acknowledgement", () => {
 		t.b.agentBusy = false;
 		await t.b.ackDmVoice(JAMES);
 		expect(acks(t).length).toBe(1);
-		const cloud = await ready(make({}, { DEFAULT_RUNTIME: "openrouter" }));
+		const cloud = await ready(make({ staysHere: async () => false }));
 		await cloud.b.ackDmVoice(JAMES);
 		expect(cloud.said).toEqual([]);
 	});

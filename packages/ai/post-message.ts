@@ -43,6 +43,7 @@ import {
 } from "node:fs";
 import { homedir as osHome, tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
+import { shownName } from "../core/shown-name";
 import { MAX_SCAN_CHARS, scrub } from "../eight/secret-scanner";
 import { getPermissionManager } from "../permissions";
 import { configuredBotEnvFile } from "../permissions/path-guard";
@@ -543,11 +544,13 @@ async function askPerson(args: PostMessageArgs, deps: PostMessageDeps): Promise<
 	if (deps.infinite()) return null;
 	const a = args.attachment;
 	const what = a
-		? `${a.kind} ${basename(a.path)} (${Math.max(1, Math.round(a.bytes / 1024))} KB)`
+		? `${a.kind} ${shownName(basename(a.path))} (${Math.max(1, Math.round(a.bytes / 1024))} KB)`
 		: args.voice
 			? `voice note (${args.voice})`
 			: "message";
-	const body = a ? `\nfile: ${a.path}\ncaption: ${args.text || "(none)"}` : `:\n${args.text}`;
+	const body = a
+		? `\nfile: ${shownName(a.path)}\ncaption: ${args.text || "(none)"}`
+		: `:\n${args.text}`;
 	return card(
 		POST_MESSAGE_APPROVAL_ACTION,
 		`post_message ${what} to chat ${args.chat}${body}`,

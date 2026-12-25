@@ -10,10 +10,10 @@
  * and the 8DO chip-format amendment (2026-05-09 boardroom).
  */
 
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { contentModelId } from "../core/model-id";
 // Import validatePath directly from the path-guard module rather than the
 // permissions barrel. The barrel pulls in policy-engine which transitively
 // depends on `yaml`; for a tool-result hot path we want zero extra deps.
@@ -29,7 +29,6 @@ export interface PersistOptions {
 // ---- Constants -----------------------------------------------------------
 
 const DEFAULT_THRESHOLD = 50_000;
-const HASH_PREFIX_LEN = 8; // 8 hex chars = 32 bits, ample for per-session uniqueness
 const PREVIEW_BYTES = 1024;
 
 // ---- Helpers -------------------------------------------------------------
@@ -53,10 +52,6 @@ function formatSize(bytes: number): string {
 	}
 	const kb = bytes / 1024;
 	return kb % 1 === 0 ? `${kb}KB` : `${kb.toFixed(1)}KB`;
-}
-
-function sha256Hex(input: string): string {
-	return createHash("sha256").update(input, "utf8").digest("hex");
 }
 
 function ensureDirAllowed(dir: string): void {
@@ -105,8 +100,7 @@ export class ArtifactStore {
 		const byteLen = Buffer.byteLength(result, "utf8");
 		if (byteLen <= this.threshold) return result;
 
-		const fullHash = sha256Hex(result);
-		const hash = fullHash.slice(0, HASH_PREFIX_LEN);
+		const hash = contentModelId(result);
 		const filePath = path.join(this.sessionDir, `${hash}.txt`);
 
 		// Idempotent: if the file already exists with this hash, skip the write.

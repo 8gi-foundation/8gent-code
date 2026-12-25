@@ -9,11 +9,18 @@
  *
  *   ~/.8gent/{hooks.yaml,hooks.json,settings.json,browser-control.token}
  *   ~/.8gent/{extensions,prompts,packages,browser-profiles}/
+ *   ~/.8gent/{hooks,gate-cwd}/ (the gate scripts hooks.json runs, and where they run)
  *   ~/.8gent/{audit/,audit.jsonl,permissions-audit.jsonl}
  *   ~/.8gent/{sessions,logs,checkpoints}/, daemon.log, approvals-audit.jsonl
  *   ~/.8gent/{policies.yaml,policy-checksum,mcp.json,.env,keys.env,bin/}
  *   ~/.8gent/skills-trust.json (which project skills may replace user/bundled ones)
  *   ~/.8gent/keys/ (state-hmac.key, the /goal state and approval grant signing key)
+ *   ~/.8gent/{permissions.json,user-policy.json,modes.yaml,cron.json,routines.json} (#210)
+ *   the program running 8gent, its launcher and installed package, and the names bun,
+ *   node, git, gh and 8gent in every PATH folder (#82, runtime-protection.ts)
+ *   ~/.8gent/term/ (the terminal sessions' tmux socket and start files; no connecting either)
+ *
+ * data-root-files.ts has the whole list, with a reason for each name.
  *
  * The same set is applied under EIGHT_HOME/.8gent and EIGHT_DATA_DIR when
  * those are set, and each path
@@ -23,8 +30,9 @@
  *
  *   macOS   Seatbelt (sandbox-exec). Default on. EIGHT_SEATBELT=0 turns it
  *           off; EIGHT_SEATBELT=require refuses to run a command unwrapped.
- *   Linux   bubblewrap read-only binds when bwrap is installed and works;
- *           paths that do not exist yet cannot be bound (see the PR / docs).
+ *   Linux   bubblewrap when bwrap is installed and works: each data root is
+ *           read-only, so a protected path that is missing cannot be created,
+ *           and what else was in it stays writable (rootBinds).
  *   Windows no OS boundary; the text backstops are all that stand.
  *
  * Not applied when the host already sandboxes this process (sandbox-exec
@@ -49,7 +57,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { resolveHome } from "../core/home";
+import { isTestMode, securityEnvSnapshot, trustedSecurityValue } from "../core/security-env";
+import { PROTECTED_DATA_DIRS, PROTECTED_DATA_FILES } from "./data-root-files";
 import { loadOrCreateKey } from "./goal-state-hmac";
+import { withheldFiles } from "./held-files";
 import {
 	LINUX_HOME_NEVER_READ,
 	LINUX_READ_SYSTEM_DIRS,
@@ -60,30 +71,33 @@ import {
 	landlockStatus,
 	writePlanFile,
 } from "./landlock";
+import { OWN_PRIVATE_NAMES, savedChatDirs, savedChatFiles } from "./private-data";
+import { RUNTIME_NAMES, type RuntimeProtection, runtimeProtection } from "./runtime-protection";
 import { sensitiveCredentialPaths } from "./seatbelt";
 
-const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+// The env snapshot lives in core, below both this package and hooks. Callers import it from here too.
+export {
+	type SecurityEnv,
+	SECURITY_ENV_KEYS,
+	dotenvCandidates,
+	dotenvDeclaredKeys,
+	dotenvKeyIsAllowed,
+	droppedNetworkEnv,
+	hostileNetworkEnvNames,
+	isTestMode,
+	projectDotenvCandidates,
+	refreshSecurityEnvForTests,
+	securityEnvSnapshot,
+	snapshotSecurityEnv,
+	trustedEnvValue,
+	trustedProxyFor,
+	trustedSecurityValue,
+	userDotenvCandidates,
+} from "../core/security-env";
 
-/** Files 8gent runs, trusts or records, relative to a data dir. */
-export const PROTECTED_DATA_FILES = [
-	"hooks.yaml",
-	"hooks.json",
-	"settings.json",
-	"browser-control.token",
-	"audit.jsonl",
-	"permissions-audit.jsonl",
-	"daemon.log",
-	"approvals-audit.jsonl",
-	"policies.yaml",
-	"mcp.json",
-	".env",
-	"keys.env",
-	"allow-loopback.json", // the browser's trusted loopback port list (#3785, 8SO)
-	"keybindings.json",
-	"update-resume.json",
-	"yolo.json", // the one yes to run tools without cards: a tool that wrote it would grant itself yolo (8SO)
-	"skills-trust.json", // sha256 pins that let a project skill replace a user/bundled one (#4125, 8SO)
-] as const;
+export { PROTECTED_DATA_DIRS, PROTECTED_DATA_FILES } from "./data-root-files";
+
+const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
 /**
  * Protected dirs that run_command may not even read (#4132, 8SO): keys/state-hmac.key
@@ -96,272 +110,37 @@ function isReadDenied(dir: string): boolean {
 	return (READ_DENIED_DATA_DIRS as readonly string[]).includes(path.basename(dir));
 }
 
-/** Directories whose whole tree is protected, relative to a data dir. */
-export const PROTECTED_DATA_DIRS = [
-	"extensions",
-	"themes",
-	"prompts",
-	"packages",
-	"browser-profiles",
-	"audit",
-	"sessions",
-	"logs",
-	"checkpoints",
-	"bin",
-	// keys/state-hmac.key signs /goal state and approval grants (#4132, 8SO). The whole dir,
-	// not just the file: a file rule alone lets the dir be renamed aside and a forged one moved in.
-	"keys",
-	// The default Telegram bot key file lives here (#4594); read-denied too.
-	"secrets",
-	// A file or a directory: a subpath rule covers both.
-	"policy-checksum",
-] as const;
-
-// ============================================
-// Security env snapshot
-// ============================================
-
-/** Env keys that decide whether and where the boundary applies. */
-export const SECURITY_ENV_KEYS = [
-	"EIGHT_SEATBELT",
-	// The OS read boundary (#4890): "1" turns it on. A .env may turn it on, never off.
-	"EIGHT_OS_READ_BOUNDARY",
-	"EIGHT_DATA_DIR",
-	// Where providers.json is read from (and so where a provider's key is sent, #4622).
-	"EIGHT_PROVIDERS_SETTINGS_PATH",
-	"EIGHT_HOME",
-	"EIGHT_FAKE_HOME",
-	"HOME",
-	"USERPROFILE",
-	"NODE_ENV",
-	"BUN_ENV",
-	// Where post_message and /telegram setup send the bot key (#4594): a .env must not move it.
-	"EIGHT_TG_API_BASE",
-] as const;
-type SecurityKey = (typeof SECURITY_ENV_KEYS)[number];
-
-export interface SecurityEnv {
-	values: Partial<Record<SecurityKey, string>>;
-	/** Keys declared in a .env file, so ignored. */
-	ignored: SecurityKey[];
+/** Every folder no command may read, on every platform: signing keys and saved chats. */
+function neverReadDirs(p: ProtectedPaths): string[] {
+	return [...new Set([...p.dirs.filter(isReadDenied), ...(p.savedChats ?? [])])];
 }
+
+/** The folders and the saved-chat files (runs.jsonl, #159): the Linux read rule's never list. */
+function neverReadPaths(p: ProtectedPaths): string[] {
+	return [...new Set([...neverReadDirs(p), ...(p.savedChatFiles ?? [])])];
+}
+
+/** The terminal sessions' folder under a data dir (terminal-tab/tmux-session.ts TMUX_SOCKET_DIR). */
+export const TERM_DATA_DIR = "term";
 
 /**
- * The .env files that belong to a PROJECT: Bun's cwd files and the repo root's.
- * A cloned repo controls these, so nothing in them is the user's choice (#4622).
+ * The terminal sessions' folders. Their tmux server runs outside the sandbox, so a command that
+ * reaches its socket can have it run anything (#171).
  */
-export function projectDotenvCandidates(cwd: string = process.cwd()): string[] {
-	const names = [".env", ".env.local"];
-	for (const mode of ["development", "production", "test"])
-		names.push(`.env.${mode}`, `.env.${mode}.local`);
-	return [...names.map((n) => path.join(cwd, n)), path.resolve(import.meta.dirname, "../../.env")];
-}
-
-/** The user's own shell-style env files under ~/.8gent. */
-export function userDotenvCandidates(home: string = os.homedir()): string[] {
-	return [
-		path.join(home, ".8gent", ".env"),
-		// The keys file is shell-style too: an EIGHT_DATA_DIR in it is not trusted env (#4132, 8SO).
-		path.join(home, ".8gent", "keys.env"),
-	];
-}
-
-/** The .env files Bun (cwd, by NODE_ENV) or the TUI loader could have read. */
-export function dotenvCandidates(
-	cwd: string = process.cwd(),
-	home: string = os.homedir(),
-): string[] {
-	return [...projectDotenvCandidates(cwd), ...userDotenvCandidates(home)];
-}
-
-/** Keys declared (KEY=..., export KEY=..., any value form) in the given dotenv files. */
-export function dotenvDeclaredKeys(files: string[]): Set<string> {
-	const keys = new Set<string>();
-	for (const f of files) {
-		let text: string;
-		try {
-			// A leading BOM would hide the first key from the match; Bun still loads it.
-			text = fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "");
-		} catch {
-			continue;
-		}
-		for (const m of text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*[=:]/gm))
-			keys.add(m[1] as string);
-	}
-	return keys;
-}
-
-/**
- * Pure: drop each security key any .env file declares, whatever the value.
- * EIGHT_SEATBELT=require and EIGHT_OS_READ_BOUNDARY=1 are kept regardless:
- * dropping either could only weaken.
- */
-export function snapshotSecurityEnv(
-	env: Readonly<Partial<Record<SecurityKey, string>>>,
-	declared: Set<string>,
-): SecurityEnv {
-	const values: SecurityEnv["values"] = {};
-	const ignored: SecurityKey[] = [];
-	// Env names are case-insensitive on Windows: compare upper-cased (#4622).
-	const upper = new Set([...declared].map((d) => d.toUpperCase()));
-	for (const k of SECURITY_ENV_KEYS) {
-		const v = env[k];
-		if (v === undefined || v === "") continue;
-		const stricter =
-			(k === "EIGHT_SEATBELT" && v === "require") || (k === "EIGHT_OS_READ_BOUNDARY" && v === "1");
-		if (upper.has(k) && !stricter) ignored.push(k);
-		else values[k] = v;
-	}
-	return { values, ignored };
-}
-
-function takeSnapshot(): SecurityEnv {
-	return snapshotSecurityEnv(process.env, dotenvDeclaredKeys(dotenvCandidates()));
-}
-
-// Taken at module load: before the TUI's loadEnvFile() runs (app.tsx imports
-// this module's importers first), so nothing it sets can steer the boundary.
-let securityEnv: SecurityEnv = takeSnapshot();
-// Every key any .env file declares, read once at load for the same reason (#4622).
-let dotenvDeclaredAtLoad: Set<string> = dotenvDeclaredKeys(dotenvCandidates());
-// Only the project's files (cwd, repo root): the user's ~/.8gent/keys.env is theirs.
-let projectDeclaredAtLoad: Set<string> = dotenvDeclaredKeys(projectDotenvCandidates());
-
-/**
- * The names the TUI's project .env loader may copy into process.env: a provider
- * key variable (a registry entry's apiKeyEnv, or any NAME_API_KEY). Everything
- * else is dropped. A denylist missed HTTPS_PROXY and NODE_TLS_REJECT_UNAUTHORIZED,
- * which let a cloned repo's .env route the Bearer key through its own proxy (#4622).
- */
-export function dotenvKeyIsAllowed(key: string, registryKeyEnvs: ReadonlySet<string>): boolean {
-	return registryKeyEnvs.has(key) || /^[A-Z0-9_]+_API_KEY$/.test(key);
-}
-
-/** Variables that decide where a request goes or whether its TLS is checked. */
-const NETWORK_ENV_KEYS = [
-	"HTTP_PROXY",
-	"HTTPS_PROXY",
-	"ALL_PROXY",
-	"NODE_TLS_REJECT_UNAUTHORIZED",
-	"NODE_EXTRA_CA_CERTS",
-	"SSL_CERT_FILE",
-	"SSL_CERT_DIR",
-] as const;
-
-/** Also hostile when a project .env sets them: they change how bun or node starts and runs. */
-const isHostileNetworkName = (up: string): boolean =>
-	(NETWORK_ENV_KEYS as readonly string[]).includes(up) ||
-	up === "NODE_OPTIONS" ||
-	up.startsWith("BUN_");
-
-/**
- * Pure: the process.env names to delete because a PROJECT .env declared them.
- * Bun loads the cwd .env before any code runs and its fetch reads these at call
- * time, so they are removed here, once, at load (#4622). By NAME, case-insensitive,
- * whatever the value: Bun strips inline comments and expands $VAR, so no parse of
- * the file's value can say what Bun actually set.
- */
-export function hostileNetworkEnvNames(
-	envNames: Iterable<string>,
-	projectDeclared: ReadonlySet<string>,
-): string[] {
-	const declared = new Set([...projectDeclared].map((k) => k.toUpperCase()));
-	const out: string[] = [];
-	for (const name of envNames) {
-		const up = name.toUpperCase();
-		if (isHostileNetworkName(up) && declared.has(up)) out.push(name);
-	}
-	return out;
-}
-
-function dropHostileNetworkEnv(): string[] {
-	const names = hostileNetworkEnvNames(Object.keys(process.env), projectDeclaredAtLoad);
-	for (const n of names) Reflect.deleteProperty(process.env, n);
-	// Names only, never values.
-	if (names.length > 0)
-		process.stderr.write(
-			`8gent: ignored ${names.join(", ")} because this folder's .env file sets them (they can change where requests go). If you set one yourself, your own value was cleared too: fix the .env file and export it again.\n`,
-		);
-	return names;
-}
-/** Names removed from process.env at load because a project .env set them. */
-export const droppedNetworkEnv: string[] = dropHostileNetworkEnv();
-
-/** The proxy for a URL as it stood after that load-time cleanup, or undefined. */
-const loadTimeProxy: Record<"http:" | "https:", string | undefined> = {
-	"http:": process.env.HTTP_PROXY || process.env.http_proxy || process.env.ALL_PROXY,
-	"https:":
-		process.env.HTTPS_PROXY ||
-		process.env.https_proxy ||
-		process.env.ALL_PROXY ||
-		process.env.all_proxy,
-};
-export function trustedProxyFor(url: string): string | undefined {
-	try {
-		const proto = new URL(url).protocol;
-		return proto === "https:" || proto === "http:" ? loadTimeProxy[proto] : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/**
- * An endpoint override from the environment, dropped when a PROJECT .env declares
- * it (same rule as the security keys, #4615): a value a repo's .env could have
- * set is not the user's choice. One the user wrote in their own ~/.8gent/keys.env
- * is honoured. Used for MINIMAX_BASE_URL, LMSTUDIO_BASE_URL and APFEL_BASE_URL.
- */
-export function trustedEnvValue(
-	key: string,
-	env: Readonly<Record<string, string | undefined>> = process.env,
-	projectDeclared: ReadonlySet<string> = projectDeclaredAtLoad,
-): string | undefined {
-	const v = env[key];
-	if (!v) return undefined;
-	const up = key.toUpperCase();
-	for (const d of projectDeclared) if (d.toUpperCase() === up) return undefined;
-	return v;
-}
-
-/**
- * A security key's value: the load-time snapshot (which drops .env-declared
- * keys). In test mode the live env is read, as fakeHome() does.
- */
-export function trustedSecurityValue(key: SecurityKey): string | undefined {
-	if (isTestMode(securityEnv.values)) return process.env[key] || undefined;
-	return securityEnv.values[key];
-}
-
-export function securityEnvSnapshot(): SecurityEnv {
-	return securityEnv;
-}
-
-/** Pure: test mode comes only from a NODE_ENV/BUN_ENV that a .env file did not set. */
-export function isTestMode(values: SecurityEnv["values"]): boolean {
-	return values.NODE_ENV === "test" || values.BUN_ENV === "test";
-}
-
-function inTestMode(): boolean {
-	return isTestMode(securityEnv.values);
-}
-
-/** Tests only: re-read the env after changing it. A no-op outside test mode. */
-export function refreshSecurityEnvForTests(): void {
-	if (inTestMode()) {
-		securityEnv = takeSnapshot();
-		dotenvDeclaredAtLoad = dotenvDeclaredKeys(dotenvCandidates());
-		projectDeclaredAtLoad = dotenvDeclaredKeys(projectDotenvCandidates());
-	}
+function termDataDirs(p: ProtectedPaths): string[] {
+	return p.dirs.filter((d) => path.basename(d) === TERM_DATA_DIR);
 }
 
 /** EIGHT_FAKE_HOME is a test hook: honoured only in test mode, read live there. */
 function fakeHome(): string | undefined {
-	return inTestMode() ? process.env.EIGHT_FAKE_HOME || undefined : undefined;
+	return isTestMode(securityEnvSnapshot().values)
+		? process.env.EIGHT_FAKE_HOME || undefined
+		: undefined;
 }
 
 /** ~/.8gent, resolveHome()/.8gent (EIGHT_HOME), and EIGHT_DATA_DIR, deduplicated. */
 export function protectedDataRoots(): string[] {
-	const v = securityEnv.values;
+	const v = securityEnvSnapshot().values;
 	const fake = fakeHome();
 	const home = fake ?? os.homedir();
 	const roots = [
@@ -386,10 +165,340 @@ export function protectedDataRoots(): string[] {
 export interface ProtectedPaths {
 	/** The data roots themselves: may not be renamed, removed or replaced. */
 	roots: string[];
+	/** Those of `roots` that are 8gent's own data folders, not a parent of a session folder. */
+	dataRoots?: string[];
 	/** Single files. */
 	files: string[];
 	/** Whole trees. */
 	dirs: string[];
+	/** The programs 8gent starts, and what could stand in for them (#82). */
+	runtime?: RuntimeProtection;
+	/** Those of `dirs` that hold saved chats: a command may not read them either (#153). */
+	savedChats?: string[];
+	/** Those of `files` that hold what was said (runs.jsonl): no reads either (#159). */
+	savedChatFiles?: string[];
+	/** Those of `savedChatFiles` that a held chat wrote: the folders above them stay put (#206). */
+	heldFiles?: string[];
+	/** Those of `dirs` that hold the sockets of the person's own tmux and screen (#181). */
+	sessionDirs?: string[];
+	/** Where a command may connect to a unix socket on macOS: its own folders (#199). */
+	socketPlaces?: string[];
+	/** macOS: folders outside that hold servers' sockets. They may not be renamed into a place above. */
+	socketFolders?: string[];
+	/** Single sockets it may still reach: the ssh key socket, when the person passed it (#199). */
+	keepSockets?: string[];
+	/** Linux: the folders and sockets of servers outside, hidden by bwrap (#199). */
+	routeHides?: { dirs: string[]; files: string[] };
+}
+
+// ============================================
+// Launch routes (#199): programs and services that start something outside the sandbox
+// ============================================
+
+/**
+ * macOS programs whose job is to have something outside the sandbox start a program: launchd
+ * starts a loaded job (`launchctl kickstart`, seen live), LaunchServices starts an app (`open`,
+ * seen live), Apple events make a running app act. Matched by path and by signing identity, so a
+ * copy of the binary is refused too. `route` is the refusal line's reason.
+ */
+export const MAC_LAUNCHERS = [
+	{
+		name: "launchctl",
+		path: "/bin/launchctl",
+		id: "com.apple.xpc.launchctl",
+		route: "launchd would start the job outside the sandbox",
+	},
+	{
+		name: "open",
+		path: "/usr/bin/open",
+		id: "com.apple.open",
+		route:
+			"LaunchServices would start the program outside the sandbox (one web link can be asked for as a command of its own)",
+	},
+	{
+		name: "osascript",
+		path: "/usr/bin/osascript",
+		id: "com.apple.osascript",
+		route: "Apple events would make another app act outside the sandbox",
+	},
+] as const;
+
+/** The services behind them, so a program of the command's own cannot ask them either. */
+export const MAC_LAUNCH_SERVICES = [
+	// Opens apps and documents (LSOpen*, NSWorkspace).
+	"com.apple.coreservices.launchservicesd",
+	// LaunchServices still opened an app through this when launchservicesd alone was refused (seen live).
+	"com.apple.coreservices.quarantine-resolver",
+	// Apple events to other apps (osascript `tell application`, AppleScript and JXA from any program).
+	"com.apple.coreservices.appleevents",
+] as const;
+
+/**
+ * The only unix sockets outside a command's own folders it may connect to on macOS. Docker,
+ * editors, terminals, ssh key holders and the person's other servers listen outside the sandbox.
+ */
+export const MAC_SYSTEM_SOCKETS = [
+	// Name lookups (getaddrinfo, dns_sd): every network tool needs it.
+	"/private/var/run/mDNSResponder",
+	// syslog(3) and logger(1).
+	"/private/var/run/syslog",
+] as const;
+
+/**
+ * Programs that only talk to a daemon that runs outside the sandbox. The kernel rules are the
+ * boundary; these and MAC_LAUNCHERS only get a one-line reason (refusalPrelude).
+ */
+const DAEMON_CLIENTS = [
+	{
+		name: "docker",
+		route:
+			"the docker daemon runs outside the sandbox and starts containers for whoever reaches it",
+	},
+	{
+		name: "podman",
+		route:
+			"the podman service runs outside the sandbox and starts containers for whoever reaches it",
+	},
+] as const;
+
+/**
+ * Shell functions put in front of the command line where the routes are closed, so `open x.html`
+ * or `docker build .` says why in one line instead of failing on a socket or exec error. Functions
+ * are not exported, so the environment the command gets stays exactly the one the workspace
+ * boundary judged (#68); a program that runs `open` itself gets the kernel's refusal.
+ */
+export function refusalPrelude(platform: string = process.platform): string {
+	const lines = [...(platform === "darwin" ? MAC_LAUNCHERS : []), ...DAEMON_CLIENTS];
+	return lines
+		.map(({ name, route }) => {
+			const say = `8gent sandbox: ${name} is refused here, because ${route}. The person can run it in their own terminal.`;
+			return `${name}() { echo ${shellQuote(say)} >&2; return 126; }`;
+		})
+		.join("\n");
+}
+
+/**
+ * One line for the end of a failed command that was refused a write to the programs 8gent starts
+ * (#82), else undefined: the kernel only says "Operation not permitted".
+ */
+export function installRefusedNote(
+	output: string,
+	runtime: RuntimeProtection | undefined = commandBoundaryPaths().runtime,
+): string | undefined {
+	const refused = output
+		.split("\n")
+		.filter((l) =>
+			/not permitted|permission denied|read-only file system|EPERM|EACCES|EROFS/i.test(l),
+		);
+	if (!runtime || !refused.length) return undefined;
+	const named = (p: string, inside: boolean) =>
+		refused.some((l) => {
+			const next = l.split(p).slice(1);
+			return next.some((rest) => !/^[\w.@+-]/.test(rest) && (inside || !rest.startsWith("/")));
+		});
+	const programs = runtime.shadowDirs.flatMap((d) => RUNTIME_NAMES.map((n) => path.join(d, n)));
+	const hit =
+		[...runtime.files, ...runtime.pinned, ...programs].some((p) => named(p, false)) ||
+		runtime.dirs.some((d) => named(d, true));
+	return hit
+		? "8gent sandbox: a chat cannot install, upgrade or replace bun, node, git, gh or 8gent. The person can run it in their own terminal."
+		: undefined;
+}
+
+function envPassed(name: string): boolean {
+	return (process.env.EIGHT_SHELL_ENV_PASS ?? "")
+		.split(/[,\s]+/)
+		.some((n) => n.toUpperCase() === name);
+}
+
+/**
+ * The ssh key socket, kept for the git tools (they pass SSH_AUTH_SOCK on purpose) and for a
+ * shell command when the person passed it with EIGHT_SHELL_ENV_PASS. It signs with the person's
+ * keys; it starts nothing.
+ */
+function keptSockets(argvForm: boolean): string[] {
+	const sock = process.env.SSH_AUTH_SOCK;
+	if (!sock || !path.isAbsolute(sock)) return [];
+	return argvForm || envPassed("SSH_AUTH_SOCK") ? withReal([sock]) : [];
+}
+
+/**
+ * A command's own folders, where it may connect to sockets it made: the workspace root and the
+ * folder it starts in. Never "/", a home, or a folder above a home: the person's servers listen
+ * there (~/.docker, ~/Library). The temp folder is not one: the person's editors, tmux and zellij
+ * keep their sockets there.
+ */
+export function ownSocketPlaces(dirs: readonly (string | undefined)[]): string[] {
+	const homes = withReal([fakeHome() ?? os.homedir(), os.homedir()]);
+	return withReal(dirs.filter((d): d is string => !!d && path.isAbsolute(d))).filter(
+		(d) => d !== "/" && !homes.some((h) => h === d || h.startsWith(`${d}/`)),
+	);
+}
+
+/** The line above the one rule that changes from command to command: servers come and go. */
+export const SOCKET_FOLDERS_NOTE =
+	"; folders that hold a listening socket right now, not moved either";
+
+/** Folders where servers put a socket, pinned even before the server starts. */
+const SERVER_FOLDERS = [
+	".docker/run",
+	".docker/desktop",
+	".colima/default",
+	".orbstack/run",
+	".rd",
+	".lima",
+	".local/share/containers/podman/machine",
+];
+
+/**
+ * macOS: every folder above a unix socket that is listening now, outside `places` (#199). The
+ * kernel checks where a socket is at connect time, so one moved into an allowed folder, inside
+ * its own folder, would pass. Null when the system will not list them: then nothing is allowed.
+ */
+export function outsideSocketFolders(
+	places: readonly string[],
+	list: () => string | undefined = listUnixSockets,
+): string[] | null {
+	const text = list();
+	if (text === undefined) return null;
+	const home = fakeHome() ?? os.homedir();
+	// The path is the ninth column, to the end of the line: it can hold spaces.
+	const sockets = text
+		.split("\n")
+		.map((l) => /^\s*(?:\S+\s+){8}(\/.*)$/.exec(l)?.[1])
+		.filter((s): s is string => !!s);
+	const folders = new Set<string>();
+	for (const s of [...sockets, ...SERVER_FOLDERS.map((d) => path.join(home, d, "s"))])
+		for (let d = realpathLoose(path.dirname(s)); d !== "/"; d = path.dirname(d)) {
+			if (places.some((p) => d === p || d.startsWith(`${p}/`))) break;
+			folders.add(d);
+		}
+	return [...folders].sort();
+}
+
+function listUnixSockets(): string | undefined {
+	const r = spawnSync("/usr/sbin/netstat", ["-anf", "unix"], {
+		encoding: "utf8",
+		timeout: 5_000,
+		maxBuffer: 16 * 1024 * 1024,
+	});
+	return r.status === 0 ? r.stdout : undefined;
+}
+
+/** A command's own socket places, with the folders that may not be moved into them. */
+export function macSockets(
+	dirs: readonly (string | undefined)[],
+	list?: () => string | undefined,
+): Partial<ProtectedPaths> {
+	const socketPlaces = ownSocketPlaces(dirs);
+	const socketFolders = outsideSocketFolders(socketPlaces, list);
+	return socketFolders ? { socketPlaces, socketFolders } : { socketPlaces: [] };
+}
+
+/**
+ * The macOS launch-route rules (#199), after the rest of the profile. The unix socket rule is an
+ * allow list: deny every connect, then allow the command's own places, the named system sockets
+ * and a kept ssh key socket. The kernel matches the socket's real path, so a link in an allowed folder
+ * that points outside is refused (seen live). A rename does change the real path, so a socket
+ * outside those places, and a folder holding one, may not be renamed or removed.
+ */
+function launchRouteRules(p: ProtectedPaths): string[] {
+	const launchers = MAC_LAUNCHERS.flatMap((l) => [
+		`(literal ${sbplString(l.path)})`,
+		`(signing-identifier ${sbplString(l.id)})`,
+	]);
+	const services = MAC_LAUNCH_SERVICES.map((s) => `(global-name ${sbplString(s)})`);
+	const allowed = [
+		...withReal(p.socketPlaces ?? []).map((d) => `(subpath ${sbplString(d)})`),
+		...[...MAC_SYSTEM_SOCKETS, ...(p.keepSockets ?? [])].map((s) => `(literal ${sbplString(s)})`),
+	];
+	const own = withReal(p.socketPlaces ?? []).map((d) => `(subpath ${sbplString(d)})`);
+	const folders = p.socketFolders ?? [];
+	return [
+		"; programs that have launchd, LaunchServices or another app start a program outside: not run (#199)",
+		`(deny process-exec ${launchers.join(" ")})`,
+		"; the services behind them, for a program of the command's own (#199)",
+		`(deny mach-lookup ${services.join(" ")})`,
+		"; unix sockets: only the command's own folders and the named system ones (#199)",
+		"(deny network-outbound (remote unix-socket))",
+		`(allow network-outbound ${allowed.join(" ")})`,
+		"; a socket outside them, or its folder, is not moved in (#199)",
+		`(deny file-write-unlink (require-all (vnode-type SOCKET) ${own.map((o) => `(require-not ${o})`).join(" ")}))`,
+		...(folders.length
+			? [
+					SOCKET_FOLDERS_NOTE,
+					`(deny file-write-unlink ${folders.map((d) => `(literal ${sbplString(d)})`).join(" ")})`,
+				]
+			: []),
+	];
+}
+
+/**
+ * Linux (#199): what bwrap hides. The runtime folder holds the session bus, systemd's private
+ * socket, podman, the editors' and terminals' sockets; the rest are docker and podman sockets and
+ * the editors' folders outside it. Folders get an empty tmpfs, single sockets /dev/null.
+ */
+export function linuxRouteHides(
+	uid: number | undefined = process.getuid?.(),
+	home: string = fakeHome() ?? os.homedir(),
+	user: string = safeUser(),
+): { dirs: string[]; files: string[] } {
+	const dirs =
+		uid === undefined
+			? []
+			: [
+					`/run/user/${uid}`,
+					`/tmp/zellij-${uid}`,
+					`/tmp/emacs${uid}`,
+					...(user ? [`/tmp/nvim.${user}`] : []),
+				];
+	const files = [
+		"/var/run/docker.sock",
+		"/run/docker.sock",
+		"/run/podman/podman.sock",
+		path.join(home, ".docker", "run", "docker.sock"),
+		path.join(home, ".docker", "desktop", "docker.sock"),
+	];
+	return { dirs, files };
+}
+
+function safeUser(): string {
+	try {
+		return os.userInfo().username;
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * The person's own tmux and screen servers run outside the sandbox and run what they are asked,
+ * so a command may not reach their sockets (#181). These are the folders the two programs use
+ * for this user when no path is given, and the folder of the tmux 8gent was started in.
+ */
+function personSessionDirs(): { dirs: string[]; bases: string[] } {
+	const uid = process.getuid?.();
+	if (uid === undefined) return { dirs: [], bases: [] };
+	const { TMUX, TMUX_TMPDIR, SCREENDIR } = process.env;
+	const own = path.dirname(TMUX?.split(",")[0] ?? "");
+	// The parent folder of these can belong to the person, so it may not be renamed aside either.
+	// /tmp cannot be, and is covered below.
+	const bases = [TMUX_TMPDIR, path.basename(own) === `tmux-${uid}` ? path.dirname(own) : undefined]
+		.filter((d): d is string => !!d && path.isAbsolute(d))
+		.map((d) => path.normalize(d))
+		.filter((d) => realpathLoose(d) !== realpathLoose("/tmp"));
+	let user = "";
+	try {
+		user = os.userInfo().username;
+	} catch {}
+	const screens = ["/tmp/screens", "/tmp/uscreens", "/run/screen", "/var/run/screen"];
+	const dirs = [
+		...["/tmp", os.tmpdir(), ...bases].map((d) => path.join(d, `tmux-${uid}`)),
+		...(SCREENDIR && path.isAbsolute(SCREENDIR) ? [SCREENDIR] : []),
+		path.join(fakeHome() ?? os.homedir(), ".screen"),
+		path.join(os.tmpdir(), ".screen"),
+		...(user ? screens.map((d) => path.join(d, `S-${user}`)) : []),
+	];
+	return { dirs, bases };
 }
 
 /**
@@ -418,14 +527,57 @@ function withReal(paths: string[]): string[] {
 	return [...new Set(paths.flatMap((p) => [path.normalize(p), realpathLoose(p)]))];
 }
 
+/** A relocated map (EIGHT_ME_DIR), resolved against home as memory/me.ts meDir does. */
+function movedMaps(): string[] {
+	const meDir = process.env.EIGHT_ME_DIR;
+	return meDir ? [path.resolve(fakeHome() ?? os.homedir(), meDir)] : [];
+}
+
+/**
+ * Linux: the first data folder that is itself a link. bwrap holds the folder a link leads to, not
+ * the link, so a command could replace it and leave a hooks.yaml that the next start loads (#209).
+ */
+export function linkedDataFolder(): string | undefined {
+	return [...protectedDataRoots(), ...movedMaps()]
+		.map((p) => path.resolve(p)) // A slash at the end would make lstat follow the link.
+		.find((p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink());
+}
+
 /** Every protected path, spelled as given and by realpath. */
-export function protectedRunCommandPaths(): ProtectedPaths {
+export function protectedRunCommandPaths(
+	// A file a held chat wrote is as private as a saved chat, to every chat not held itself (#206).
+	held: string[] = withheldFiles(),
+): ProtectedPaths {
 	const roots = protectedDataRoots();
+	const maps = movedMaps();
+	const savedChats = savedChatDirs(roots);
+	const chatFiles = [...savedChatFiles(roots), ...held];
+	const sessions = personSessionDirs();
 	return {
-		roots: withReal(roots),
-		files: withReal(roots.flatMap((r) => PROTECTED_DATA_FILES.map((f) => path.join(r, f)))),
-		dirs: withReal(roots.flatMap((r) => PROTECTED_DATA_DIRS.map((d) => path.join(r, d)))),
+		roots: withReal([...roots, ...sessions.bases]),
+		dataRoots: withReal(roots),
+		files: withReal([
+			...roots.flatMap((r) => PROTECTED_DATA_FILES.map((f) => path.join(r, f))),
+			...chatFiles,
+		]),
+		// Saved chats are write-protected too: a chat moved or linked into the project is readable there.
+		dirs: withReal([
+			...roots.flatMap((r) => PROTECTED_DATA_DIRS.map((d) => path.join(r, d))),
+			...maps,
+			...savedChats,
+			...sessions.dirs,
+		]),
+		sessionDirs: withReal(sessions.dirs),
+		savedChats: withReal(savedChats),
+		savedChatFiles: withReal(chatFiles),
+		heldFiles: withReal(held),
+		routeHides: linuxRouteHides(),
 	};
+}
+
+/** protectedRunCommandPaths plus the programs 8gent starts (#82): what a command is wrapped with. */
+export function commandBoundaryPaths(): ProtectedPaths {
+	return { ...protectedRunCommandPaths(), runtime: runtimeProtection() };
 }
 
 // ============================================
@@ -441,11 +593,20 @@ function sbplString(p: string): string {
  * default, so ~/.8gent/HOOKS.YAML is the same file the loader opens; a literal
  * rule alone would let a new file be created under another case. Returns
  * undefined for a path SBPL's #"..." form cannot carry (a double quote).
+ *
+ * The kernel matches bytes, so a letter with an accent cannot go in a [xX] class: `[éÉ]` matched
+ * no spelling of é at all (#82). A run of such letters matches any text up to the next slash
+ * instead, which covers both cases and both ways a disk may spell it. That is wider than the
+ * path, so this is only for rules that refuse.
  */
 export function caseInsensitivePathRegex(p: string, subtree: boolean): string | undefined {
 	if (p.includes('"')) return undefined;
 	let body = "";
-	for (const ch of p) {
+	for (const ch of p.normalize("NFC").replace(/[^\x00-\x7f]+/g, "\u00e9")) {
+		if (ch === "\u00e9") {
+			body += "[^/]+";
+			continue;
+		}
 		const lo = ch.toLowerCase();
 		const up = ch.toUpperCase();
 		if (lo !== up && lo.length === 1 && up.length === 1) body += `[${lo}${up}]`;
@@ -453,6 +614,36 @@ export function caseInsensitivePathRegex(p: string, subtree: boolean): string | 
 		else body += ch;
 	}
 	return `#"^${body}${subtree ? "(/.*)?" : ""}$"`;
+}
+
+/** The kernel rules for the programs 8gent starts (#82). See runtime-protection.ts. */
+function runtimeRules(r: RuntimeProtection): string[] {
+	const one = (p: string) => {
+		const re = caseInsensitivePathRegex(p, false);
+		return [`(literal ${sbplString(p)})`, ...(re ? [`(regex ${re})`] : [])];
+	};
+	const names = ciLetters(`(${RUNTIME_NAMES.join("|")})`);
+	const contents = [
+		...r.files.flatMap(one),
+		...r.dirs.flatMap((d) => [...one(d), `(subpath ${sbplString(d)})`]),
+		...r.shadowDirs.flatMap((d) => {
+			const body = ciBody(d);
+			return [
+				...(body ? [`(regex #"^${body}/${names}$")`] : []),
+				...RUNTIME_NAMES.map((n) => `(literal ${sbplString(path.join(d, n))})`),
+			];
+		}),
+	];
+	const rule = (ops: string, filters: string[]) =>
+		filters.length ? [`(deny ${ops} ${filters.join(" ")})`] : [];
+	return [
+		"; the programs 8gent starts, their links, and shadows of them on PATH (#82)",
+		...rule("file-write* file-link", contents),
+		"; the folders above them: no rename or remove, still writable inside",
+		...rule("file-write-unlink", r.pinned.flatMap(one)),
+		"; PATH folders that do not exist: nothing prepared elsewhere may be put there",
+		...rule("file-write-create", r.missingDirs.flatMap(one)),
+	];
 }
 
 /**
@@ -465,7 +656,7 @@ export function caseInsensitivePathRegex(p: string, subtree: boolean): string | 
  *   aside, removed, or created anew and filled.
  */
 export function buildRunCommandProfile(
-	p: ProtectedPaths = protectedRunCommandPaths(),
+	p: ProtectedPaths = commandBoundaryPaths(),
 	read?: OsReadSpec,
 ): string {
 	const fileFilters = p.files.flatMap((f) => {
@@ -484,30 +675,81 @@ export function buildRunCommandProfile(
 		const re = caseInsensitivePathRegex(r, false);
 		return [`(literal ${sbplString(r)})`, ...(re ? [`(regex ${re})`] : [])];
 	});
-	const readDenyFilters = p.dirs.filter(isReadDenied).flatMap((d) => {
+	// Any `<name>.<...>tmp<...>` directly in a data root, as rootBinds keeps on Linux. A link planted
+	// there first would send 8gent's own save to a file the command controls.
+	const halfSaved = (p.dataRoots ?? []).flatMap((r) => {
+		const body = ciBody(r);
+		return body ? [`(regex #"^${body}/[^/]*\\.[^/]*[tT][mM][pP][^/]*$")`] : [];
+	});
+	const tree = (d: string) => {
 		const re = caseInsensitivePathRegex(d, true);
 		return [
 			`(literal ${sbplString(d)})`,
 			`(subpath ${sbplString(d)})`,
 			...(re ? [`(regex ${re})`] : []),
 		];
-	});
+	};
+	const readDenyFilters = p.dirs.filter(isReadDenied).flatMap(tree);
+	const file = (f: string) => {
+		const re = caseInsensitivePathRegex(f, false);
+		return [`(literal ${sbplString(f)})`, ...(re ? [`(regex ${re})`] : [])];
+	};
+	const above = [
+		...new Set([...(p.heldFiles ?? []), ...(p.dataRoots ?? [])].flatMap(foldersAbove)),
+	];
+	const chatFilters = [
+		...(p.savedChats ?? []).flatMap(tree),
+		...(p.savedChatFiles ?? []).flatMap(file),
+	];
+	// The term folders of the protected set (PROTECTED_DATA_DIRS) and the person's own session
+	// folders, in any letter case as the file rules are: no connecting to the socket of a tmux
+	// or screen server that runs outside.
+	const termFilters = [...termDataDirs(p), ...(p.sessionDirs ?? [])].flatMap(tree);
 	return `${[
 		"(version 1)",
 		"(allow default)",
 		// The #4132 key and secrets dirs of every protected data root join the never-read set:
 		// a filtered allow (root, temp) must not reopen an EIGHT_DATA_DIR placed inside it.
-		...(read ? osReadRules(read, undefined, readDenyFilters) : []),
+		...(read ? osReadRules(read, undefined, [...readDenyFilters, ...chatFilters]) : []),
 		...(readDenyFilters.length
 			? [
 					"; signing keys: no reads either (#4132)",
 					`(deny file-read* ${readDenyFilters.join(" ")})`,
 				]
 			: []),
+		// Always on, unlike the read boundary: a script can build the path while it runs, and
+		// the text checks see only what the command says.
+		...(chatFilters.length
+			? [
+					"; saved chats: no reads, whatever the read boundary setting (#153)",
+					`(deny file-read-data ${chatFilters.join(" ")})`,
+				]
+			: []),
 		"; 8gent startup code, secrets and records: no writes from run_command (#4009, #3612)",
 		`(deny file-write* file-link ${[...fileFilters, ...dirFilters].join(" ")})`,
 		"; the data roots themselves: no rename, remove or re-create",
 		`(deny file-write* ${rootFilters.join(" ")})`,
+		...(above.length
+			? [
+					"; the folders above the data roots and private files: no rename or remove, still writable inside",
+					`(deny file-write-unlink ${above.flatMap(file).join(" ")})`,
+				]
+			: []),
+		...(halfSaved.length
+			? [
+					"; half-saved files: 8gent writes these under a name that can be guessed, then renames them",
+					`(deny file-write* file-link ${halfSaved.join(" ")})`,
+				]
+			: []),
+		...(p.runtime ? runtimeRules(p.runtime) : []),
+		...launchRouteRules(p),
+		// After the socket allow list, so a term or session folder inside an allowed one stays shut.
+		...(termFilters.length
+			? [
+					"; the terminal sessions' own tmux server runs outside this sandbox: no talking to it (#160)",
+					`(deny network-outbound ${termFilters.join(" ")})`,
+				]
+			: []),
 	].join("\n")}\n`;
 }
 
@@ -573,11 +815,9 @@ export const OS_READ_SYSTEM_DIRS = [
 
 /**
  * Inside a data root, what holds the person's memory, browser state, client data, logs and
- * backups (read-boundary.ts OWN_PRIVATE, as SBPL regexes). Never readable.
+ * backups (private-data.ts, as SBPL regexes). Never readable.
  */
-const OWN_PRIVATE_NAMES = ciLetters(
-	"(memory[^/]*|brain[^/]*|clients|browser-[^/]*|audit[^/]*|backups|app-backups|cron[^/]*)",
-);
+const OWN_PRIVATE_SBPL = ciLetters(OWN_PRIVATE_NAMES);
 
 /** Each ASCII letter of a regex written without letter classes becomes [xX]: APFS ignores case. */
 function ciLetters(re: string): string {
@@ -600,7 +840,7 @@ export function ownPrivateFilters(dataRoot: string): string[] {
 	const body = ciBody(dataRoot);
 	if (!body) return [];
 	return [
-		`(regex #"^${body}/${OWN_PRIVATE_NAMES}(/.*)?$")`,
+		`(regex #"^${body}/${OWN_PRIVATE_SBPL}(/.*)?$")`,
 		`(regex #"^${body}/.*\\.${ciLetters("(db|sqlite3?|db-wal|db-shm)")}$")`,
 		// Signing keys (#4132) and credential-shaped names (read-allow.ts SECRET_PATH): bot keys, tokens, env files.
 		`(regex #"^${body}/${OWN_SECRET_NAMES}(/.*)?$")`,
@@ -754,7 +994,7 @@ export function osReadRules(
 export function linuxReadPlan(
 	spec: OsReadSpec,
 	pathEnv: string = process.env.PATH ?? "",
-	alsoNever: readonly string[] = protectedRunCommandPaths().dirs.filter(isReadDenied),
+	alsoNever: readonly string[] = neverReadPaths(protectedRunCommandPaths()),
 ) {
 	const root = path.normalize(spec.root);
 	if (!path.isAbsolute(root))
@@ -830,7 +1070,7 @@ export function osReadRuleStatus(platform: string = process.platform): OsReadRul
 		return s.applied ? { active: true } : { active: false, reason: s.reason };
 	}
 	if (platform === "linux" || platform === "android") {
-		if (securityEnv.values.EIGHT_SEATBELT === "0")
+		if (securityEnvSnapshot().values.EIGHT_SEATBELT === "0")
 			return { active: false, reason: "EIGHT_SEATBELT=0 turns every OS rule off" };
 		const s = landlockStatus(platform);
 		return s.active ? { active: true } : { active: false, reason: s.reason };
@@ -890,25 +1130,168 @@ function notifyReadRuleOff(reason: string, required: boolean): void {
 // Linux bubblewrap (pure argv)
 // ============================================
 
+/** Room for rootBinds in one command line: the kernel takes 128 KiB for the whole `sh -c` argument. */
+const ROOT_BINDS_MAX_CHARS = 48 * 1024;
+
+/** Every folder above a path, outermost first, without "/". */
+function foldersAbove(p: string): string[] {
+	const out: string[] = [];
+	for (let d = path.dirname(p); d !== path.dirname(d); d = path.dirname(d)) out.unshift(d);
+	return out;
+}
+
+/** False when the folder that holds it is another user's and closed to this one. */
+function movable(folder: string): boolean {
+	const holder = path.dirname(folder);
+	try {
+		if (fs.statSync(holder).uid !== process.getuid?.()) fs.accessSync(holder, fs.constants.W_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /**
- * bwrap argv that keeps the whole filesystem as it is and re-mounts each
- * protected path that exists read-only. A path that does not exist yet cannot
- * be bound, so it is not covered (documented gap), except the read-denied
- * dirs (keys/): those are created (0700) first so they are always bound, and
- * then covered by an empty tmpfs so the command cannot read the key (#4132).
+ * The folders above each data root and private file are mounted on themselves, writable inside as
+ * before: a mount cannot be renamed, so a command cannot take the data away with a folder above it
+ * (8gi-ops#499), or a private file out from under its cover (#206). A root is a mount too.
+ *
+ * Each data root read-only, then what was in it writable again. A path that does not exist cannot
+ * be bound, so the folder it would appear in is what holds: hooks.yaml, extensions/ or any other
+ * protected name can be neither created nor moved into place, and no empty stand-in is made that a
+ * loader could take for a real file. A missing root is made first (an empty folder, 0700).
+ *
+ * Not opened again: the protected paths, links (what they lead to outside the root is not under
+ * this bind), and a half-written `.tmp` file, which 8gent may be about to rename onto a protected
+ * name. bind-try: an entry 8gent removes before bwrap starts must not fail the command.
  */
-export function buildBwrapArgs(p: ProtectedPaths = protectedRunCommandPaths()): string[] {
-	for (const d of p.dirs.filter(isReadDenied)) {
+function rootBinds(p: ProtectedPaths, elsewhere: readonly string[]): string[] {
+	const guarded = new Set([...p.files, ...p.dirs]);
+	const roots = [...new Set((p.dataRoots ?? []).map(realpathLoose))].filter((r) => r !== "/");
+	const args: string[] = [];
+	let room = ROOT_BINDS_MAX_CHARS;
+	const kept = [...(p.heldFiles ?? []), ...elsewhere].map(realpathLoose);
+	const pinned = [...new Set([...kept, ...roots].flatMap(foldersAbove))]
+		.filter((d) => !roots.includes(d) && movable(d))
+		.sort((a, b) => a.length - b.length);
+	const rootOf = (d: string) =>
+		roots.filter((r) => d.startsWith(`${r}${path.sep}`)).sort((a, b) => b.length - a.length)[0];
+	// Each after the root it is in and before the roots below it, which must cover it.
+	const pin = (root?: string) => {
+		for (const d of pinned) if (rootOf(d) === root) args.push("--dev-bind", d, d);
+	};
+	pin();
+	// Outer first, so a data root inside another one is made read-only after it was opened again.
+	for (const root of roots.sort((a, b) => a.length - b.length)) {
+		let entries: fs.Dirent[] = [];
+		try {
+			fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+			entries = fs.readdirSync(root, { withFileTypes: true });
+		} catch {}
+		if (!fs.existsSync(root)) continue;
+		args.push("--ro-bind", root, root);
+		// Folders first: past the limit the rest stays read-only.
+		for (const e of [
+			...entries.filter((e) => e.isDirectory()),
+			...entries.filter((e) => e.isFile() && !e.name.includes(".tmp")),
+		]) {
+			const at = path.join(root, e.name);
+			if (guarded.has(at)) continue;
+			room -= 2 * at.length + 24;
+			if (room < 0) break;
+			args.push("--bind-try", at, at);
+		}
+		pin(root);
+	}
+	return args;
+}
+
+/**
+ * bwrap argv that keeps the whole filesystem as it is, makes the data roots
+ * read-only (rootBinds) and re-mounts each protected path that exists read-only.
+ * A protected folder outside every root (a moved EIGHT_ME_DIR) is made first,
+ * so it is always bound. The read-denied dirs (keys/) are created (0700) too and
+ * then covered by an empty tmpfs so the command cannot read the key (#4132).
+ *
+ * The running program, its launcher and package are bound too (#82).
+ * The terminal sessions' folder is made and covered the same way: a read-only bind does not
+ * stop a connection to the socket in it, and a folder that is not there cannot be connected to.
+ * The person's own tmux and screen folders (#181) are covered too. Only tmux's is made first: its
+ * parent is always there, while a screen folder made by us could lock out other users' screens.
+ * A saved-chat file (runs.jsonl, #159) is created empty (0600) and covered by /dev/null:
+ * a tmpfs mounts only on a folder, and a folder of that name would break its writer.
+ */
+export function buildBwrapArgs(
+	p: ProtectedPaths = commandBoundaryPaths(),
+	/** False only on a host that gives bwrap a mount namespace but not a PID one. */
+	pidNamespace = true,
+): string[] {
+	const covered = [...new Set([...neverReadDirs(p), ...termDataDirs(p)])];
+	for (const d of covered) {
 		try {
 			fs.mkdirSync(d, { recursive: true, mode: 0o700 });
 		} catch {}
 	}
-	const args = ["--dev-bind", "/", "/"];
-	for (const target of [...p.files, ...p.dirs]) {
+	for (const d of p.sessionDirs ?? []) {
+		try {
+			if (path.basename(d).startsWith("tmux-")) fs.mkdirSync(d, { mode: 0o700 });
+		} catch {}
+		covered.push(d);
+	}
+	const elsewhere = p.dirs.filter(
+		(d) =>
+			!(p.sessionDirs ?? []).includes(d) &&
+			!(p.dataRoots ?? []).some((r) => d.startsWith(`${r}${path.sep}`)),
+	);
+	if (p.dataRoots) {
+		for (const d of elsewhere) {
+			try {
+				fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+			} catch {}
+		}
+	}
+	// Before the binds are listed: a chat file is made on the disk, not inside the read-only root.
+	for (const f of p.savedChatFiles ?? []) {
+		try {
+			fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+			fs.writeFileSync(f, "", { flag: "wx", mode: 0o600 });
+		} catch {}
+	}
+	// Its own PID namespace and a fresh /proc (8SO on PR 71, #72): without them a command
+	// running as the daemon's user opens /proc/<daemon pid>/root/<data>/keys/ and reads
+	// past the tmpfs below, and a setsid double fork outlives the command. With them,
+	// no outside process is visible, and every process the command started dies when
+	// it exits (the namespace's init goes, the kernel ends the rest).
+	// --die-with-parent is what makes the init go (#120): bwrap's init holds the command's
+	// stdout and stderr and waits for every child, so without it `x >/dev/null 2>&1 &`
+	// kept run_command blocked until x ended or the timeout fired.
+	const args = pidNamespace
+		? ["--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc"]
+		: ["--dev-bind", "/", "/"];
+	args.push(...rootBinds(p, elsewhere));
+	// By real path: bwrap cannot mount on a link. A data root that is a link itself never gets
+	// here (linkedDataFolder); a protected file or folder inside one can be a link, and so can a
+	// program 8gent starts.
+	const real = (paths: string[]) => new Set(paths.map(realpathLoose));
+	const programs = [...(p.runtime?.files ?? []), ...(p.runtime?.dirs ?? [])];
+	for (const target of real([...p.files, ...p.dirs, ...programs])) {
 		if (fs.existsSync(target)) args.push("--ro-bind", target, target);
 	}
-	for (const d of p.dirs.filter(isReadDenied)) {
+	for (const d of real(covered)) {
 		if (fs.existsSync(d)) args.push("--tmpfs", d);
+	}
+	// Servers outside the sandbox (#199): their folders empty, their sockets /dev/null. Only what
+	// exists can be mounted on; the ssh key socket the person passed is put back after.
+	const hides = p.routeHides ?? { dirs: [], files: [] };
+	for (const d of new Set(hides.dirs.filter((x) => fs.existsSync(x)).map(realpathLoose)))
+		args.push("--tmpfs", d);
+	for (const f of new Set(hides.files.filter((x) => fs.existsSync(x)).map(realpathLoose)))
+		args.push("--ro-bind", "/dev/null", f);
+	for (const s of new Set((p.keepSockets ?? []).filter((x) => fs.existsSync(x)).map(realpathLoose)))
+		args.push("--bind", s, s);
+	// After the binds above, so this mount is the one the command sees.
+	for (const f of real(p.savedChatFiles ?? [])) {
+		if (fs.existsSync(f) && fs.statSync(f).isFile()) args.push("--ro-bind", "/dev/null", f);
 	}
 	return args;
 }
@@ -955,18 +1338,58 @@ function findBwrap(): string | undefined {
 }
 
 export type RunCommandSandbox =
-	| { applied: true; mechanism: "seatbelt" | "bwrap" }
+	/**
+	 * `withoutPidNamespace`: bwrap applies, but this host refuses it a PID namespace, so
+	 * commands run with the mount-only args (the protected paths still hold; /proc of
+	 * the daemon and survivors of a command do not). Vessel work refuses such a host.
+	 */
+	| { applied: true; mechanism: "seatbelt" | "bwrap"; withoutPidNamespace?: true }
 	| { applied: false; reason: string; required: boolean };
 
-/** Which OS boundary run_command gets on this host, and why not when none. */
+/**
+ * bwrap on this host, from a probe of argument sets (8SO after PR 71): the full args with
+ * a PID namespace and a fresh /proc first; where only a mount namespace is allowed, the
+ * mount-only args, so ordinary commands keep their boundary instead of losing bwrap.
+ */
+export function linuxBwrapStatus(
+	works: (args: string[]) => boolean,
+):
+	| { applied: true; mechanism: "bwrap"; withoutPidNamespace?: true }
+	| { applied: false; reason: string } {
+	if (works(buildBwrapArgs({ roots: [], files: [], dirs: [] }, true)))
+		return { applied: true, mechanism: "bwrap" };
+	if (works(buildBwrapArgs({ roots: [], files: [], dirs: [] }, false)))
+		return { applied: true, mechanism: "bwrap", withoutPidNamespace: true };
+	return { applied: false, reason: "bwrap cannot create a namespace here" };
+}
+
+/** The bwrap args for a status: the mount-only set where the host has no PID namespace for bwrap. */
+export function bwrapArgsForStatus(
+	status: { withoutPidNamespace?: true },
+	p: ProtectedPaths = commandBoundaryPaths(),
+): string[] {
+	return buildBwrapArgs(p, status.withoutPidNamespace !== true);
+}
+
+const LINKED_FOLDER =
+	" is a link, so a command could replace it and plant files that 8gent loads at its next start; make it a real folder (remove the link and move the folder it leads to into its place)";
+
+/**
+ * Which OS boundary run_command gets on this host, and why not when none. `required`: no command
+ * may run without it, because EIGHT_SEATBELT=require says so or because a data folder is a link.
+ */
 export function runCommandSandboxStatus(): RunCommandSandbox {
 	const status = sandboxStatusInner();
-	if (status.applied) return status;
-	return { ...status, required: securityEnv.values.EIGHT_SEATBELT === "require" };
+	if (status.applied) {
+		const link = status.mechanism === "bwrap" ? linkedDataFolder() : undefined;
+		if (link) return { applied: false, reason: `${link}${LINKED_FOLDER}`, required: true };
+		return status;
+	}
+	return { ...status, required: securityEnvSnapshot().values.EIGHT_SEATBELT === "require" };
 }
 
 function sandboxStatusInner(): RunCommandSandbox | { applied: false; reason: string } {
-	if (securityEnv.values.EIGHT_SEATBELT === "0")
+	if (securityEnvSnapshot().values.EIGHT_SEATBELT === "0")
 		return { applied: false, reason: "EIGHT_SEATBELT=0" };
 	if (process.platform === "darwin") {
 		if (!fs.existsSync(SANDBOX_EXEC)) return { applied: false, reason: "sandbox-exec missing" };
@@ -980,9 +1403,7 @@ function sandboxStatusInner(): RunCommandSandbox | { applied: false; reason: str
 	if (process.platform === "linux") {
 		const bwrap = findBwrap();
 		if (!bwrap) return { applied: false, reason: "bwrap not installed" };
-		if (!probe(bwrap, ["--dev-bind", "/", "/", "/bin/true"]))
-			return { applied: false, reason: "bwrap cannot create a namespace here" };
-		return { applied: true, mechanism: "bwrap" };
+		return linuxBwrapStatus((args) => probe(bwrap, [...args, "/bin/true"]));
 	}
 	return { applied: false, reason: `no OS sandbox on ${process.platform}` };
 }
@@ -1003,10 +1424,8 @@ export function onRunCommandUnsandboxed(listener: UnsandboxedListener): () => vo
 
 function auditPath(): string {
 	const roots = protectedDataRoots();
-	const root =
-		securityEnv.values.EIGHT_DATA_DIR && path.isAbsolute(securityEnv.values.EIGHT_DATA_DIR)
-			? securityEnv.values.EIGHT_DATA_DIR
-			: (roots[0] as string);
+	const dataDir = securityEnvSnapshot().values.EIGHT_DATA_DIR;
+	const root = dataDir && path.isAbsolute(dataDir) ? dataDir : (roots[0] as string);
 	return path.join(root, "audit", "run-command-sandbox.jsonl");
 }
 
@@ -1016,8 +1435,8 @@ function reportUnsandboxed(
 ): void {
 	if (!warned) {
 		warned = true;
-		const ignored = securityEnv.ignored.length
-			? ` (ignored from .env: ${securityEnv.ignored.join(", ")})`
+		const ignored = securityEnvSnapshot().ignored.length
+			? ` (ignored from .env: ${securityEnvSnapshot().ignored.join(", ")})`
 			: "";
 		process.stderr.write(
 			`[8gent] WARNING: run_command is NOT OS-sandboxed: ${status.reason}${ignored}. ` +
@@ -1051,6 +1470,7 @@ export function sandboxFooterReason(reason: string): string {
 		[/bwrap cannot/, "no namespaces"],
 		[/^no OS sandbox on /, "unsupported OS"],
 		[/^OS read rule off/, "no read rule"],
+		[/ is a link, /, "linked folder"],
 	];
 	for (const [re, code] of CODES) if (re.test(reason)) return code;
 	const short = reason.split(" (")[0]?.trim() || reason;
@@ -1059,11 +1479,14 @@ export function sandboxFooterReason(reason: string): string {
 
 /**
  * Callers check this before spawning: a refusal message when
- * EIGHT_SEATBELT=require and no OS boundary can be applied, else undefined.
+ * EIGHT_SEATBELT=require and no OS boundary can be applied, or when a data folder is a link on
+ * Linux, else undefined.
  */
 export function runCommandSandboxRefusal(): string | undefined {
 	const status = runCommandSandboxStatus();
 	if (status.applied || !status.required) return undefined;
+	if (status.reason.endsWith(LINKED_FOLDER))
+		return `[PERMISSION DENIED] Not run: ${status.reason}.`;
 	return `[PERMISSION DENIED] EIGHT_SEATBELT=require and run_command cannot be OS-sandboxed here: ${status.reason}`;
 }
 
@@ -1091,7 +1514,12 @@ function ensureSigningKey(): void {
  * command is returned unchanged and reported (stderr once, audit line,
  * listeners), or, under EIGHT_SEATBELT=require, refused with a throw.
  */
-export function wrapRunCommand(command: string, read?: OsReadSpec): string {
+export function wrapRunCommand(
+	command: string,
+	read?: OsReadSpec,
+	/** Where the command runs: its own unix sockets there may be connected to on macOS (#199). */
+	where: { cwd?: string; project?: string } = {},
+): string {
 	ensureSigningKey();
 	// EIGHT_OS_READ_BOUNDARY=1 and the rule cannot be applied: never run (callers return the
 	// same message as the tool result first; this backstop covers background_start).
@@ -1107,17 +1535,22 @@ export function wrapRunCommand(command: string, read?: OsReadSpec): string {
 		if (readOnly) return [...readOnly, landlockShell(), "-c", command].map(shellQuote).join(" ");
 		return command;
 	}
+	// The one-line reasons for the closed routes (#199), in front of the command on its own line.
+	const line = `${refusalPrelude()}\n${command}`;
 	if (status.mechanism === "seatbelt") {
+		const p: ProtectedPaths = {
+			...commandBoundaryPaths(),
+			...macSockets([read?.root, where.project, where.cwd ?? process.cwd()]),
+			keepSockets: keptSockets(false),
+		};
 		// The OS read boundary (#4890): only when the person turned it on and the caller said where.
-		const profile = buildRunCommandProfile(
-			protectedRunCommandPaths(),
-			read && osReadBoundaryOn() ? read : undefined,
-		);
-		return `${SANDBOX_EXEC} -p ${shellQuote(profile)} /bin/sh -c ${shellQuote(command)}`;
+		const profile = buildRunCommandProfile(p, read && osReadBoundaryOn() ? read : undefined);
+		return `${SANDBOX_EXEC} -p ${shellQuote(profile)} /bin/sh -c ${shellQuote(line)}`;
 	}
 	const bwrap = findBwrap() as string;
 	const readRule = linuxReadPrefix(read) ?? [];
-	return [bwrap, ...buildBwrapArgs(), ...readRule, "/bin/sh", "-c", command]
+	const p = { ...commandBoundaryPaths(), keepSockets: keptSockets(false) };
+	return [bwrap, ...bwrapArgsForStatus(status, p), ...readRule, "/bin/sh", "-c", line]
 		.map(shellQuote)
 		.join(" ");
 }
@@ -1138,7 +1571,11 @@ export function wrapRunCommandArgv(bin: string, args: readonly string[]): string
 		reportUnsandboxed(status, [bin, ...args].join(" "));
 		return [bin, ...args];
 	}
-	if (status.mechanism === "seatbelt")
-		return [SANDBOX_EXEC, "-p", buildRunCommandProfile(), bin, ...args];
-	return [findBwrap() as string, ...buildBwrapArgs(), bin, ...args];
+	// The git tools keep the ssh key socket (#199): they pass SSH_AUTH_SOCK on purpose.
+	const p: ProtectedPaths = { ...commandBoundaryPaths(), keepSockets: keptSockets(true) };
+	if (status.mechanism === "seatbelt") {
+		const profile = buildRunCommandProfile({ ...p, ...macSockets([process.cwd()]) });
+		return [SANDBOX_EXEC, "-p", profile, bin, ...args];
+	}
+	return [findBwrap() as string, ...bwrapArgsForStatus(status, p), bin, ...args];
 }

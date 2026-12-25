@@ -14,6 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { isWithheld } from "../permissions/held-files";
 
 /** File names to search for, in priority order (first match per directory wins) */
 const INSTRUCTION_FILES = ["AGENTS.md", "8GENT.md", "CLAUDE.md"] as const;
@@ -62,7 +63,8 @@ function findStandingRules(): string | null {
 function findInstructionFile(dir: string): string | null {
 	for (const filename of INSTRUCTION_FILES) {
 		const filePath = join(dir, filename);
-		if (existsSync(filePath)) {
+		// A held chat may have written it (#206), and this text goes to every chat unasked.
+		if (existsSync(filePath) && !isWithheld(filePath)) {
 			try {
 				return readFileSync(filePath, "utf-8");
 			} catch {

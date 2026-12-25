@@ -185,6 +185,42 @@ describe("MessageList with a tool trail at 80 columns", () => {
 		expect(live).not.toContain("No reply.");
 	});
 
+	test("a turn whose answer arrives after its calls never says No reply", () => {
+		// A step that only called tools ends as a wordless assistant message carrying the
+		// trail; the reply is the next assistant message in the same turn. The chip sat
+		// above the answer it contradicted.
+		const answered: Message[] = [
+			...pilotTurn.slice(0, 5),
+			{ id: "a-calls", role: "assistant", content: "", timestamp: at },
+			{
+				id: "s-answer",
+				role: "assistant",
+				content: "Done. The outline is written to deck/outline.md.",
+				timestamp: at,
+			},
+		];
+		const props = {
+			animateTyping: false,
+			showAnimations: false,
+			scrollEnabled: false,
+			contentWidth: 72,
+			rowBudget: 40,
+			turnRunning: false,
+		};
+		const out = render80(<MessageList messages={answered} {...props} />);
+		expect(out).toContain("✓ Wrote  deck/outline.md");
+		expect(out).toContain("The outline is written");
+		expect(out).not.toContain("No reply.");
+		// A user message ends the turn: wordless calls before it still say so.
+		const ended: Message[] = [
+			...pilotTurn.slice(0, 5),
+			{ id: "a-calls", role: "assistant", content: "", timestamp: at },
+			{ id: "u2", role: "user", content: "again", timestamp: at },
+			{ id: "a2", role: "assistant", content: "Sure, here.", timestamp: at },
+		];
+		expect(render80(<MessageList messages={ended} {...props} />)).toContain("No reply.");
+	});
+
 	test("a queued follow-up under a running turn does not make its calls read No reply (#4756)", () => {
 		// A contributor's phone: the turn was mid-flight (step 9, 18 tools) when his second
 		// message queued after the trail. The trail settled to a reply-less item.

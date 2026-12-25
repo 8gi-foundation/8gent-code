@@ -166,7 +166,7 @@ describe("IssueBlameGate", () => {
 });
 
 describe("ToolExecutor paths (#4320)", () => {
-	test("run_command: two-file body held, never reaches gh; trimmed body is not held and meets the permission layer", async () => {
+	test("run_command: two-file body held, never reaches gh; trimmed body is not held and meets the send question", async () => {
 		const { ToolExecutor } = await import("./tools");
 		const d = tmp();
 		fs.mkdirSync(path.join(d, ".tmp"));
@@ -185,11 +185,11 @@ describe("ToolExecutor paths (#4320)", () => {
 			expect(fs.existsSync(calls)).toBe(false);
 			fs.writeFileSync(path.join(d, ".tmp/b.md"), TRIMMED);
 			const sent = (await ex.execute("run_command", { command: cmd })) as string;
-			// Past the gate it meets policy: denied with no terminal, or run when an earlier
-			// test in this process switched on headless approval. Either way it is not held.
+			// Past the gate it is a send: with nobody here to say yes it is refused and gh never runs.
 			expect(sent).not.toStartWith("[HOLD]");
-			const ran = fs.existsSync(calls) && fs.readFileSync(calls, "utf8").includes("issue create");
-			expect(ran || sent.startsWith("[PERMISSION DENIED]")).toBe(true);
+			expect(sent).toStartWith("[BLOCKED]");
+			expect(sent).toContain("Not done: opening an issue. Nobody is here to say yes.");
+			expect(fs.existsSync(calls)).toBe(false);
 		} finally {
 			process.env.PATH = oldPath;
 		}

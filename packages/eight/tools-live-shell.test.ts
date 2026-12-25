@@ -4,9 +4,10 @@
  * empty again once the command is done.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runCommandSandboxStatus } from "../permissions/run-command-sandbox";
 import { killLiveShells, liveShellCount } from "./live-shells";
 import { ToolExecutor } from "./tools";
 
@@ -63,9 +64,31 @@ describe("run_command and the live shell registry", () => {
 		expect(await registryEmpties()).toBe(0);
 	});
 
-	test("a backgrounded command with redirected output stays registered after run_command returns, and quit ends it", async () => {
+	/**
+	 * Where run_command runs under bwrap with its own PID namespace (Linux with bubblewrap), every
+	 * process a command started ends with it (8SO on #71, #72), so there is nothing left to
+	 * register or quit. The child must not hold run_command open either: before #120, bwrap's
+	 * init kept the command's output open until the child ended, and this waited out the timeout.
+	 */
+	test("a backgrounded command with redirected output: registered until quit, or under bwrap's PID namespace ended with the command (#72, #120)", async () => {
+		const s = runCommandSandboxStatus();
+		if (s.applied && s.mechanism === "bwrap" && s.withoutPidNamespace !== true) {
+			const mark = join(ws, "still-running");
+			const started = Date.now();
+			const out = await executor.runCommand(
+				`sh -c '(sleep 1; echo up > "${mark}") >/dev/null 2>&1 & echo started'`,
+				30,
+			);
+			expect(String(out)).toContain("started");
+			expect(String(out)).not.toContain("TIMEOUT");
+			expect(Date.now() - started).toBeLessThan(10_000);
+			await new Promise((r) => setTimeout(r, 1500));
+			expect(existsSync(mark)).toBe(false);
+			expect(await registryEmpties()).toBe(0);
+			return;
+		}
 		const pidFile = join(ws, "bg.pid");
-		await executor.runCommand(`sh -c 'sleep 64 >/dev/null 2>&1 & echo $! > ${pidFile}'`, 30);
+		await executor.runCommand(`sh -c 'sleep 64 >/dev/null 2>&1 & echo $! > "${pidFile}"'`, 30);
 		const bg = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
 		expect(bg).toBeGreaterThan(1);
 		const alive = () => {

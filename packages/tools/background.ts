@@ -6,11 +6,11 @@
 
 import type { ChildProcess } from "node:child_process";
 import * as path from "node:path";
+import { newModelId } from "../core/model-id";
 import { killProcessTree, spawnShell } from "../core/shell";
-import { buildChildEnv } from "../eight/harness/child-env";
-import { toolShellEnv } from "../permissions/nested-guard";
-import { osReadSpec } from "../permissions/read-boundary";
-import { wrapRunCommand } from "../permissions/run-command-sandbox";
+import { judgedShellEnv } from "../eight/harness/child-env";
+import { preSpawnRefusal } from "../permissions/pre-spawn-backstops";
+import { sandboxedCommand } from "../permissions/sandboxed-command";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
 
 // ============================================
@@ -57,7 +57,6 @@ export interface TaskOutput {
 
 export class BackgroundTaskManager {
 	private tasks: Map<string, BackgroundTask> = new Map();
-	private taskCounter = 0;
 	private maxOutputSize: number = 1024 * 1024; // 1MB per task
 
 	constructor(private defaultWorkingDirectory: string = process.cwd()) {}
@@ -66,7 +65,7 @@ export class BackgroundTaskManager {
 	 * Generate a unique task ID
 	 */
 	private generateTaskId(): string {
-		return `task_${Date.now()}_${++this.taskCounter}`;
+		return newModelId("task_");
 	}
 
 	/**
@@ -76,7 +75,6 @@ export class BackgroundTaskManager {
 		command: string,
 		options: {
 			workingDirectory?: string;
-			env?: Record<string, string>;
 			timeout?: number;
 			/** A person said yes on a card for this command: the OS read rule opens what it named (#4890). */
 			approved?: boolean;
@@ -85,6 +83,12 @@ export class BackgroundTaskManager {
 		// Same sanitizer as run_command: a background task is a shell command too (#3763).
 		const validation = sanitizeShellCommand(command);
 		if (!validation.safe) throw new Error(`[BLOCKED] ${validation.reason}`);
+		// The backstops run_command has: a task may not start another 8gent (#148).
+		const backstop = preSpawnRefusal(
+			command,
+			options.workingDirectory || this.defaultWorkingDirectory,
+		);
+		if (backstop) throw new Error(backstop);
 		const id = this.generateTaskId();
 		const workingDirectory = options.workingDirectory || this.defaultWorkingDirectory;
 
@@ -104,13 +108,12 @@ export class BackgroundTaskManager {
 		// Spawn the process under the run_command OS boundary (#4009, #3612). Throws under
 		// EIGHT_SEATBELT=require when no boundary applies; callers report the error.
 		// The kernel read boundary (#4890, EIGHT_OS_READ_BOUNDARY=1): rooted where the task runs.
-		const readScope = osReadSpec(command, { cwd: workingDirectory, approved: options.approved });
-		const proc = spawnShell(wrapRunCommand(command, readScope), {
+		const boxed = sandboxedCommand(command, { cwd: workingDirectory, approved: options.approved });
+		if (boxed.refusal !== undefined) throw new Error(boxed.refusal);
+		const proc = spawnShell(boxed.command, {
 			cwd: workingDirectory,
-			env: toolShellEnv({
-				...(buildChildEnv() as NodeJS.ProcessEnv),
-				...options.env,
-			}),
+			// The environment its command was judged against (judgedShellEnv), so `$VAR` agrees.
+			env: judgedShellEnv(),
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 

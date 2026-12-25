@@ -42,6 +42,7 @@ function make(transcript = "", judgeModel: ((p: string) => Promise<string>) | nu
 		authorizedUserIds: [String(JAMES)],
 		operatorUserIds: [String(JAMES)],
 		env: {},
+		staysHere: async () => true,
 		judgeModel,
 		flowController: createFlowModeController(),
 	}) as any;

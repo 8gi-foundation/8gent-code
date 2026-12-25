@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
-import { classifyAction } from "../permissions/action-tiers.js";
+import { type TieredAction, classifyAction } from "../permissions/action-tiers.js";
 import {
 	DEFAULT_NEVER,
 	type Packet,
@@ -307,7 +307,7 @@ export async function runPass(io: PreparedIO, opts: PassOptions = {}): Promise<P
 			never: DEFAULT_NEVER,
 			on_block: "stop, write what is missing to blocked/, send nothing",
 		};
-		const action = d.diff
+		const action: TieredAction = d.diff
 			? { kind: "apply_diff_worktree", target: io.workspace, payload: d.diff, command: "" }
 			: { kind: "accept_draft", target: "prepared", payload: d.draft };
 		if (d.diff && !base) {

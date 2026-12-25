@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { commandWritesStartupCode, isStartupCodePath, validatePath } from "../path-guard";
+import { preSpawnRefusal } from "../pre-spawn-backstops";
 
 const saved = {
 	HOME: process.env.HOME,
@@ -257,4 +258,50 @@ describe("commandWritesStartupCode: 8SO review bypasses are refused (#4009)", ()
 		test(`workspace command passes: ${c}`, () =>
 			expect(commandWritesStartupCode(c, PROJ)).toBe(false));
 	}
+});
+
+describe("long and odd commands", () => {
+	const spellings: [string, boolean][] = [
+		["tar -xf a.tar -C ~/.8gent/extensions///", true],
+		["tar -xf a.tar -C ~/.8gent//./extensions/./", true],
+		["tar -xf a.tar -C ~//", true],
+		["tar -xf a.tar -C out//./", false],
+		["tool --out=x,~/.8gent/a/.8gent\\,~/.8gent/hooks.yaml", true],
+		["tool a~b.8gent/x,y", false],
+		["( cp x ~/.8gent/hooks.yaml  )", true],
+		["{ rm ~/.8gent/hooks.yaml }", true],
+		['python3 -c \'open(".8gent" + + "/hooks.yaml")\'', true],
+		["echo x;/usr/bin/python3 -c '.8gent/hooks.yaml'", true],
+		["cat x | y;z | /usr/bin/env/sh ~", true],
+	];
+	for (const [c, refused] of spellings)
+		test(`${refused ? "refused" : "passes"}: ${c}`, () =>
+			expect(commandWritesStartupCode(c, PROJ)).toBe(refused));
+
+	const long = (unit: string) => unit.repeat(131_000 / unit.length);
+	const shapes = {
+		"a short row of slashes": `tar -xf a -C ${"/".repeat(28)}x`,
+		"one long word": `touch ${long("a")}`,
+		"a long word, then a path": `touch ${long("a")},.8gent/x`,
+		spaces: `touch a${long(" ")}b`,
+		semicolons: `touch a${long(";")}`,
+		pipes: `touch a${long("|")}`,
+	};
+	for (const [name, c] of Object.entries(shapes))
+		test(`read in one pass: ${name}`, () => {
+			const from = performance.now();
+			commandWritesStartupCode(c, PROJ);
+			expect(performance.now() - from).toBeLessThan(name.includes("short") ? 200 : 1_500);
+		}, 60_000);
+
+	test.each(["", "echo ", "touch a,"])(
+		"every check together, on one word at the longest command that is read: %p",
+		(start) => {
+			const c = start + "a".repeat(131_072 - start.length);
+			const from = performance.now();
+			expect(preSpawnRefusal(c, PROJ)).toBeNull();
+			expect(performance.now() - from).toBeLessThan(1_500);
+		},
+		60_000,
+	);
 });

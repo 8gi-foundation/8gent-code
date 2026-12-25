@@ -7,6 +7,7 @@
 import { execFileSync, execSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { systemProgram } from "../../../core/system-program";
 import { sanitizeShellCommand } from "../../../permissions/shell-sanitizer";
 import type { ExecutionContext } from "../../../types";
 import { registerTool } from "../../registry/register";
@@ -237,7 +238,10 @@ registerTool(
 		}
 
 		try {
-			const output = execFileSync("ps", ["aux"], { encoding: "utf-8", timeout: 5000 });
+			const output = execFileSync(systemProgram("ps"), ["aux"], {
+				encoding: "utf-8",
+				timeout: 5000,
+			});
 			// Filtered here, not by a shell pipeline: the filter is text, never a command.
 			const needle = filter?.toLowerCase();
 			const lines = output

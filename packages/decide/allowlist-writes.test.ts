@@ -51,6 +51,10 @@ describe("redirect targets (#3306)", () => {
 	});
 });
 
+// POSIX only: it asserts a POSIX path escape.
+
+// POSIX only: it asserts a POSIX path escape.
+
 describe("writing flags, attached and abbreviated (#3306)", () => {
 	test("each form is refused", () => {
 		for (const c of [
@@ -77,6 +81,11 @@ describe("writing flags, attached and abbreviated (#3306)", () => {
 			"date --se 2026-01-01",
 			"rg --pre=cat x",
 			"rg --pre-glob '*.gz' x",
+			"rg --hostname-bin=./x --hyperlink-format=default y",
+			"rg --hostname-bin ./x y",
+			"sort --compress-program=./x in.txt",
+			"sort --compress-program ./x in.txt",
+			"sort --comp=./x in.txt",
 		])
 			expect({ c, pass: passes(c) }).toEqual({ c, pass: false });
 	});

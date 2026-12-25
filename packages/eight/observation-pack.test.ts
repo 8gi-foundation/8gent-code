@@ -105,7 +105,7 @@ describe("ObservationPacker", () => {
 		const packer = new ObservationPacker(store, { window: 0 });
 		const log = bigLog("B");
 		const stub = packer.pack([result(log)])[0].content;
-		const handle = /handle ([0-9a-f-]{36})/.exec(stub)?.[1] ?? "";
+		const handle = /handle ([0-9a-f]{24})\b/.exec(stub)?.[1] ?? "";
 		expect(handle).not.toBe("");
 		expect(store.read(handle)).toBe(log);
 		expect(Buffer.from(store.read(handle), "utf8").equals(Buffer.from(log, "utf8"))).toBe(true);
@@ -254,7 +254,7 @@ describe("Agent text-tool path with EIGHT_OBSERVATION_PACK", () => {
 				const n = bodies.length;
 				if (n === 1) return toolCall("read_file", { path: join(repo, "big.txt") });
 				if (n === 2 || n === 3) return toolCall("list_files", { path: repo });
-				const handle = /handle ([0-9a-f-]{36})/.exec(text(body))?.[1];
+				const handle = /handle ([0-9a-f]{24})\b/.exec(text(body))?.[1];
 				if (n === 4 && handle) return toolCall("read_output", { handle, offset: 0, limit: 8000 });
 				return reply("DONE: read the log.");
 			},
@@ -296,7 +296,8 @@ describe("Agent text-tool path with EIGHT_OBSERVATION_PACK", () => {
 		expect(r4).toContain("Earlier tool output packed");
 		expect(r4.length).toBeLessThan(text(bodies[2]).length);
 		// read_output's result carries the first 8000 chars of the saved output, exactly.
-		const handle = /handle ([0-9a-f-]{36})/.exec(r4)?.[1] ?? "";
+		const handle = /handle ([0-9a-f]{24})\b/.exec(r4)?.[1] ?? "";
+		expect(handle).not.toBe("");
 		const saved =
 			filesUnder(join(home, ".8gent", "sessions")).find((f) => f.endsWith(`${handle}.txt`)) ?? "";
 		expect(saved).not.toBe("");

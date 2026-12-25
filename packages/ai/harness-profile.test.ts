@@ -18,6 +18,13 @@ import { NUDGE_FRACTION, createBudgetDrain } from "./turn-budget";
 const defaults = { maxSteps: 30, maxOutputTokens: 4096 };
 
 describe("resolveHarnessProfile", () => {
+	test("8gent-code and 8gent-lead have room to think and still answer", () => {
+		for (const kind of ["8gent-code", "8gent-lead"]) {
+			const p = resolveHarnessProfile(kind, { maxSteps: 30, maxOutputTokens: 8192 });
+			expect(p).toMatchObject({ source: kind, maxSteps: 30, maxOutputTokens: 16384 });
+		}
+	});
+
 	test("a model with no entry keeps today's defaults exactly", () => {
 		const p = resolveHarnessProfile("some/unknown-model", defaults, {});
 		expect(p).toEqual({

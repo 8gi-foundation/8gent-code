@@ -70,6 +70,8 @@ const deps = (r = release(), runs: (b: string) => boolean = () => true) => ({
 	version: VERSION,
 	pins: PINS,
 	fetchImpl: r.fetchImpl,
+	// These releases carry no signature, whatever key 8gent ships with.
+	signingKey: "",
 	runs,
 });
 

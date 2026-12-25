@@ -16,7 +16,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import * as crypto from "node:crypto";
+import { newModelId } from "../core/model-id";
 
 // ============================================
 // Types
@@ -94,7 +94,7 @@ export interface PatternQuery {
 // ============================================
 
 function generateId(prefix: string): string {
-	return `${prefix}_${crypto.randomBytes(6).toString("hex")}`;
+	return newModelId(`${prefix}_`, 24);
 }
 
 // ============================================

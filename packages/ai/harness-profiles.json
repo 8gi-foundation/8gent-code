@@ -15,5 +15,13 @@
 	"minimax/minimax-m3": {
 		"maxOutputTokens": 16384,
 		"why": "Cloud runs 19 Oct, sigi-dev-arc2-a (runs-cloud 2026-10-19_152316, _153418, _153911): every turn that ended empty was a step with finishReason length at exactly 8192 completion tokens, 8191 of them reasoning in _153418 and _153911, so no text or tool call was left. The #4446 auto-continue re-asked under the same cap and hit it again. 32768 was tried (_154821): the native path is generateText, so one step sends no progress until it ends, and a single reasoning step hit the 300 s idle gap. The slowest cut step ran 8192 tokens in 81 s (about 100 tok/s), so 16384 fits in about 164 s. Steps and nudge stay at defaults."
+	},
+	"8gent-code": {
+		"maxOutputTokens": 16384,
+		"why": "GLM 5.3 on the Hetzner Inference API through our relay (relay/README.md), 24 Dec 2026, l6-todo-due on the native tool path: two steps in a row ended with finish_reason length at exactly 8192 completion tokens, all 8192 of them reasoning, so the turn ended with no edit. One such step took 65 s (about 126 tok/s), so 16384 fits in about 130 s, inside the 300 s idle gap. Steps and nudge stay at defaults."
+	},
+	"8gent-lead": {
+		"maxOutputTokens": 16384,
+		"why": "The same model as 8gent-code with more thinking (high), so the same cut comes sooner. Same evidence."
 	}
 }

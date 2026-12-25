@@ -51,6 +51,8 @@ export interface GenerateOptions {
 	format?: "gif" | "webp" | "png";
 	/** Force cloud path even if local is available */
 	forceCloud?: boolean;
+	/** Asked before the prompt goes to a rented service. The words of a no, or null to go on. */
+	mayLeave?: (what: string, service: string) => Promise<string | null>;
 }
 
 export interface GenerateResult {
@@ -559,6 +561,11 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 
 	// Cloud path: DALL-E generates the sprite sheet from the prompt
 	if (tools.openai) {
+		const refusal = await options.mayLeave?.(
+			`Your description of the picture ("${options.prompt.slice(0, 300)}")`,
+			"api.openai.com (OpenAI image generation)",
+		);
+		if (refusal) return { success: false, reason: refusal, path: "degraded" };
 		console.log("[media-harness] Using cloud fallback (DALL-E)...");
 		return generateCloud(options);
 	}

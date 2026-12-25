@@ -8,7 +8,7 @@
  *    `import.meta.dir + "<rel dir>"`, which is what is resolved here.) Reads
  *    through a variable cannot be seen statically; the stub-model run covers those.
  * 2. startStubModel: a local OpenAI-compatible server. Its first real turn asks
- *    for the deck_theme tool (a tool reached lazily, whose index file was missing
+ *    for one tool, by default deck_theme (a tool reached lazily, whose index file was missing
  *    from the package); every later turn records the tool result and ends. This
  *    lets `8gent run` get past "No Ollama models available" and run a tool.
  */
@@ -60,7 +60,14 @@ export interface StubModel {
 	stop(): void;
 }
 
-export function startStubModel(): StubModel {
+export interface ToolCall {
+	name: string;
+	arguments: Record<string, unknown>;
+}
+
+export function startStubModel(
+	call: ToolCall = { name: "deck_theme", arguments: { action: "list" } },
+): StubModel {
 	const toolResults: string[] = [];
 	let asked = false;
 	const reply = (content: string) =>
@@ -88,11 +95,16 @@ export function startStubModel(): StubModel {
 			if (msgs.length === 1 && String(msgs[0].content) === "ping") return reply("pong");
 			if (!asked) {
 				asked = true;
-				return reply('```tool_call\n{"name": "deck_theme", "arguments": {"action": "list"}}\n```');
+				return reply(`\`\`\`tool_call\n${JSON.stringify(call)}\n\`\`\``);
 			}
 			toolResults.push(String(msgs[msgs.length - 1]?.content ?? ""));
 			return reply("hello from stub");
 		},
 	});
 	return { port: server.port ?? 0, toolResults, stop: () => server.stop(true) };
+}
+
+/** With --skip-build or --bin the run used files that may come from another commit, so it proves nothing about this one. */
+export function provesThisCommit(args: string[]): boolean {
+	return !args.includes("--skip-build") && !args.includes("--bin");
 }

@@ -212,6 +212,15 @@ describe("8gent -p", () => {
 		expect(JSON.stringify(lines)).not.toContain("Try:");
 	}, 60_000);
 
+	test("--lead gives the run helpers of its own; without it there are none", async () => {
+		for (const [args, told] of [[[], false], [["--lead"], true]] as const) {
+			bodies = [];
+			await headless([...args, "--no-session", "split this job in three"]);
+			expect(bodies.length).toBeGreaterThan(0);
+			expect(JSON.stringify(bodies).includes("spawn_agent")).toBe(told);
+		}
+	}, 60_000);
+
 	test("an unreachable model endpoint is result error and exit 1", async () => {
 		const other = mkdtempSync(join(tmpdir(), "headless-down-"));
 		const host = process.env.OLLAMA_HOST;

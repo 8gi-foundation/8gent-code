@@ -50,6 +50,11 @@ class FakeAgent implements TimeTravelAgent {
 		return restored;
 	}
 
+	barred = false;
+	neverReadsSyncedNotes() {
+		return this.barred;
+	}
+
 	adoptTimeTravelFork(sourceSessionId: string, checkpointId: string) {
 		const meta = store.fork(sourceSessionId, checkpointId, this.ttSessionId);
 		const { messages } = store.load(this.ttSessionId, meta.id);
@@ -72,7 +77,9 @@ class FakePool implements TimeTravelPool {
 		return this.agents.has(sessionId);
 	}
 
-	createSession(sessionId: string, channel: string): void {
+	overrides: unknown;
+	createSession(sessionId: string, channel: string, overrides?: { syncedNotes?: boolean }): void {
+		this.overrides = overrides;
 		this.createdChannels.push(channel);
 		this.addSession(sessionId);
 	}
@@ -282,5 +289,21 @@ describe("timetravel:fork", () => {
 		);
 		expect(out.type).toBe("timetravel:forked");
 		expect(pool.createdChannels).toEqual(["delegation"]);
+	});
+
+	it("only an unbarred session, forked by the terminal here, may read synced notes (#148)", () => {
+		const fork = (syncedNotes?: boolean) => {
+			handleTimeTravel(
+				{ type: "timetravel:fork", channel: "tui" },
+				{ pool, activeSessionId: "s_one", channel: "tui", syncedNotes },
+			);
+			return pool.overrides;
+		};
+		const source = seedSession("s_one");
+		expect(fork(true)).toEqual({ syncedNotes: true });
+		expect(fork(false)).toBeUndefined();
+		expect(fork()).toBeUndefined();
+		source.barred = true;
+		expect(fork(true)).toBeUndefined();
 	});
 });

@@ -16,6 +16,7 @@ import { touchesBrowserSecrets } from "../tools/eight-browser";
 import {
 	commandMutatesSessionRecords,
 	commandTouchesAuditFiles,
+	commandWritesFounderMap,
 	commandWritesStartupCode,
 } from "./path-guard";
 import { refusalLead } from "./refusal-lead";
@@ -185,6 +186,10 @@ function backstopRefusal(command: string, cwd: string): string | null {
 	// #4009 (8SO F2): hooks, extensions, prompts and packages run at start; read-only to the shell.
 	if (commandWritesStartupCode(command, cwd))
 		return `[PERMISSION DENIED] Command would change 8gent hooks, extensions, prompts or packages, which agent tools may not do: ${command}`;
+	// 8gi-ops#419 (8SO F1 on #83): the founder's map is the person's; the 8gent only proposes,
+	// into ~/.8gent/me/proposed/ with write_file. The sandbox denies the whole folder as well.
+	if (commandWritesFounderMap(command, cwd))
+		return `[PERMISSION DENIED] Command would change the founder's map (~/.8gent/me), which agent tools may not do; propose a term with write_file under ~/.8gent/me/proposed/ instead: ${command}`;
 	// #4154: not a security check. A slides video is not rendered while its
 	// narration leaves out a slide's point; refused before any approval card.
 	return renderCoverageRefusal(command, cwd);

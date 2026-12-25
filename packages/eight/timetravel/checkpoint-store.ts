@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { couldHaveReadSyncedNotes } from "../../memory/synced-notes-state";
 
 // ---- Public types --------------------------------------------------------
 
@@ -53,12 +54,18 @@ export interface CheckpointMeta {
 	newBlobs: number;
 	label?: string;
 	createdAt: number;
+	/** The history read synced notes (#148). Missing: saved before the flag existed. */
+	readSyncedNotes?: boolean;
+	/** The history goes only to models on this computer (#141). Missing: saved before the flag existed. */
+	staysHere?: boolean;
 }
 
 export interface SaveOptions {
 	reason: CheckpointReason;
 	toolCallCount?: number;
 	label?: string;
+	readSyncedNotes?: boolean;
+	staysHere?: boolean;
 }
 
 export interface RestoredCheckpoint {
@@ -92,6 +99,11 @@ function assertSafeSessionId(sessionId: string): void {
 	if (!/^[A-Za-z0-9._-]+$/.test(sessionId) || sessionId === "." || sessionId === "..") {
 		throw new Error(`TimeTravelStore: unsafe session id "${sessionId}"`);
 	}
+}
+
+/** Did this checkpoint's history read synced notes? One that does not say is judged by its age. */
+export function checkpointReadNotes(meta: CheckpointMeta): boolean {
+	return meta.readSyncedNotes ?? couldHaveReadSyncedNotes(meta.createdAt);
 }
 
 // ---- Store ---------------------------------------------------------------
@@ -131,6 +143,8 @@ export class TimeTravelStore {
 			newBlobs,
 			label: options.label,
 			createdAt: Date.now(),
+			readSyncedNotes: options.readSyncedNotes,
+			staysHere: options.staysHere,
 		};
 		this.appendMeta(meta);
 		return meta;
@@ -214,6 +228,8 @@ export class TimeTravelStore {
 			newBlobs: 0,
 			label: source.label,
 			createdAt: Date.now(),
+			readSyncedNotes: checkpointReadNotes(source),
+			staysHere: source.staysHere,
 		};
 		this.appendMeta(meta);
 		return meta;

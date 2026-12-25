@@ -13,6 +13,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { useEffect, useState } from "react";
+import { GIT_READ_CONFIG, GIT_READ_ENV } from "../../../../packages/core/git-read.js";
 import { keepIfSame } from "../lib/keep-if-same.js";
 
 const execFileAsync = promisify(execFile);
@@ -43,7 +44,10 @@ export type GitRunner = (
 
 const defaultRunner: GitRunner = async (args) => {
 	try {
-		const out = await execFileAsync("git", args, { timeout: 5_000 });
+		const out = await execFileAsync("git", [...GIT_READ_CONFIG, ...args], {
+			timeout: 5_000,
+			env: { ...process.env, ...GIT_READ_ENV },
+		});
 		return { stdout: out.stdout, stderr: out.stderr, code: 0 };
 	} catch (err: any) {
 		return {
@@ -81,7 +85,7 @@ function buildLabel(branch: string, status: GitSyncStatus, ahead: number, behind
  * WORKSPACE rail and the footer can never disagree (audit #10: the header
  * said "⎇ - no repo" while the rail said "branch -").
  *
- * - In a repo: the branch, and a short sync note ("in sync", "3 ahead").
+ * - In a repo: the branch, and a short sync note only when one is due ("3 ahead").
  * - Outside one: no branch, and the one fact "no repo".
  * - Before the first check: nothing at all. An unknown value is not shown.
  */
@@ -103,7 +107,8 @@ export function gitView(r: Pick<GitSyncResult, "status" | "branch" | "ahead" | "
 		case "detached":
 			return { branch: "HEAD", sync: "detached", noRepo: false };
 		case "up-to-date":
-			return { branch: r.branch, sync: "in sync", noRepo: false };
+			// In sync is the quiet default: the branch alone. The note speaks only when a push or pull is due.
+			return { branch: r.branch, sync: "", noRepo: false };
 		case "ahead":
 			return { branch: r.branch, sync: `${r.ahead} ahead`, noRepo: false };
 		case "behind":
@@ -111,7 +116,8 @@ export function gitView(r: Pick<GitSyncResult, "status" | "branch" | "ahead" | "
 		case "diverged":
 			return { branch: r.branch, sync: "diverged", noRepo: false };
 		case "no-upstream":
-			return { branch: r.branch, sync: "no upstream", noRepo: false };
+			// A branch with no remote counterpart is the normal state of work in progress: the header shows the branch alone.
+			return { branch: r.branch, sync: "", noRepo: false };
 	}
 }
 

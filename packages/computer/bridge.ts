@@ -11,8 +11,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { resolveHome } from "../core/home";
+import { newModelId } from "../core/model-id";
 import * as path from "node:path";
-import { getDriver } from "../hands";
+import { type HandsDriver, getDriver } from "../hands";
 import { isDangerousCombo, normalizeKeys } from "./keys";
 import type {
 	ClickOptions,
@@ -67,7 +68,7 @@ function validatePoint(p: Point, label: string): string | null {
  * Take a screenshot of the desktop or a region.
  */
 export function screenshot(opts: ScreenshotOptions = {}): ScreenshotResult {
-	const savePath = opts.path || path.join(os.tmpdir(), `8gent-screenshot-${Date.now()}.png`);
+	const savePath = opts.path || path.join(os.tmpdir(), `${newModelId("8gent-screenshot-")}.png`);
 	const driver = getDriver();
 	const out = driver.screenshot({
 		path: savePath,
@@ -306,4 +307,17 @@ export function clipboardSet(text: string): CommandResult {
 	}
 	const r = getDriver().clipboardSet(text);
 	return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+/** The driver for code that takes a driver object (packages/handeyes): each act keeps the limits above. */
+export function limitedDriver(): HandsDriver {
+	return Object.assign(Object.create(getDriver()) as HandsDriver, {
+		click: (point, button, count) => click({ point, button, count }),
+		type: (text, delay) => typeText({ text, delay }),
+		press: (keys) => press({ keys }),
+		scroll: (direction, amount, point) => scroll({ direction, amount, point }),
+		drag: (from, to, button, duration) => drag({ from, to, button, duration }),
+		hover: (point) => hover(point),
+		clipboardSet: (text) => clipboardSet(text),
+	} satisfies Partial<HandsDriver>);
 }

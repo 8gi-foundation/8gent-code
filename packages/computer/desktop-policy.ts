@@ -58,6 +58,21 @@ export function desktopPolicyContext(
 			// act itself is gated inside handleDesktopAct as click/type/press
 			// with the real point on the card (packages/computer/desktop-act.ts).
 			return { action: "act_resolve" };
+		case "run_computer_task":
+			// As desktop_act: each act inside it is gated on its own.
+			return { action: "act_resolve" };
+		case "handeyes_locate_and_click":
+		case "handeyes_click_and_verify":
+			return { action: "click" };
+		case "handeyes_type_and_confirm":
+			return { action: "type" };
+		case "handeyes_engage_struggle_mode":
+			return { action: "screenshot" }; // it watches the screen and does not act
+		case "eyes_see":
+		case "eyes_find":
+		case "eyes_describe":
+		case "eyes_wait_for":
+			return { action: "screenshot" };
 		default:
 			return { action: tool };
 	}

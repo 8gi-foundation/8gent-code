@@ -8,6 +8,14 @@
  */
 
 import {
+	buildChildEnv,
+	judgedShellEnv,
+	runCommandEnv,
+	withShellEnv,
+} from "../eight/harness/child-env";
+import type { NoteReader } from "../memory/synced-note";
+import { lookNow } from "../permissions/held-files";
+import {
 	type PermissionMode,
 	type PermissionModeHolder,
 	clampChildMode,
@@ -15,13 +23,10 @@ import {
 	createChildHolder,
 	createPermissionHolder,
 	currentPermissionHolder,
-	currentPermissionMode,
 	effectivePermissionMode,
-	guardedSkipsCard,
 	isPermissionMode,
 	planModeRefusal,
 	runWithPermissionHolder,
-	systemOneEnvFor,
 } from "../permissions/permission-mode";
 import { hostedAllowed } from "../providers/failover";
 import { currentProviderPin } from "./provider-pin";
@@ -61,59 +66,6 @@ async function legacyParentMode(): Promise<PermissionMode> {
 	return getPermissionManager().isInfiniteMode() ? "infinite" : "ask";
 }
 
-/**
- * A shell-runtime child runs its task through sh -c, so in a permission mode
- * it passes the same gate run_command does, in the child's (clamped) mode:
- * the permission check, System One (forced on in guarded), then the card
- * unless infinite or a guarded allow covers it. Null: may run.
- */
-async function gateShellChild(
-	command: string,
-	cwd: string,
-	holder: PermissionModeHolder,
-): Promise<string | null> {
-	// The task runs through sh -c: the same sanitizer as run_command, first (#3763).
-	const { sanitizeShellCommand } = await import("../permissions/shell-sanitizer");
-	const validation = sanitizeShellCommand(command);
-	if (!validation.safe) return `[BLOCKED] ${validation.reason}. Command: ${command}`;
-	// Judge git state against the directory the child runs in (#3748).
-	const { withCommandDir } = await import("../permissions/command-policy");
-	return withCommandDir(cwd, () =>
-		runWithPermissionHolder(holder, async () => {
-			const mode = currentPermissionMode();
-			if (mode === "plan") {
-				const refusal = await planModeRefusal("run_command", { command });
-				if (refusal) return refusal;
-			}
-			const { getPermissionManager, isCommandDangerous } = await import("../permissions");
-			const pm = getPermissionManager();
-			const check = pm.checkPermission(command, undefined, undefined, cwd);
-			if (check === "denied")
-				return `[PERMISSION DENIED] Command blocked by security policy: ${command}`;
-			const { systemOneGate } = await import("../permissions/system-one-gate");
-			const systemOne = await systemOneGate(command, systemOneEnvFor(mode), cwd);
-			if (!systemOne.run) return systemOne.message as string;
-			const dangerous = isCommandDangerous(command);
-			if (
-				check === "ask" &&
-				systemOne.humanApproved !== true &&
-				!guardedSkipsCard(mode, systemOne, dangerous)
-			) {
-				const allowed = await pm.requestPermission(
-					"Spawn Shell Agent",
-					dangerous
-						? "This command may modify system files or cause data loss."
-						: "The agent wants to run a shell command as a background agent.",
-					command,
-					{ cwd },
-				);
-				if (!allowed) return `[PERMISSION DENIED] User declined to execute: ${command}`;
-			}
-			return null;
-		}),
-	);
-}
-
 export const CHECK_AGENT_DESCRIPTION =
 	"[SHELL] Pass agentId (from spawn_agent); returns its status (running/completed/failed), the files it changed and whether its task is done. While it runs, waits up to 90s for it or any sibling to finish, so no sleep is needed between checks. If the outcome or respawnNow says an agent ended without doing its task, re-spawn it at once, before checking the others.";
 
@@ -135,6 +87,135 @@ export function checkAgentWaitMs(): number {
 	return Number.isFinite(ms) && ms >= 0 ? ms : 90_000;
 }
 
+/**
+ * The child's permission holder (#3170): it inherits the caller's mode and is
+ * never more permissive; a requested mode is clamped to the caller's. A caller
+ * in plan mode may not start a child at all. No mode bound and none requested:
+ * an 8gent helper gets no holder and answers from the process's own settings, as
+ * its parent does; `bind` gives a program one, so no program starts unjudged.
+ */
+async function childPermission(
+	permissionMode: unknown,
+	bind = false,
+): Promise<{ refusal: string } | { child: PermissionModeHolder | undefined }> {
+	const requested = isPermissionMode(permissionMode) ? permissionMode : undefined;
+	const parent = currentPermissionHolder();
+	if (parent) {
+		if (effectivePermissionMode(parent) === "plan")
+			return { refusal: (await planModeRefusal("spawn_agent", {})) as string };
+		return { child: createChildHolder(parent, requested) };
+	}
+	if (requested || bind)
+		return { child: createPermissionHolder(clampChildMode(await legacyParentMode(), requested)) };
+	return { child: undefined };
+}
+
+/** The hosted CLI runtime's id. */
+export const HOSTED_CLI_RUNTIME = "claude";
+
+/** A process runtime: the hosted CLI or sh -c. */
+export type ProcessChildRuntime = typeof HOSTED_CLI_RUNTIME | "shell";
+
+/** What to start once every check passed, or why nothing may start. */
+export type ProcessChildPlan =
+	| { run: false; refusal: string }
+	| {
+			run: true;
+			runtime: ProcessChildRuntime;
+			task: string;
+			env: Record<string, string>;
+			/** Shell runtime: a person said yes to this command on a card. */
+			approved?: boolean;
+	  };
+
+/**
+ * Every check a process child passes before it is started, and what to start.
+ * spawn_agent and the harness protocol's SpawnerHarness both call this, so
+ * neither can start a process the other would refuse.
+ *
+ * There is no caller-supplied environment: a shell child gets run_command's
+ * allowlisted environment plus its depth, and is judged with exactly that
+ * (judgedShellEnv). Any name a caller could set changes what an allowed
+ * command does (git config, HOME, PATH, shell options), so none is taken.
+ */
+export async function planProcessChild(opts: {
+	runtime: ProcessChildRuntime;
+	task: string;
+	cwd: string;
+	permissionMode?: unknown;
+	/** Who starts it, for policy rules that name one 8gent. */
+	agentId?: string;
+}): Promise<ProcessChildPlan> {
+	const { runtime, task, cwd } = opts;
+	if (runtime !== "shell" && runtime !== HOSTED_CLI_RUNTIME)
+		return { run: false, refusal: `Not started: "${String(runtime)}" is not a process runtime.` };
+	// Recursion cap (#3331): refused before anything is resolved or started.
+	const { agentDepthRefusal, childAgentEnv } = await import("./index");
+	const depthRefusal = agentDepthRefusal();
+	if (depthRefusal) return { run: false, refusal: depthRefusal };
+
+	// The backstops run_command has, before any mode check: another 8gent started here could print
+	// what this session may not read (#148).
+	if (runtime === "shell") {
+		const { preSpawnRefusal } = await import("../permissions/pre-spawn-backstops");
+		const backstop = preSpawnRefusal(task, cwd);
+		if (backstop) return { run: false, refusal: backstop };
+	}
+
+	const perm = await childPermission(opts.permissionMode, true);
+	if ("refusal" in perm) return { run: false, refusal: perm.refusal };
+	const child = perm.child as PermissionModeHolder;
+
+	// The hosted CLI runtime sends the task to a hosted model: opt-in first, whatever the mode (#3710).
+	if (runtime === HOSTED_CLI_RUNTIME) {
+		// Never from a conversation that stays on this computer, whatever the settings (#201).
+		const { currentNotesGate } = await import("./index");
+		const held = currentNotesGate()?.refusal({ provider: "host-cli-primary" });
+		if (held) return { run: false, refusal: held };
+		const hosted = claudeHostedRefusal();
+		if (hosted) return { run: false, refusal: hosted };
+		const refusal = claudeRuntimeRefusal(effectivePermissionMode(child));
+		if (refusal) return { run: false, refusal };
+		// A pinned session never starts a CLI child on another provider (#3762).
+		// "shell" is not a model provider; only the hosted CLI runtime can differ from the pin.
+		const pin = currentProviderPin();
+		if (pin && pin.runtime !== HOSTED_CLI_RUNTIME) {
+			return {
+				run: false,
+				refusal: `Not started: this session is pinned to ${pin.runtime}, so it will not start a claude CLI agent. Use the 8gent runtime to stay on ${pin.runtime}.`,
+			};
+		}
+		// A process child starts at this depth, so an 8gent it runs is capped too.
+		return { run: true, runtime, task, env: childAgentEnv() };
+	}
+
+	// The shell child gets run_command's allowlisted environment (no daemon secrets, #89) plus its
+	// depth. runCommandEnv adds the tool-shell mark, so an 8gent the text check could not see
+	// refuses to start. Its checks and its spawn both read that one environment (judgedShellEnv),
+	// so `$VAR` agrees.
+	const shellEnv = runCommandEnv(process.env, {
+		...buildChildEnv(process.env),
+		...childAgentEnv(),
+	});
+	return withShellEnv(shellEnv, async () => {
+		// runtime "shell" runs the task through sh -c, so it is a shell command, in the child's mode.
+		const { shellStartGate } = await import("../permissions/shell-start-gate");
+		const gate = await runWithPermissionHolder(child, () =>
+			shellStartGate(task, cwd, "Spawn Shell Agent", opts.agentId),
+		);
+		if (gate.refusal !== undefined) return { run: false, refusal: gate.refusal } as const;
+		// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
+		const { isolatedInlinePython } = await import("../permissions/s1-inline-python");
+		return {
+			run: true,
+			runtime,
+			task: isolatedInlinePython(task),
+			env: judgedShellEnv() as Record<string, string>,
+			approved: gate.approved,
+		} as const;
+	});
+}
+
 export async function spawnAgentTool(
 	workingDirectory: string,
 	task: string,
@@ -143,82 +224,55 @@ export async function spawnAgentTool(
 	timeout?: number,
 	allowedPaths?: string[],
 	permissionMode?: unknown,
+	agentId?: string,
 ): Promise<string> {
 	try {
 		// Recursion cap (#3331): refused before anything is resolved or started.
-		const { agentDepthRefusal, currentAgentDepth, AGENT_DEPTH_ENV } = await import("./index");
+		const { agentDepthRefusal } = await import("./index");
 		const depthRefusal = agentDepthRefusal();
 		if (depthRefusal) return depthRefusal;
 
 		const effectiveRuntime = runtime || "8gent";
 
-		// Permission modes (#3170). The child inherits the caller's mode and is
-		// never more permissive: a requested mode is clamped to the caller's.
-		// No mode bound and none requested: exactly today's behaviour.
-		const requested = isPermissionMode(permissionMode) ? permissionMode : undefined;
-		const parent = currentPermissionHolder();
-		let child: PermissionModeHolder | undefined;
-		if (parent) {
-			const parentMode = effectivePermissionMode(parent);
-			if (parentMode === "plan") return (await planModeRefusal("spawn_agent", {})) as string;
-			child = createChildHolder(parent, requested);
-		} else if (requested) {
-			child = createPermissionHolder(clampChildMode(await legacyParentMode(), requested));
-		}
-		// The claude runtime is a hosted model: opt-in first, whatever the mode (#3710).
-		if (effectiveRuntime === "claude") {
-			const hosted = claudeHostedRefusal();
-			if (hosted) return hosted;
-		}
-		if (child && effectiveRuntime === "claude") {
-			const refusal = claudeRuntimeRefusal(effectivePermissionMode(child));
-			if (refusal) return refusal;
-		}
-
-		// A pinned session never starts a CLI child on another provider (#3762).
-		// "shell" is not a model provider; only "claude" can differ from the pin.
-		const pin = currentProviderPin();
-		if (pin && effectiveRuntime === "claude" && pin.runtime !== "claude") {
-			return `Not started: this session is pinned to ${pin.runtime}, so it will not start a claude CLI agent. Use the 8gent runtime to stay on ${pin.runtime}.`;
-		}
-
-		// CLI runtimes: claude and shell
-		if (effectiveRuntime === "claude" || effectiveRuntime === "shell") {
-			// runtime "shell" runs the task through sh -c, so it is a shell command.
-			if (effectiveRuntime === "shell" && child) {
-				const blocked = await gateShellChild(task, workingDirectory, child);
-				if (blocked) return blocked;
-			} else if (effectiveRuntime === "shell") {
-				const { sanitizeShellCommand } = await import("../permissions/shell-sanitizer");
-				const validation = sanitizeShellCommand(task);
-				if (!validation.safe) return `[BLOCKED] ${validation.reason}. Command: ${task}`;
-				const { systemOneGate } = await import("../permissions/system-one-gate");
-				// Judged where it runs, so the read boundary resolves its paths there (#4880).
-				const systemOne = await systemOneGate(task, process.env, workingDirectory);
-				if (!systemOne.run) return systemOne.message as string;
-			}
+		// Every runtime but 8gent goes through the one shared gate, which refuses a string that
+		// is not a process runtime: an unknown runtime fails closed.
+		if (effectiveRuntime !== "8gent") {
+			const plan = await planProcessChild({
+				runtime: effectiveRuntime,
+				task,
+				cwd: workingDirectory,
+				permissionMode,
+				agentId,
+			});
+			if (!plan.run) return plan.refusal;
 			const { spawnCLIAgent } = await import("./index");
-			// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
-			const { isolatedInlinePython } = await import("../permissions/s1-inline-python");
-			const runTask = effectiveRuntime === "shell" ? isolatedInlinePython(task) : task;
-			const agent = spawnCLIAgent(effectiveRuntime, runTask, {
+			await lookNow();
+			const agent = spawnCLIAgent(plan.runtime, plan.task, {
 				workingDirectory: workingDirectory,
 				timeout: timeout || undefined,
-				// A process child starts at this depth, so an 8gent it runs is capped too.
-				env: { [AGENT_DEPTH_ENV]: String(currentAgentDepth() + 1) },
+				env: plan.env,
+				approved: plan.approved,
 			});
+			// "auto" where the OS read rule cannot be applied: the first result says so (#4890).
+			const { osReadNotice } = await import("../permissions/run-command-sandbox");
+			const notice = plan.runtime === "shell" ? osReadNotice() : undefined;
 			return JSON.stringify(
 				{
+					...(notice ? { notice } : {}),
 					agentId: agent.id,
-					runtime: effectiveRuntime,
+					runtime: plan.runtime,
 					status: "running",
 					task: task.slice(0, 100),
-					message: `CLI agent ${agent.id} (${effectiveRuntime}) spawned and running. Use check_agent("${agent.id}") to check status.`,
+					message: `CLI agent ${agent.id} (${plan.runtime}) spawned and running. Use check_agent("${agent.id}") to check status.`,
 				},
 				null,
 				2,
 			);
 		}
+
+		const perm = await childPermission(permissionMode);
+		if ("refusal" in perm) return perm.refusal;
+		const { child } = perm;
 
 		// Default: 8gent runtime, on the parent session's provider (#3710). A
 		// hosted model is resolved and used only with EIGHT_ALLOW_HOSTED=1.
@@ -268,7 +322,29 @@ export async function spawnAgentTool(
 	}
 }
 
-export async function checkAgentTool(agentId: string): Promise<string> {
+const WITHHELD =
+	"withheld: this helper read the person's synced notes, and you do not run on their computer, or your replies can leave it";
+
+/**
+ * May the caller see text from a helper that holds synced notes (#148)? Yes only when it could read
+ * the notes itself, and then it holds them too. No gate: no.
+ */
+function mayTakeNotes(gate: NoteReader | undefined): boolean {
+	if (!gate?.mayRead()) return false;
+	gate.held = true;
+	return true;
+}
+
+/** May the caller see this helper's text? Voice and Table text stays in sessions held here (#141). */
+function mayTake(
+	agent: { readSyncedNotes: boolean; staysHere: boolean },
+	gate: NoteReader | undefined,
+): boolean {
+	if (agent.staysHere && !gate?.staysHere) return false;
+	return !agent.readSyncedNotes || mayTakeNotes(gate);
+}
+
+export async function checkAgentTool(agentId: string, notes?: NoteReader): Promise<string> {
 	try {
 		// Check CLI agents first (claude/shell runtimes)
 		if (agentId.startsWith("cli-")) {
@@ -313,6 +389,9 @@ export async function checkAgentTool(agentId: string): Promise<string> {
 			? `${((agent.completedAt.getTime() - agent.startedAt.getTime()) / 1000).toFixed(1)}s`
 			: `${((Date.now() - agent.startedAt.getTime()) / 1000).toFixed(1)}s (running)`;
 
+		if (!mayTake(agent, notes))
+			return JSON.stringify({ agentId: agent.id, status: agent.status, elapsed, result: WITHHELD });
+
 		// Outcome first: whether the task is done, not only the agent's own claim.
 		const result: Record<string, unknown> = {
 			agentId: agent.id,
@@ -334,7 +413,7 @@ export async function checkAgentTool(agentId: string): Promise<string> {
 		if (agent.status === "failed" && agent.task.error) {
 			result.error = agent.task.error;
 		}
-		const respawn = pendingRespawns(pool.listAgents(), agent.id);
+		const respawn = pendingRespawns(pool.listAgents(), agent.id).filter((a) => mayTake(a, notes));
 		if (respawn.length > 0) {
 			result.respawnNow = respawn.map((a) => ({
 				agentId: a.id,
@@ -349,7 +428,7 @@ export async function checkAgentTool(agentId: string): Promise<string> {
 	}
 }
 
-export async function listAgentsTool(): Promise<string> {
+export async function listAgentsTool(notes?: NoteReader): Promise<string> {
 	try {
 		const { getAgentPool, listCLIAgents, getCLIAgentStatus } = await import("./index");
 		const pool = getAgentPool();
@@ -371,7 +450,7 @@ export async function listAgentsTool(): Promise<string> {
 				id: a.id,
 				runtime: "8gent" as const,
 				status: a.status,
-				task: a.task.description.slice(0, 80),
+				task: !mayTake(a, notes) ? WITHHELD : a.task.description.slice(0, 80),
 				elapsed,
 				hasResult: a.status === "completed" && !!a.task.result,
 			};

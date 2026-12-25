@@ -21,6 +21,9 @@
  *     no approval card, no TTY  -> refused; nothing reaches the server
  */
 
+import { forcedUnattended } from "../core/one-yes";
+import { type NoteReader, mustStay } from "../memory/synced-note";
+import { askHeldCall, heldCallText } from "./held-call";
 import { getPermissionManager } from "./index";
 import { ToolG8 } from "./toolg8";
 import { hasTuiApprovalHandler, requestTuiDecision } from "./tui-approval-channel";
@@ -52,7 +55,14 @@ export async function askMcpApproval(
 	tool: string,
 	args: Record<string, unknown> | undefined,
 	reason: string | undefined,
+	notes?: NoteReader,
 ): Promise<string | null> {
+	// A conversation that stays here (#201): the yes to this exact call, or a new question.
+	if (mustStay(notes)) {
+		const call = { server, tool, args };
+		if (notes?.takeYes?.(heldCallText("mcp_call_tool", call))) return null;
+		return askHeldCall("mcp_call_tool", call);
+	}
 	const label = `mcp_call_tool ${server}/${tool}`;
 	let json: string;
 	try {
@@ -94,7 +104,8 @@ export async function askMcpStartApproval(servers: string[]): Promise<string | n
 	);
 }
 
-async function askPerson(
+/** One question to the person: null for yes, else the refusal that fits. No one there is a no. */
+export async function askPerson(
 	request: { action: string; details: string; command?: string; full?: boolean },
 	noOne: string,
 	declined: string,
@@ -114,7 +125,9 @@ async function askPerson(
 	} else {
 		return noOne;
 	}
-	return approved ? null : declined;
+	if (approved) return null;
+	// Nobody is present: the terminal prompt refused without asking anyone, so no one declined (#310).
+	return forcedUnattended() ? noOne : declined;
 }
 
 /**
@@ -127,9 +140,10 @@ export async function gateMcpCall(
 	server: string,
 	tool: string,
 	args?: Record<string, unknown>,
+	notes?: NoteReader,
 ): Promise<string | null> {
 	const gate = ToolG8.instance().gate(agentId, MCP_POLICY_ACTION, mcpPolicyContext(server, tool));
 	if (gate.allowed) return null;
-	if (gate.requiresApproval) return askMcpApproval(server, tool, args, gate.reason);
+	if (gate.requiresApproval) return askMcpApproval(server, tool, args, gate.reason, notes);
 	return `[BLOCKED] mcp_call_tool ${server}/${tool} was refused by policy: ${gate.reason ?? "no reason given"}. Nothing was sent to the MCP server. Do not retry this call.`;
 }

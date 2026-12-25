@@ -5,10 +5,10 @@
  * and runs 8gent commands via Bun.spawn when due.
  */
 
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { eightCliPath, safeBunFlags } from "../core/bun-flags";
+import { newModelId } from "../core/model-id";
 
 export interface CronJob {
 	id: string;
@@ -105,7 +105,7 @@ export class CronManager {
 	}
 
 	add(job: Omit<CronJob, "id">): CronJob {
-		const entry: CronJob = { ...job, id: crypto.randomUUID().slice(0, 8) };
+		const entry: CronJob = { ...job, id: newModelId("", 12) };
 		this.jobs.push(entry);
 		this.save();
 		return entry;

@@ -28,12 +28,15 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { isPathWithin } from "../core/path-within";
 import { readPrefixesFor } from "../eight/read-chain";
+import { isWithheld, withheldCheck } from "./held-files";
 import { LINUX_HOME_NEVER_READ } from "./landlock";
+import { OWN_PRIVATE_NAMES, PERSON_NAMED_NOTES } from "./private-data";
 import {
 	READ_SCAN_DEPTH,
 	approvedGrants,
 	approvedReadEntries,
 	isApprovedRead,
+	isReadAllowed,
 	namesSecret,
 	noteReadCardShown,
 	readAllowPrefixes,
@@ -45,6 +48,7 @@ import {
 	READ_DENIED_DATA_DIRS,
 	osReadBoundaryOn,
 	protectedRunCommandPaths,
+	realpathLoose,
 } from "./run-command-sandbox";
 import { sensitiveCredentialPaths } from "./seatbelt";
 import { checkCommandBoundary, resolveSafe, tokenize } from "./src/workspace-boundary";
@@ -118,12 +122,48 @@ function homeDirs(env: Record<string, string | undefined>): string[] {
 const OWN_KEYS = /[\\/]\.8gent[\\/]keys([\\/]|$)/i;
 
 /**
- * Inside the tool's own data folder, what holds the person's memory, browser state, client data
- * or logs is not for a model to read in a shell without a card: databases (memory.db, brain.db),
- * browser profiles and history, client folders, audit logs, backups.
+ * Inside the tool's own data folder, what holds the person's memory, saved chats, browser state,
+ * client data or logs is not for a model to read in a shell without a card: databases (memory.db,
+ * brain.db), browser profiles and history, client folders, audit logs, backups. The names are in
+ * private-data.ts, with `\` counted as a separator here.
  */
-const OWN_PRIVATE =
-	/[\\/]\.8gent[\\/](memory[^\\/]*|brain[^\\/]*|clients|browser-[^\\/]*|audit[^\\/]*|backups|app-backups|cron[^\\/]*)([\\/]|$)|\.(db|sqlite3?|db-wal|db-shm)$/i;
+const OWN_PRIVATE = new RegExp(
+	String.raw`[\\/]\.8gent[\\/]${OWN_PRIVATE_NAMES.replaceAll("[^/]", String.raw`[^\\/]`)}([\\/]|$)|\.(db|sqlite3?|db-wal|db-shm)$`,
+	"i",
+);
+
+/** The folders and files that are protected here, without the private ones: isWithheld checks those one by one. */
+const fixedPaths = () => protectedRunCommandPaths([]);
+
+/** Every saved-chat folder, moved ones too (EIGHT_DATA_DIR, EIGHT_TIMETRAVEL_DIR, #153), and file (runs.jsonl, #159). */
+function savedChatPaths(): string[] {
+	const p = fixedPaths();
+	return [...(p.savedChats ?? []), ...(p.savedChatFiles ?? [])];
+}
+
+function inSavedChats(resolved: string): boolean {
+	return (
+		isWithheld(resolved) ||
+		savedChatPaths().some((d) => isPathWithin(resolved, d, process.platform))
+	);
+}
+
+/**
+ * The same rule for the file tools, which open a file themselves and so never meet the kernel
+ * rule: true for a path (links followed) in the saved chats. Only the inbox and jobs notes open
+ * when the person names them. The folder list is read once per check, for a search over many files.
+ */
+export function savedChatCheck(): (abs: string) => boolean {
+	const dirs = savedChatPaths();
+	const withheld = withheldCheck();
+	return (abs) => {
+		const real = realpathLoose(abs);
+		if (withheld(real)) return true;
+		const dir = dirs.find((d) => isPathWithin(real, d, process.platform));
+		if (!dir) return false;
+		return !(PERSON_NAMED_NOTES.includes(path.basename(dir)) && isReadAllowed(abs));
+	};
+}
 
 /** The tool's own data folder: allowed, except credential-shaped and private paths inside it. */
 function ownDataRoots(env: Record<string, string | undefined>): string[] {
@@ -297,6 +337,7 @@ export function interpreterProgramPaths(
  */
 function allowedOutside(resolved: string, env: Record<string, string | undefined>): boolean {
 	const within = (p: string, root: string) => isPathWithin(p, root, process.platform);
+	if (inSavedChats(resolved)) return false;
 	if (ownDataRoots(env).some((r) => within(resolved, r)))
 		return !namesSecret(resolved) && !OWN_KEYS.test(resolved) && !OWN_PRIVATE.test(resolved);
 	if (homeDirs(env).some((h) => within(resolved, h))) return false;
@@ -472,11 +513,12 @@ export function outsideReads(
 	const rootHoldsHome = homeDirs(env).some((h) => isPathWithin(h, realRoot, process.platform));
 	const needsCard = (resolved: string) =>
 		insideRoot(resolved)
-			? rootHoldsHome &&
-				(namesSecret(resolved) ||
-					OWN_KEYS.test(resolved) ||
-					(ownDataRoots(env).some((r) => isPathWithin(resolved, r, process.platform)) &&
-						OWN_PRIVATE.test(resolved)))
+			? inSavedChats(resolved) ||
+				(rootHoldsHome &&
+					(namesSecret(resolved) ||
+						OWN_KEYS.test(resolved) ||
+						(ownDataRoots(env).some((r) => isPathWithin(resolved, r, process.platform)) &&
+							OWN_PRIVATE.test(resolved))))
 			: !allowedOutside(resolved, env);
 	for (const p of literals) {
 		const expanded = p.startsWith("~/") ? path.join(env.HOME || os.homedir(), p.slice(2)) : p;
@@ -522,7 +564,7 @@ export function neverReadClass(
 	// secrets/ under every protected data root (EIGHT_DATA_DIR, EIGHT_HOME).
 	if (within(resolved, "/dev/shm")) return "shared memory (/dev/shm)";
 	try {
-		const denied = protectedRunCommandPaths().dirs.filter((d) =>
+		const denied = fixedPaths().dirs.filter((d) =>
 			(READ_DENIED_DATA_DIRS as readonly string[]).includes(path.basename(d)),
 		);
 		if (denied.some((d) => within(resolved, d))) return "8gent's own signing keys";
@@ -533,6 +575,7 @@ export function neverReadClass(
 		if (namesSecret(resolved) || OWN_PRIVATE.test(resolved))
 			return "8gent's private data in ~/.8gent";
 	}
+	if (inSavedChats(resolved)) return "8gent's saved chats, or a file a private chat wrote";
 	return null;
 }
 

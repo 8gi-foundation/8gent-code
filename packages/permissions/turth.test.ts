@@ -52,7 +52,7 @@ describe("Turth feature flag", () => {
 	});
 
 	it("returns allowed:true when PERMISSIONS_INTERACTIVE is unset", async () => {
-		process.env.PERMISSIONS_INTERACTIVE = undefined;
+		Reflect.deleteProperty(process.env, "PERMISSIONS_INTERACTIVE");
 		expect(isInteractiveEnabled()).toBe(false);
 		const dec = await requestApproval({
 			capability: "run_command:echo",

@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	process.env.EIGHT_ROLE_CONFIG_DIR = undefined;
+	Reflect.deleteProperty(process.env, "EIGHT_ROLE_CONFIG_DIR");
 	if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform);
 	if (originalArch) Object.defineProperty(process, "arch", originalArch);
 	try {

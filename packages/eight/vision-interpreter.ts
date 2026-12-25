@@ -46,7 +46,10 @@ export function visionTimeoutMs(env: Record<string, string | undefined> = proces
 /** One line, control characters stripped, capped, for user-visible errors. */
 export function oneLineError(message: string, max = 200): string {
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping is the point
-	return message.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+	return message
+		.replace(/[\u0000-\u001f\u007f]+/g, " ")
+		.trim()
+		.slice(0, max);
 }
 
 /**
@@ -153,16 +156,20 @@ export class VisionInterpreter {
 	private apiKey?: string;
 	private onResult?: (id: string, result: VisionInterpretation) => void;
 	private onError?: (id: string, message: string) => void;
+	private mayLeave?: (model: VisionModel) => Promise<string | null>;
 
 	constructor(options?: {
 		apiKey?: string;
 		onResult?: (id: string, result: VisionInterpretation) => void;
 		/** Called when interpretation fails, so the agent is not left waiting (#3715). */
 		onError?: (id: string, message: string) => void;
+		/** Asked before the picture goes to a rented service: the words of a no, or null. Without it, no. */
+		mayLeave?: (model: VisionModel) => Promise<string | null>;
 	}) {
 		this.apiKey = options?.apiKey || process.env.OPENROUTER_API_KEY;
 		this.onResult = options?.onResult;
 		this.onError = options?.onError;
+		this.mayLeave = options?.mayLeave;
 	}
 
 	/**
@@ -191,6 +198,13 @@ export class VisionInterpreter {
 
 			if (!found || !model) {
 				throw new Error(error || "No vision model available");
+			}
+
+			if (model.provider !== "ollama") {
+				const refusal = this.mayLeave
+					? await this.mayLeave(model)
+					: "the picture would leave this computer, and nobody was asked";
+				if (refusal) throw new Error(refusal);
 			}
 
 			// Select prompt based on task type

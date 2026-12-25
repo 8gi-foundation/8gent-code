@@ -30,17 +30,19 @@ class FakeStdin extends EventEmitter {
 	}
 }
 
-type FakeStdout = Writable & { columns: number; rows: number; written: string };
+type FakeStdout = Writable & { columns: number; rows: number; written: string; writes: string[] };
 
 function makeStdout(cols: number, rows: number): FakeStdout {
 	const out = new Writable({
 		write(chunk, _enc, cb) {
 			out.written += chunk.toString();
+			out.writes.push(chunk.toString());
 			if (out.written.length > 2_000_000) out.written = out.written.slice(-1_000_000);
 			cb();
 		},
 	}) as FakeStdout;
 	out.written = "";
+	out.writes = [];
 	out.columns = cols;
 	out.rows = rows;
 	return out;
@@ -100,12 +102,14 @@ async function main() {
 		appeared = false;
 	}
 	await tick(1500);
-	// One fresh frame holds the whole chat once; the raw stream repeats frames, so count in one.
-	const at = stdout.written.length;
+	// Ink writes each frame whole, in one write. A busy machine can draw several after one key, so
+	// count in the newest frame only, never across writes.
+	stdout.writes.length = 0;
 	stdin.feed("x");
-	await waitFor(() => /❯ x/.test(strip(stdout.written.slice(at))), "a fresh frame");
+	const frame = () => stdout.writes.map(strip).findLast((w) => /❯ x/.test(w));
+	await waitFor(() => frame() !== undefined, "a fresh frame");
 	await tick(300);
-	const judgeAfterSetup = count(strip(stdout.written.slice(at)));
+	const judgeAfterSetup = count(frame() ?? "");
 	app.unmount();
 	console.log(
 		JSON.stringify({ ok: true, judgeDuringSetup, setupEnded, appeared, judgeAfterSetup }),

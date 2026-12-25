@@ -14,6 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { newModelId } from "../core/model-id";
 import { WorktreePoolAgent } from "./worktree-pool-agent";
 import type { WorktreePoolOptions, WorktreeResult, WorktreeTask } from "./worktree-pool-types";
 
@@ -52,7 +53,7 @@ export class WorktreePool {
 		prompt: string,
 		opts: { branch?: string; model?: string } = {},
 	): Promise<WorktreeTask> {
-		const id = `wt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+		const id = newModelId("wt-");
 		const branch = opts.branch ?? `8gent/worktree-${id}`;
 		const worktreePath = join(this.worktreesDir, id);
 

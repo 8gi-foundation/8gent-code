@@ -12,7 +12,7 @@ import type { AgentPool } from "../../../../packages/daemon/agent-pool";
 import { bridgeSecret } from "../../../../packages/daemon/channel-approvals";
 import { bus } from "../../../../packages/daemon/events";
 import { startGateway } from "../../../../packages/daemon/gateway";
-import { ensureTokenFile, writeDiscovery } from "../../../../packages/daemon/local-link";
+import { announceDaemon, ensureTokenFile } from "../../../../packages/daemon/local-link";
 import {
 	type DaemonChatEvent,
 	DaemonSessionClient,
@@ -162,15 +162,15 @@ describe("which daemons the TUI tries", () => {
 		]);
 	});
 
-	it("live daemons that wrote daemon.json, root first; a dead pid is ignored; else the default port", () => {
+	it("live daemons, the one in ~/.8gent first; a dead pid is ignored; else the default port", () => {
 		const home = mkdtempSync(join(root, "h-"));
 		expect(daemonCandidates({ HOME: home })).toEqual([{ url: "ws://127.0.0.1:18789" }]);
 		const base = join(home, ".8gent");
-		writeDiscovery(base, { url: "ws://127.0.0.1:18789", pid: process.pid, dataDir: base });
+		announceDaemon(home, { url: "ws://127.0.0.1:18789", pid: process.pid, dataDir: base });
 		const bot = join(base, "eightgent-data");
-		writeDiscovery(bot, { url: "ws://127.0.0.1:18790", pid: process.pid, dataDir: bot });
+		announceDaemon(home, { url: "ws://127.0.0.1:18790", pid: process.pid, dataDir: bot });
 		const dead = join(base, "gone");
-		writeDiscovery(dead, { url: "ws://127.0.0.1:18791", pid: 2_147_483_000, dataDir: dead });
+		announceDaemon(home, { url: "ws://127.0.0.1:18791", pid: 2_147_483_000, dataDir: dead });
 		expect(daemonCandidates({ HOME: home })).toEqual([
 			{ url: "ws://127.0.0.1:18789", dir: base },
 			{ url: "ws://127.0.0.1:18790", dir: bot },

@@ -19,9 +19,9 @@
  * loop. See issue #2747 and the AgenticHonesty skill.
  */
 
-import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { daemonGit } from "./harness/daemon-git";
 import { isTestRun } from "./test-claim-gate";
 
 /** One tool call made during the current turn. */
@@ -221,13 +221,9 @@ export interface RepoDelta {
 
 function git(cwd: string, args: string[]): string | undefined {
 	try {
-		return execFileSync("git", args, {
-			cwd,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-			timeout: 3000,
-			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
-		}).trim();
+		// No lazy fetch, no hooks, no credential (#93). Unsafe or failed reads as unreadable.
+		const r = daemonGit(cwd, args, process.env, 3000);
+		return r.status === 0 ? r.stdout.trim() : undefined;
 	} catch {
 		return undefined;
 	}

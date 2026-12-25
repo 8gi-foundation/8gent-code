@@ -364,7 +364,7 @@ describe("allowances", () => {
 			".8gent/keys/signing.pem",
 		]) {
 			fs.mkdirSync(path.dirname(path.join(h, f)), { recursive: true });
-			fs.writeFileSync(path.join(h, f), "x");
+			fs.writeFileSync(path.join(h, f), "# x"); // a comment, so .gitconfig stays valid for later tests
 		}
 		for (const c of [
 			"cat ~/.ssh/id_ed25519",

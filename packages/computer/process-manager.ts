@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { systemProgram } from "../core/system-program";
 import type { CommandResult } from "./types";
 
 // ============================================
@@ -148,13 +149,13 @@ export function listProcesses(sort: SortMode = "memory"): ProcessInfo[] {
 
 		if (platform === "darwin") {
 			// macOS: get user-facing apps + their memory via ps
-			raw = execFileSync("ps", ["-eo", "pid,rss,pcpu,user,comm", "-r"], {
+			raw = execFileSync(systemProgram("ps"), ["-eo", "pid,rss,pcpu,user,comm", "-r"], {
 				encoding: "utf-8",
 				timeout: 5000,
 			});
 		} else {
 			// Linux
-			raw = execFileSync("ps", ["-eo", "pid,rss,pcpu,user,comm", "--sort=-rss"], {
+			raw = execFileSync(systemProgram("ps"), ["-eo", "pid,rss,pcpu,user,comm", "--sort=-rss"], {
 				encoding: "utf-8",
 				timeout: 5000,
 			});
@@ -250,7 +251,7 @@ export function quitProcess(pid: number, strategy: QuitStrategy = "graceful"): C
 
 	// Look up process name for safety check
 	try {
-		const info = execFileSync("ps", ["-p", String(pid), "-o", "comm="], {
+		const info = execFileSync(systemProgram("ps"), ["-p", String(pid), "-o", "comm="], {
 			encoding: "utf-8",
 			timeout: 3000,
 		}).trim();
@@ -290,7 +291,7 @@ export function quitProcess(pid: number, strategy: QuitStrategy = "graceful"): C
  * Unfiltered (unlike listProcesses), so a name lookup sees small processes too.
  */
 function runningProcesses(): { pid: number; name: string }[] {
-	const raw = execFileSync("ps", ["-axo", "pid=,comm="], {
+	const raw = execFileSync(systemProgram("ps"), ["-axo", "pid=,comm="], {
 		encoding: "utf-8",
 		timeout: 5000,
 	});

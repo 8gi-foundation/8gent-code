@@ -116,12 +116,16 @@ export function createClient(config: AgentConfig): LLMClient {
 	}
 	if (config.runtime === "anthropic") {
 		const apiKey = config.apiKey || process.env.ANTHROPIC_API_KEY || "";
-		return new AnthropicClient(config.model, apiKey);
+		// THREAD THE BASE URL. The client appends "/messages" to whatever it is given, so dropping
+		// config.baseUrl sent every provider that speaks the Messages API to api.anthropic.com and
+		// returned its 404 for a model it never heard of (MINIMAX-404.md). Undefined still means the
+		// client default, which is the right behaviour for Anthropic itself.
+		return new AnthropicClient(config.model, apiKey, config.baseUrl);
 	}
 	if (config.runtime === "lmstudio") {
 		// LMStudioClient appends "/v1/chat/completions" to baseUrl, so the base
 		// must NOT include a "/v1" suffix (e.g. "http://127.0.0.1:1234").
-		return new LMStudioClient(config.model, config.baseUrl);
+		return new LMStudioClient(config.model, config.baseUrl, config.apiKey);
 	}
 	if (config.runtime === "llama-server") {
 		// llama-server speaks the same OpenAI API; the LM Studio client is the

@@ -1267,6 +1267,14 @@ export function commandArgvs(command: string): string[][] {
 	return out;
 }
 
+/** The first pass alone, for a rule that may not take a word inside a message for a command. */
+export function readableArgvs(command: string): string[][] {
+	const out: string[][] = [];
+	resetStructuralBudget();
+	scanLine(command, out, 0);
+	return out;
+}
+
 /**
  * Second pass, fail closed. `scanLine` has to guess where quotes begin and end, and a guess
  * that disagrees with the shell hides a command: a quote inside `${...}` in double quotes, a

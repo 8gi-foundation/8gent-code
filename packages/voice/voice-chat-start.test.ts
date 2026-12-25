@@ -15,7 +15,8 @@ import { missingWhisperModelMessage, resolveWhisperModel } from "./model-manager
 import { TTSEngine, type TTSProcess, setTTSEngine } from "./tts-engine";
 import { VoiceChatLoop, createErrorGate, describeRecFailure } from "./voice-chat";
 
-describe("resolveWhisperModel", () => {
+// POSIX only: it asserts a POSIX path.
+describe.skipIf(process.platform === "win32")("resolveWhisperModel", () => {
 	const only =
 		(...paths: string[]) =>
 		(p: string) =>

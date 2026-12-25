@@ -41,6 +41,8 @@ import {
 	DaemonClient,
 	SessionStore,
 	TelegramBridgeAdapter,
+	type Where,
+	WhereAsk,
 	traceVisibleFor,
 } from "../telegram-bot";
 import {
@@ -83,6 +85,7 @@ import {
 import { missingWhisperModelMessage, resolveWhisperModel } from "../voice/model-manager";
 import { type SpokenModel, capAtSentence, makeSpokenDraft } from "../voice/spoken-draft";
 import { recordTelegramPoll, registerTelegramBridge } from "./bridge-health";
+import { isLocalProvider, modelOnDevice } from "../providers/local-providers";
 import { approvalTtlMs, bridgeSecret } from "./channel-approvals";
 import { getDataDir } from "./data-dir";
 import { classifyInput, gateInput } from "./input-gate";
@@ -109,8 +112,11 @@ const OBSERVED_MAX_BYTES = 5 * 1024 * 1024;
  * nothing, which is a failure mode this project has already paid for once.
  * Losing an observation is acceptable; losing the poll loop is not.
  *
- * Stores only what a reader needs to follow a conversation. No raw update
- * dump, so nothing incidental in the payload is persisted by accident.
+ * Stores the sender's numeric id, the time and a SHA-256 of the text, nothing
+ * else (8SO ruling, gov #1156 section 3; #339). A stranger's words, name and
+ * chat title are personal data we have no reason to hold, and untrusted input
+ * in a file other tools read. The hash still lets a reader count and match
+ * repeats without keeping the content.
  */
 export function observeUnauthorized(update: unknown): void {
 	try {
@@ -122,7 +128,7 @@ export function observeUnauthorized(update: unknown): void {
 				caption?: string;
 				message_id?: number;
 				chat?: { id?: number; title?: string; type?: string };
-				from?: { username?: string; first_name?: string; is_bot?: boolean };
+				from?: { id?: number };
 			};
 		};
 		const m = u.message;
@@ -136,20 +142,15 @@ export function observeUnauthorized(update: unknown): void {
 			mkdirSync(dirname(OBSERVED_LOG), { recursive: true, mode: 0o700 });
 		}
 
-		// Private by construction: the log holds other people's words.
+		// Private by construction: even ids and hashes are about other people.
 		if (!existsSync(OBSERVED_LOG)) writeFileSync(OBSERVED_LOG, "", { mode: 0o600 });
 		chmodSync(OBSERVED_LOG, 0o600);
 		appendFileSync(
 			OBSERVED_LOG,
 			`${JSON.stringify({
-				at: new Date((m.date ?? 0) * 1000).toISOString(),
-				update_id: u.update_id,
-				message_id: m.message_id,
-				chat_id: m.chat?.id,
-				chat_title: m.chat?.title,
-				from: m.from?.username ?? m.from?.first_name,
-				is_bot: m.from?.is_bot === true,
-				text,
+				id: m.from?.id,
+				ts: new Date((m.date ?? 0) * 1000).toISOString(),
+				sha256: createHash("sha256").update(text, "utf8").digest("hex"),
 			})}\n`,
 			"utf8",
 		);
@@ -259,6 +260,8 @@ interface BridgeConfig {
 	flowController?: FlowModeController;
 	/** Test seam for the environment the runtime is read from. Default: process.env. */
 	env?: Record<string, string | undefined>;
+	/** Test seam for the daemon's answer to "does this session's model run here?". */
+	staysHere?: () => Promise<boolean | null>;
 	/** Test seam for the judge model. Default: loopback ollama, or none. */
 	judgeModel?: SpokenModel | null;
 	/** Test seam for the spoken post-draft model. Default: loopback ollama, or none. */
@@ -794,19 +797,14 @@ export function isCommandAllowed(
  */
 export const LOCAL_DEFAULT_RUNTIME = "ollama";
 export const LOCAL_DEFAULT_MODEL = "eight-1.0-q3:14b";
-export function isLocalRuntime(runtime: string): boolean {
-	return runtime === "ollama" || runtime === "8gent" || runtime === "lmstudio";
-}
 
-/**
- * The transit notice says no audio or transcript goes to a rented model API. That holds
- * only while the agent runs locally, so voice notes are refused when it does not.
- */
-export function voicePathIsLocal(env: Record<string, string | undefined>): boolean {
-	return isLocalRuntime(resolveBridgeModel(env).runtime);
-}
 export const VOICE_NEEDS_LOCAL =
 	"Voice notes are off while a cloud model is configured. Send text.";
+/** The daemon did not say which model it would use: it is too old to know, or not there (#202). */
+export const VOICE_UNCHECKED =
+	"Voice note not used: I could not check which model would hear it. The 8gent daemon needs updating, or is not running. Send text until then.";
+/** These commands hand their text to other sessions, whose model may be elsewhere (#141). */
+export const VOICE_NOT_A_COMMAND = "That command does not run from a voice note. Type it.";
 
 // ── Group voice (C-G1 to C-G17, 8SO 2026-10-17) ──────────────────────
 
@@ -869,7 +867,7 @@ export function resolveBridgeModel(env: Record<string, string | undefined>): {
 	model: string;
 } {
 	const runtime = env.DEFAULT_RUNTIME?.trim() || LOCAL_DEFAULT_RUNTIME;
-	const local = isLocalRuntime(runtime);
+	const local = isLocalProvider(runtime);
 	const model = env.DEFAULT_MODEL?.trim() || (local ? LOCAL_DEFAULT_MODEL : "auto:free");
 	return { runtime, model };
 }
@@ -878,8 +876,8 @@ export function resolveBridgeModel(env: Record<string, string | undefined>): {
 const VOICE_TURN_WINDOW_MS = 10 * 60_000;
 
 /**
- * Spoken post-draft model: the local ollama on loopback only. Any other host
- * means no model, so the deterministic text is spoken and no reply leaves the
+ * Spoken post-draft model: the local ollama on loopback only. Any other host, or an
+ * Ollama cloud tag, means no model, so the deterministic text is spoken and no reply leaves the
  * machine for a rewrite.
  */
 export function localSpokenModel(
@@ -889,14 +887,8 @@ export function localSpokenModel(
 ): SpokenModel | null {
 	const host = (env.OLLAMA_HOST?.trim() || "http://127.0.0.1:11434").replace(/\/$/, "");
 	const url = /^https?:/.test(host) ? host : `http://${host}`;
-	let hostname = "";
-	try {
-		hostname = new URL(url).hostname;
-	} catch {
-		return null;
-	}
-	if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(hostname)) return null;
 	const { model } = resolveBridgeModel(env);
+	if (!modelOnDevice("ollama", model, env, url)) return null;
 	return async (prompt, signal) => {
 		const res = await fetchImpl(`${url}/api/generate`, {
 			method: "POST",
@@ -1056,6 +1048,7 @@ class TelegramDaemonBridge {
 	// Multi-step task runtime (issue #1906 / #1913).
 	private multiStepEnabled: boolean = MULTI_STEP_ENABLED;
 	private daemonClient: DaemonClient | null = null;
+	private where = new WhereAsk();
 	/** Whose turn each daemon event belongs to: a TUI turn on this session is never posted (#4834). */
 	private origins = new TurnOrigins();
 	private adapter: TelegramBridgeAdapter | null = null;
@@ -1303,12 +1296,42 @@ class TelegramDaemonBridge {
 
 			this.ws.onclose = () => {
 				console.log("[telegram-bridge] daemon disconnected, reconnecting in 5s...");
+				this.where.settle(null);
 				setTimeout(() => this.connectDaemon().catch(console.error), 5000);
 			};
 		});
 	}
 
+	/** Asked of the daemon, which alone knows. Null: it could not say. */
+	private whereNow(): Promise<Where> {
+		if (this.config.staysHere)
+			return this.config.staysHere().then((here) => (here === null ? null : { here, held: false }));
+		if (this.multiStepEnabled && this.adapter && this.daemonClient)
+			return this.daemonClient.whereNow();
+		return this.where.ask((frame) => {
+			if (this.ws?.readyState !== WebSocket.OPEN) return false;
+			this.ws.send(JSON.stringify(frame));
+			return true;
+		});
+	}
+
+	/**
+	 * Why a voice note is not used, or null. The transit notice says no audio or transcript goes to
+	 * a rented model API. That holds only while the session's model runs on this computer, so the
+	 * daemon is asked before each note is touched (#141); unknown is no. The daemon checks again as
+	 * it sends (`stayLocal`).
+	 */
+	private async voiceRefusal(): Promise<string | null> {
+		const at = await this.whereNow();
+		if (!at) return VOICE_UNCHECKED;
+		return at.here ? null : VOICE_NEEDS_LOCAL;
+	}
+
 	private handleDaemonMessage(msg: any): void {
+		if (msg.type === "session:where" || msg.type === "error") {
+			this.where.hear(msg, this.sessionId);
+			return;
+		}
 		if (msg.type === "approval:resolved") {
 			this.onApprovalResolved(msg);
 			return;
@@ -1472,14 +1495,10 @@ class TelegramDaemonBridge {
 						// no message and are checked in handleCallbackQuery instead.
 						const incomingChatId = update.message?.chat?.id;
 						if (typeof incomingChatId === "number" && !this.isAuthorizedChat(incomingChatId)) {
-							// Record before dropping. The bot is an administrator of
-							// groups it does not answer in, so it already receives every
-							// message there, and Telegram gives bots no history API - once
-							// this update is discarded that content cannot be recovered.
-							// The bridge also holds the only getUpdates lease on the token,
-							// so a second poller would conflict with it rather than read
-							// alongside it. Appending here is the one place another process
-							// can learn what was said without contending for the lease.
+							// Record before dropping: the bot is an administrator of groups
+							// it does not answer in, so it receives every message there.
+							// Only sender id, time and a text hash are kept (8SO, gov #1156
+							// s3, #339): the words themselves are not ours to hold.
 							//
 							// Capture only. The allowlist keeps its exact meaning: this chat
 							// still gets no reply, no agent dispatch and no side effect.
@@ -1516,7 +1535,7 @@ class TelegramDaemonBridge {
 								// A busy or cloud-runtime note is not pre-transcribed: it refuses first.
 								const tpStartedAt = Date.now();
 								const tp =
-									voicePathIsLocal(this.config.env ?? process.env) && !this.agentBusy
+									!this.agentBusy && !(await this.voiceRefusal())
 										? this.transcribe(this.config.telegramToken, fileId)
 										: undefined;
 								tp?.catch(() => {});
@@ -1591,6 +1610,7 @@ class TelegramDaemonBridge {
 			transcript,
 			message.chat.id,
 			this.senderCtx({ ...message, entities: undefined }),
+			{ voice: true },
 		);
 	}
 
@@ -1605,8 +1625,9 @@ class TelegramDaemonBridge {
 		started?: Promise<string>,
 		startedAt: number = Date.now(),
 	): Promise<void> {
-		if (!voicePathIsLocal(this.config.env ?? process.env)) {
-			await tgSend(this.config.telegramToken, String(message.chat.id), VOICE_NEEDS_LOCAL, "");
+		const refusal = await this.voiceRefusal();
+		if (refusal) {
+			await tgSend(this.config.telegramToken, String(message.chat.id), refusal, "");
 			return;
 		}
 		const transcript = await (started ?? this.transcribe(this.config.telegramToken, fileId));
@@ -1746,8 +1767,7 @@ class TelegramDaemonBridge {
 	 * (voice refused) and a busy bot ("Still working", note not processed) get no ack.
 	 */
 	async ackDmVoice(chatId: number, transcript?: Promise<string>): Promise<void> {
-		if (!voicePathIsLocal(this.config.env ?? process.env)) return;
-		if (this.agentBusy) return;
+		if (this.agentBusy || (await this.voiceRefusal())) return;
 		await this.ackVoice(String(chatId), undefined, false, transcript);
 	}
 
@@ -1833,9 +1853,10 @@ class TelegramDaemonBridge {
 			await refuse(GROUP_VOICE_TOO_BIG);
 			return;
 		}
-		if (!voicePathIsLocal(this.groupEnv())) {
+		const elsewhere = await this.voiceRefusal();
+		if (elsewhere) {
 			row("needs-local");
-			await refuse(VOICE_NEEDS_LOCAL);
+			await refuse(elsewhere);
 			return;
 		}
 		const now = Date.now();
@@ -1874,6 +1895,7 @@ class TelegramDaemonBridge {
 				{
 					plain: true,
 					groupVoice: true,
+					voice: true,
 				},
 			);
 		} catch (err) {
@@ -2138,7 +2160,7 @@ class TelegramDaemonBridge {
 		text: string,
 		chatId: number,
 		sender?: SenderCtx,
-		opts?: { plain?: boolean; groupVoice?: boolean },
+		opts?: { plain?: boolean; groupVoice?: boolean; voice?: boolean },
 	): Promise<void> {
 		// Only respond to authorized chats. In local mode this is the
 		// hard boundary that prevents a leaked token from driving the
@@ -2267,6 +2289,11 @@ class TelegramDaemonBridge {
 
 		// Show typing
 		await tgTyping(this.config.telegramToken, this.replyChat());
+
+		if (opts?.voice && cmd && (cmd === "/boardroom" || COS_COMMANDS.includes(cmd))) {
+			await tgSend(this.config.telegramToken, this.replyChat(), VOICE_NOT_A_COMMAND, "");
+			return;
+		}
 
 		// CEO commands via CoS router (delegate, plan, review, goals, kill)
 		if (this.cosRouter && cmd && COS_COMMANDS.includes(cmd) && (cmd !== "/status" || fullTier)) {
@@ -2454,8 +2481,13 @@ class TelegramDaemonBridge {
 				forwarded: sender.forwarded,
 			};
 			try {
-				memoryPrefix = this.memory.recall(mctx);
-				this.memory.record(mctx);
+				if (this.memory.wants(mctx)) {
+					// A voice note, or a turn in a conversation that holds one, is never saved (#201):
+					// a later chat may go to a hosted model. Could not check counts as held for saving.
+					const held = opts?.voice === true || (await this.whereNow())?.held;
+					memoryPrefix = this.memory.recall(mctx, held === true);
+					if (held === false) this.memory.record(mctx);
+				}
 			} catch (err) {
 				console.error(`[telegram-bridge] memory error: ${(err as Error).name}`);
 			}
@@ -2467,7 +2499,12 @@ class TelegramDaemonBridge {
 			try {
 				// The sender is the run's starter: only they may press its Cancel and Show steps.
 				const starter = { fromId: sender?.fromId, chatType: sender?.chatType };
-				await this.adapter.handleUserMessage(text, memoryPrefix || undefined, starter);
+				await this.adapter.handleUserMessage(
+					text,
+					memoryPrefix || undefined,
+					starter,
+					opts?.voice === true,
+				);
 			} catch (err) {
 				console.error(
 					"[telegram-bridge] adapter error, falling back to legacy:",
@@ -2504,7 +2541,7 @@ class TelegramDaemonBridge {
 
 		this.agentBusy = true;
 		this.origins.own();
-		this.retryPrompt(text, 1);
+		this.retryPrompt(text, 1, opts?.voice === true);
 	}
 
 	// ── Voice mode ───────────────────────────────────────────────────
@@ -2720,7 +2757,7 @@ class TelegramDaemonBridge {
 	 * Attempt 3: Direct - prepend "In one paragraph, no tools: " (60s timeout)
 	 * Attempt 4: Fallback - acknowledge the issue and ask for simpler request
 	 */
-	private retryPrompt(originalText: string, attempt: number): void {
+	private retryPrompt(originalText: string, attempt: number, stayLocal: boolean): void {
 		const _maxAttempts = 4;
 		const timeouts = [120_000, 90_000, 60_000, 30_000];
 		const timeout = timeouts[attempt - 1] || 30_000;
@@ -2754,7 +2791,12 @@ class TelegramDaemonBridge {
 		// Send the prompt
 		if (this.ws && this.ws.readyState === WebSocket.OPEN) {
 			this.ws.send(
-				JSON.stringify({ type: "prompt", text: prompt, ...(this.turn ? { turn: this.turn } : {}) }),
+				JSON.stringify({
+					type: "prompt",
+					text: prompt,
+					...(this.turn ? { turn: this.turn } : {}),
+					...(stayLocal ? { stayLocal: true } : {}),
+				}),
 			);
 		}
 
@@ -2764,7 +2806,7 @@ class TelegramDaemonBridge {
 				// Create a new session to clear any stuck state
 				this.freshSession();
 				// Retry with next strategy
-				this.retryPrompt(originalText, attempt + 1);
+				this.retryPrompt(originalText, attempt + 1, stayLocal);
 			}
 		}, timeout);
 

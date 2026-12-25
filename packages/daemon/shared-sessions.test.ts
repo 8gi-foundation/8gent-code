@@ -59,7 +59,13 @@ class FakePool implements SharedPool {
 	hasSession(id: string) {
 		return this.live.has(id);
 	}
-	createSession(id: string, channel: string, overrides?: { workingDirectory?: string }) {
+	overrides: unknown;
+	createSession(
+		id: string,
+		channel: string,
+		overrides?: { workingDirectory?: string; syncedNotes?: boolean },
+	) {
+		this.overrides = overrides;
 		this.live.set(id, { channel, agent: new FakeAgent(overrides?.workingDirectory), busy: false });
 	}
 	getAgent(id: string) {
@@ -495,6 +501,22 @@ describe("session:resume (v1.0) under the shared-session rules", () => {
 		expect(handleResume("s_new", resumeDeps({ channel: "telegram", isBridge: true })).bind).toBe(
 			"s_new",
 		);
+	});
+
+	it("a session opened from another machine never gets synced notes (#148)", () => {
+		const here = resumeDeps({ channel: "tui", syncedNotes: true });
+		expect(handleResume("s_here", here).bind).toBe("s_here");
+		expect(pool.overrides).toEqual({ syncedNotes: true });
+		const away = resumeDeps({ channel: "tui", loopback: false, resumeSecretOk: true });
+		expect(handleResume("s_away", away).bind).toBe("s_away");
+		expect(pool.overrides).toBeUndefined();
+		// Taking over a live one bars it; the terminal here coming back to it does not.
+		let barred = 0;
+		Object.assign(pool.getAgent("s_here") as object, { barSyncedNotes: () => barred++ });
+		handleResume("s_here", here);
+		expect(barred).toBe(0);
+		handleResume("s_here", away);
+		expect(barred).toBe(1);
 	});
 
 	it("joining a live session others are on is loopback-only; a remote reconnect needs the secret", () => {

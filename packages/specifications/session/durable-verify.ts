@@ -21,6 +21,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { GIT_READ_CONFIG, GIT_READ_ENV } from "../../core/git-read.js";
 import {
 	type IntentRecord,
 	appendRecord,
@@ -98,7 +99,12 @@ export function resetBuildSignature(): void {
 }
 
 function git(dir: string, args: string[]): string | null {
-	const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", timeout: 5000 });
+	const r = spawnSync("git", [...GIT_READ_CONFIG, ...args], {
+		cwd: dir,
+		env: { ...process.env, ...GIT_READ_ENV },
+		encoding: "utf8",
+		timeout: 5000,
+	});
 	return r.status === 0 ? r.stdout : null;
 }
 

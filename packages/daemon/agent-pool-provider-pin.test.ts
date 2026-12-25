@@ -27,6 +27,12 @@ beforeAll(() => {
 	for (const [k, v] of Object.entries({
 		EIGHT_DATA_DIR: dataDir,
 		EIGHT_TABLE_CONSENT_CLOUD: undefined,
+		EIGHT_OLLAMA_CLOUD: undefined,
+		TRAINING_PROXY_URL: undefined,
+		OLLAMA_BASE_URL: undefined,
+		OLLAMA_HOST: undefined,
+		LM_STUDIO_HOST: undefined,
+		LMSTUDIO_BASE_URL: undefined,
 	})) {
 		saved[k] = process.env[k];
 		if (v === undefined) delete process.env[k];
@@ -109,6 +115,49 @@ describe("daemon pool session under a pin (#3762)", () => {
 			runtime: "ollama",
 			model: "pool-m",
 			pinned: undefined,
+		});
+	});
+});
+
+describe("a Table session's model is on this machine, whatever its runtime is called (#141)", () => {
+	const FAR = "http://gpu.example.invalid:11434";
+	const withEnv = (name: string, value: string, run: () => void) => {
+		process.env[name] = value;
+		try {
+			run();
+		} finally {
+			Reflect.deleteProperty(process.env, name);
+		}
+	};
+	const refused = "Table session not started";
+
+	test("an LM Studio on another machine gives way to the local Ollama", () => {
+		withEnv("LM_STUDIO_HOST", FAR, () => {
+			expect(session(undefined, "table", { runtime: "lmstudio", model: "m" }).runtime).toBe(
+				"ollama",
+			);
+			expect(session(undefined, "api", { runtime: "lmstudio", model: "m" }).runtime).toBe(
+				"lmstudio",
+			);
+		});
+	});
+
+	test("when Ollama is elsewhere too, the session is refused", () => {
+		withEnv("OLLAMA_HOST", FAR, () => {
+			expect(() => session(undefined, "table")).toThrow(refused);
+			expect(() => session({ runtime: "openrouter" }, "table")).toThrow(refused);
+			expect(session(undefined, "api").runtime).toBe("ollama");
+		});
+		expect(() => session(undefined, "table", { baseUrl: FAR })).toThrow(refused);
+	});
+
+	test("an Ollama cloud model behind the local address is refused", () => {
+		expect(() => session(undefined, "table", { model: "gpt-oss:120b-cloud" })).toThrow(refused);
+	});
+
+	test("the person's logged consent still allows it", () => {
+		withEnv("EIGHT_TABLE_CONSENT_CLOUD", "1", () => {
+			expect(session(undefined, "table", { baseUrl: FAR }).runtime).toBe("ollama");
 		});
 	});
 });

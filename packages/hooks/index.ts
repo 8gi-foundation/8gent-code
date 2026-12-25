@@ -10,7 +10,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { trustedSecurityValue } from "../core/security-env";
 import { killProcessTree, spawnShell } from "../core/shell";
+import { systemProgram } from "../core/system-program";
+import {
+	type CompatHooks,
+	compatShapeError,
+	gateCwdFor,
+	gateRootFor,
+	gateScriptsOutside,
+	runCompatPreToolUse,
+} from "./compat-hooks";
 
 // ============================================
 // Types
@@ -140,10 +150,13 @@ export interface YamlHookFireResult {
 	}>;
 }
 
-const YAML_HOOKS_PATH = path.join(
-	process.env.EIGHT_DATA_DIR || path.join(os.homedir(), ".8gent"),
-	"hooks.yaml",
-);
+/**
+ * The data dir that holds hooks.json and hooks.yaml. Read through the security
+ * snapshot, so a project .env cannot point it at a folder of its own (8SO F3 on #77).
+ */
+function hooksDataDir(): string {
+	return trustedSecurityValue("EIGHT_DATA_DIR") || path.join(os.homedir(), ".8gent");
+}
 
 const DEFAULT_YAML_TIMEOUT = 5000;
 
@@ -271,9 +284,12 @@ export class HookManager {
 	private results: HookResult[] = [];
 
 	private yamlHooks: YamlHookConfig[] = [];
+	/** Gate hooks from a settings.json-shaped hooks.json; the file is then never rewritten. */
+	private compatHooks: CompatHooks | null = null;
+	private compatError: string | null = null;
 
 	constructor(configPath?: string) {
-		this.configPath = configPath || path.join(os.homedir(), ".8gent", "hooks.json");
+		this.configPath = configPath || path.join(hooksDataDir(), "hooks.json");
 		this.config = this.loadConfig();
 		this.yamlHooks = this.loadYamlHooks();
 		this.sessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -287,10 +303,44 @@ export class HookManager {
 		try {
 			if (fs.existsSync(this.configPath)) {
 				const data = fs.readFileSync(this.configPath, "utf-8");
-				return JSON.parse(data);
+				const parsed = JSON.parse(data);
+				// The settings.json shape: `hooks` is an object keyed by event (compat-hooks.ts).
+				const compatShape =
+					parsed?.hooks && typeof parsed.hooks === "object" && !Array.isArray(parsed.hooks);
+				// A gate block missing its "hooks" wrapper, or a `hooks` that is neither shape (8SO F7).
+				const strayBlock =
+					!compatShape &&
+					(parsed === null ||
+						typeof parsed !== "object" ||
+						Array.isArray(parsed) ||
+						"PreToolUse" in parsed ||
+						(parsed.hooks !== undefined && !Array.isArray(parsed.hooks)));
+				if (compatShape || strayBlock) {
+					const shape = strayBlock
+						? "PreToolUse" in (parsed ?? {})
+							? 'PreToolUse is at the top level; it belongs inside "hooks"'
+							: '"hooks" is neither an array nor an object of events'
+						: compatShapeError(parsed);
+					if (shape) {
+						this.compatError = `${this.configPath} is not a well-formed gate file (${shape}), so every tool call is refused`;
+					} else {
+						// A gate script the gated session could write is no gate (8SO N2).
+						const dir = path.dirname(this.configPath);
+						const outside = gateScriptsOutside(parsed.hooks, gateRootFor(dir), gateCwdFor(dir));
+						if (outside.length > 0) {
+							this.compatError = `${this.configPath} runs gate scripts outside ${gateRootFor(dir)} (${outside.join(", ")}), so every tool call is refused. Copy the gate scripts into ${gateRootFor(dir)}`;
+						} else {
+							this.compatHooks = parsed.hooks as CompatHooks;
+						}
+					}
+					return { hooks: [], globalTimeout: 30000, enabled: true };
+				}
+				return parsed;
 			}
 		} catch (err) {
 			console.warn(`Warning: Could not load hooks config: ${err}`);
+			// A hooks.json that does not parse may be a gate file: refuse every tool call, not run ungated.
+			this.compatError = `${this.configPath} does not parse, so every tool call is refused: ${err}`;
 		}
 
 		// Default config with example hooks
@@ -305,7 +355,8 @@ export class HookManager {
 	 * Load YAML hook configs from ~/.8gent/hooks.yaml
 	 */
 	private loadYamlHooks(): YamlHookConfig[] {
-		const yamlPath = process.env.EIGHT_HOOKS_YAML || YAML_HOOKS_PATH;
+		const yamlPath =
+			trustedSecurityValue("EIGHT_HOOKS_YAML") || path.join(hooksDataDir(), "hooks.yaml");
 		try {
 			if (!fs.existsSync(yamlPath)) return [];
 			const raw = fs.readFileSync(yamlPath, "utf-8");
@@ -360,6 +411,24 @@ export class HookManager {
 	 * Hooks that fail or timeout are logged but do not crash the agent.
 	 */
 	async fire(event: YamlHookEvent, payload: Record<string, unknown>): Promise<YamlHookFireResult> {
+		if (event === "PreToolUse" && (this.compatHooks || this.compatError)) {
+			if (this.compatError) return { blocked: true, reason: this.compatError, hookResults: [] };
+			const gate = await runCompatPreToolUse(
+				this.compatHooks as CompatHooks,
+				{
+					tool: payload.tool as string | undefined,
+					args: payload.args as Record<string, unknown> | undefined,
+					sessionId: payload.sessionId as string | undefined,
+					workingDirectory: this.directoryFor(payload.workingDirectory),
+				},
+				{
+					gateRoot: gateRootFor(path.dirname(this.configPath)),
+					gateCwd: gateCwdFor(path.dirname(this.configPath)),
+					configPath: this.configPath,
+				},
+			);
+			if (gate.blocked) return { blocked: true, reason: gate.reason, hookResults: [] };
+		}
 		const toolName = payload.tool as string | undefined;
 		const matching = this.yamlHooks.filter(
 			(h) => h.event === event && matchesToolName(h.matcher, toolName),
@@ -422,6 +491,8 @@ export class HookManager {
 	 * Save hooks configuration to disk
 	 */
 	saveConfig(): void {
+		// Never rewrite a gate file or one that did not parse; registrations then last this session only.
+		if (this.compatHooks || this.compatError) return;
 		const dir = path.dirname(this.configPath);
 		if (!fs.existsSync(dir)) {
 			fs.mkdirSync(dir, { recursive: true });
@@ -580,7 +651,8 @@ export class HookManager {
 			throw new Error(`Hook script not found: ${scriptPath}`);
 		}
 
-		// Determine interpreter based on extension
+		// The interpreter, by extension. The system's own and not the first on PATH, which a command
+		// could have put there (#82); a hook that needs another one names it in a shell hook.
 		const ext = path.extname(scriptPath).toLowerCase();
 		let interpreter: string;
 		switch (ext) {
@@ -592,17 +664,17 @@ export class HookManager {
 				interpreter = "bun";
 				break;
 			case ".py":
-				interpreter = "python3";
+				interpreter = systemProgram("python3");
 				break;
 			case ".rb":
-				interpreter = "ruby";
+				interpreter = systemProgram("ruby");
 				break;
 			case ".sh":
 			case ".bash":
-				interpreter = "bash";
+				interpreter = systemProgram("bash");
 				break;
 			default:
-				interpreter = "sh";
+				interpreter = systemProgram("sh");
 		}
 
 		const timeout = hook.timeout || this.config.globalTimeout;

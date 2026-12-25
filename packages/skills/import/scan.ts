@@ -61,16 +61,23 @@ export interface ScanOptions {
 }
 
 const LABELS: Record<ToolId, string> = {
-	claude: "Claude Code",
 	agents: "Shared skills",
+	claude: "Claude Code",
 	codex: "Codex",
 	cursor: "Cursor",
-	pi: "pi",
 	hermes: "Hermes",
+	pi: "pi",
 };
 
-/** Import order and dedupe priority: earlier tools win a same-named skill. */
-export const TOOL_ORDER: ToolId[] = ["claude", "agents", "codex", "pi", "hermes", "cursor"];
+/**
+ * Import order and dedupe priority: earlier tools win a same-named skill.
+ *
+ * Harness-neutral: no tool wins because of who made it. The order is
+ * alphabetical, so it is stable and no vendor is privileged - and `agents`, the
+ * shared AGENTS.md convention that every harness can read, comes first because
+ * it is the one that is not a vendor's.
+ */
+export const TOOL_ORDER: ToolId[] = ["agents", "claude", "codex", "cursor", "hermes", "pi"];
 
 /** Names that may hold tokens or keys. Never opened, listed as skipped. */
 const SECRET_NAME =

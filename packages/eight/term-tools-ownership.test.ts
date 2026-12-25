@@ -59,6 +59,7 @@ let programRunning = true;
 mock.module("../terminal-tab/index.js", () => ({
 	attachInTerminal: async () => {},
 	composeShellCommand: realTerminalTab.composeShellCommand,
+	sessionEnv: realTerminalTab.sessionEnv,
 	deleteSession: () => {},
 	hasTmuxSession: async (id: string) => {
 		tmuxCalls.push(["has-session", id]);

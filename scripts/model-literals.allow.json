@@ -104,10 +104,6 @@
 			"qwen3.5:9b": 1,
 			"qwen3.8": 4
 		},
-		"packages/ai/tools.ts": {
-			"deepseek-flash": 1,
-			"meta-llama/llama-3-8b-instruct:free": 1
-		},
 		"packages/board-vessel/agent-runner.ts": {
 			"qwen3.6:27b": 1
 		},
@@ -117,9 +113,6 @@
 		},
 		"packages/board-vessel/vessel.ts": {
 			"qwen3:latest": 1
-		},
-		"packages/ci/review.ts": {
-			"meta-llama/llama-4-scout:free": 1
 		},
 		"packages/daemon/agent-pool.ts": {
 			"qwen3.5:14b": 1
@@ -175,6 +168,10 @@
 		"packages/eight/loops/computer-use.ts": {
 			"qwen3.6:27b": 1
 		},
+		"packages/eight/loops/run-computer-task.ts": {
+			"deepseek-flash": 1,
+			"meta-llama/llama-3-8b-instruct:free": 1
+		},
 		"packages/eight/modes.ts": {
 			"gemma3:4b": 1,
 			"google/gemini-2.5-flash:free": 1,
@@ -222,10 +219,6 @@
 		},
 		"packages/eight/scripts/smoke-qwen36.ts": {
 			"qwen3.6:27b": 1
-		},
-		"packages/eight/tools.ts": {
-			"deepseek-flash": 1,
-			"meta-llama/llama-3-8b-instruct:free": 1
 		},
 		"packages/eight/vision-router.ts": {
 			":free": 1,

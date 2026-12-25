@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => {
 	resetDb();
 	removeTree(tmpDir);
-	process.env.EIGHT_DATA_DIR = undefined;
+	Reflect.deleteProperty(process.env, "EIGHT_DATA_DIR");
 });
 
 // ============================================

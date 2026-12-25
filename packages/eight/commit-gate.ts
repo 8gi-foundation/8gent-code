@@ -33,9 +33,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { firstFailure } from "../orchestration/verify-scope";
+import { DaemonGitError, HASH_BUDGET, readRegularFile, readWorkTree, workTreeEntry } from "./harness/daemon-git";
 import { scrub } from "./secret-scanner";
 
 /** Runs one command through the agent's own gated run_command and returns its output. */
@@ -202,13 +203,17 @@ export function isGitCommit(command: string): boolean {
 	return parseGitCommit(command) !== null;
 }
 
+const PACKAGE_JSON_CAP = 4 * 1024 * 1024;
+
 /** The command that runs this repo's test script, or null when it has none. */
 export function detectTestCommand(cwd: string): string | null {
 	const pkgPath = path.join(cwd, "package.json");
 	if (!existsSync(pkgPath)) return null;
 	let script: unknown;
 	try {
-		script = JSON.parse(readFileSync(pkgPath, "utf-8"))?.scripts?.test;
+		// Never blocks: package.json swapped for a FIFO must not hang the gate (#93 F6).
+		const body = readRegularFile(pkgPath, PACKAGE_JSON_CAP);
+		script = body && JSON.parse(body.toString("utf-8"))?.scripts?.test;
 	} catch {
 		return null;
 	}
@@ -225,51 +230,50 @@ export function detectTestCommand(cwd: string): string | null {
 const DOCS_ONLY = (p: string) =>
 	/\.(md|mdx)$/i.test(p) || /^(LICENSE|NOTICE)(\.txt)?$/i.test(path.basename(p));
 
-/** Tracked files with changes that are not staged. */
+/**
+ * Tracked files with changes that are not staged. Throws DaemonGitError when the work tree
+ * cannot be read safely; false outside a repository.
+ */
 export function hasUnstaged(cwd: string): boolean {
-	// stderr piped: outside a repository git prints "fatal: not a git repository", and an
-	// inherited stderr would write that over the TUI.
-	return (
-		Bun.spawnSync(["git", "diff", "--quiet"], { cwd, stdout: "ignore", stderr: "pipe" })
-			.exitCode === 1
-	);
+	// No status or diff: repository config never runs a program here (#93).
+	return (readWorkTree(cwd)?.unstaged.size ?? 0) > 0;
 }
 
 /**
  * A hash of every changed or untracked path (ignored files excluded) and its content on
  * disk. Staging does not change it, so "ran green, then git add" still matches.
  * null when this is not a git repo; "" when nothing changed or only docs changed.
+ * Throws DaemonGitError when the work tree cannot be read safely.
  */
 export function treeFingerprint(cwd: string): string | null {
-	const r = Bun.spawnSync(["git", "status", "--porcelain=v1", "-z", "-uall"], {
-		cwd,
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	if (r.exitCode !== 0) return null;
-	const entries = r.stdout.toString().split("\0");
-	const paths: string[] = [];
-	for (let i = 0; i < entries.length; i++) {
-		const e = entries[i];
-		if (e.length < 4) continue;
-		paths.push(e.slice(3));
-		// A rename or copy carries its source path as the next entry.
-		if (e[0] === "R" || e[0] === "C") paths.push(entries[++i] ?? "");
-	}
-	const changed = paths.filter(Boolean).sort();
+	// One budget for the whole call: both passes draw on it (#105).
+	const budget = { left: HASH_BUDGET };
+	const wt = readWorkTree(cwd, { budget });
+	if (!wt) return null;
+	const paths = [...wt.staged.keys(), ...wt.unstaged.keys(), ...wt.untracked];
+	const changed = [...new Set(paths)].sort();
 	if (changed.length === 0 || changed.every(DOCS_ONLY)) return "";
 	const h = createHash("sha256");
+	const dirs = new Map<string, boolean>();
 	for (const p of changed) {
-		h.update(`${p}\0`);
-		const abs = path.join(cwd, p);
-		try {
-			h.update(statSync(abs).isFile() ? readFileSync(abs) : "<not a file>");
-		} catch {
-			h.update("<absent>");
-		}
-		h.update("\0");
+		// The same reader as readWorkTree (#93 F6 to F8): no blocking open, chunked, a file
+		// over the cap by its stat, nothing beyond a symlinked directory.
+		const e = workTreeEntry(wt.top, p, "sha256", dirs, budget);
+		h.update(`${p}\0${e ? `${e.mode} ${e.oid ?? `stat ${e.sig}`}` : "<absent>"}\0`);
 	}
 	return h.digest("hex");
+}
+
+/**
+ * The work tree could not be read safely (#93 F4): block, never allow. A thrown error must
+ * not turn the gate off.
+ */
+function unreadable(e: unknown): GateDecision {
+	const why = e instanceof DaemonGitError ? e.message : "the working tree could not be read";
+	return {
+		commit: false,
+		message: `[COMMIT BLOCKED] Not committed: the commit gate could not read this repository's changes safely (${why.slice(0, 200)}), so it cannot tell whether the tests pass on them. This is not a test failure. Tell the user why the commit was not made.`,
+	};
 }
 
 type Last = { tree: string; result: "green" | "red"; message?: string; blocks: number };
@@ -288,7 +292,12 @@ export class CommitGate {
 		if (!commitGateEnabled()) return { commit: true };
 		const testCommand = detectTestCommand(this.cwd);
 		if (!testCommand) return { commit: true };
-		const tree = treeFingerprint(this.cwd);
+		let tree: string | null;
+		try {
+			tree = treeFingerprint(this.cwd);
+		} catch (e) {
+			return unreadable(e);
+		}
 		if (!tree) return { commit: true };
 
 		const last = this.last?.tree === tree ? this.last : undefined;
@@ -347,7 +356,12 @@ export class CommitGate {
 	}
 
 	private green(target?: CommitTarget): GateDecision {
-		if (target?.all || !hasUnstaged(this.cwd)) return { commit: true };
+		if (target?.all) return { commit: true };
+		try {
+			if (!hasUnstaged(this.cwd)) return { commit: true };
+		} catch (e) {
+			return unreadable(e);
+		}
 		return {
 			commit: true,
 			note: "[COMMIT GATE] The suite passed on the working tree, but some changes are not staged, so what this commit holds is not verified. Stage everything you mean to commit, or say so in your summary.",

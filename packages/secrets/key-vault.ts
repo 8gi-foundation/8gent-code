@@ -15,6 +15,7 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
+import { systemProgram } from "../core/system-program";
 import { SecretVault } from "./index";
 
 const SERVICE = "8gent-provider-keys";
@@ -117,7 +118,14 @@ export class MacKeychainBackend extends IndexedBackend {
 		super();
 	}
 	protected read(account: string): string | undefined {
-		const r = this.run("security", ["find-generic-password", "-s", SERVICE, "-a", account, "-w"]);
+		const r = this.run(systemProgram("security"), [
+			"find-generic-password",
+			"-s",
+			SERVICE,
+			"-a",
+			account,
+			"-w",
+		]);
 		const out = r.stdout.trim();
 		return r.ok && out ? out : undefined;
 	}
@@ -127,13 +135,13 @@ export class MacKeychainBackend extends IndexedBackend {
 		if (!/^[A-Za-z0-9_.@:/-]+$/.test(account)) throw new Error("keychain account not usable");
 		const hex = Buffer.from(value, "utf8").toString("hex");
 		const line = `add-generic-password -s ${SERVICE} -a ${account} -X ${hex} -U\n`;
-		return this.run("security", ["-i"], line).ok && this.read(account) !== undefined;
+		return this.run(systemProgram("security"), ["-i"], line).ok && this.read(account) !== undefined;
 	}
 	protected remove(account: string): void {
-		this.run("security", ["delete-generic-password", "-s", SERVICE, "-a", account]);
+		this.run(systemProgram("security"), ["delete-generic-password", "-s", SERVICE, "-a", account]);
 	}
 	available(): boolean {
-		return this.run("security", ["list-keychains"]).ok;
+		return this.run(systemProgram("security"), ["list-keychains"]).ok;
 	}
 }
 

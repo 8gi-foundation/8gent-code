@@ -258,3 +258,118 @@ describe("resume keeps the record true", () => {
 		);
 	});
 });
+
+describe("a saved chat says whether it read synced notes (#148)", () => {
+	const old = process.env.EIGHT_DATA_DIR;
+	beforeEach(() => {
+		process.env.EIGHT_DATA_DIR = path.join(dir, "data");
+	});
+	afterEach(() => {
+		if (old === undefined) Reflect.deleteProperty(process.env, "EIGHT_DATA_DIR");
+		else process.env.EIGHT_DATA_DIR = old;
+	});
+	const synced = (text: string) => {
+		fs.mkdirSync(path.join(dir, "data", "memory"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "data", "memory", "synced-notes.json"), text);
+	};
+	/** A chat file from before the flag existed, last active at `when`. */
+	const chatFrom = (when: string) => {
+		fs.rmSync(path.join(dir, "tree", "oldchat1.jsonl"), { force: true });
+		const s = SessionStore.create({ id: "oldchat1", cwd: "/work/a" }, dir);
+		s.append(m("user", "hi"));
+		fs.utimesSync(s.file, new Date(when), new Date(when));
+	};
+	const FIRST_SYNC = JSON.stringify({ since: Date.parse("2026-12-20T00:00:00Z") });
+
+	test("an older chat: no notes on this computer, or last active before the first sync, is no", () => {
+		chatFrom("2026-12-21T00:00:00Z");
+		expect(mgr.get("oldchat1")?.readSyncedNotes).toBe(false);
+		synced(FIRST_SYNC);
+		chatFrom("2026-12-19T00:00:00Z");
+		expect(mgr.get("oldchat1")?.readSyncedNotes).toBe(false);
+	});
+
+	test("an older chat active after the first sync, or an unreadable record of it, is yes, and stays yes", () => {
+		synced(FIRST_SYNC);
+		chatFrom("2026-12-21T00:00:00Z");
+		expect(mgr.get("oldchat1")?.readSyncedNotes).toBe(true);
+		// A saver that knows only its own turns cannot clear it, nor does losing the record.
+		mgr.save("oldchat1", [m("user", "hi"), m("assistant", "yo")], { readSyncedNotes: false });
+		fs.rmSync(path.join(dir, "data"), { recursive: true });
+		expect(mgr.get("oldchat1")?.readSyncedNotes).toBe(true);
+		expect(mgr.store("oldchat1")?.fork(undefined).readSyncedNotes).toBe(true);
+		synced("not json");
+		chatFrom("2001-01-01T00:00:00Z");
+		expect(mgr.get("oldchat1")?.readSyncedNotes).toBe(true);
+	});
+
+	test("an old chat saved again before anyone looked is judged by its old time, not by now", () => {
+		synced(FIRST_SYNC);
+		chatFrom("2026-12-19T00:00:00Z");
+		mgr.save("oldchat1", [m("user", "hi"), m("assistant", "yo")]);
+		expect(mgr.get("oldchat1")?.readSyncedNotes).toBe(false);
+	});
+
+	test("the terminal's saver records it from the live conversation", () => {
+		synced(FIRST_SYNC);
+		let read = false;
+		const tui = new SessionManager(dir, () => read);
+		const { id } = tui.create({});
+		tui.update(id, [m("user", "hi")]);
+		expect(tui.get(id)?.readSyncedNotes).toBe(false);
+		read = true;
+		tui.update(id, [m("user", "hi")]);
+		read = false;
+		tui.update(id, [m("user", "hi"), m("assistant", "yo")]);
+		expect(tui.get(id)?.readSyncedNotes).toBe(true);
+	});
+
+	test("once a chat says yes, a later no from its store or a save does not take it back", () => {
+		const { id } = mgr.create({});
+		mgr.save(id, [m("user", "hi")], { readSyncedNotes: true });
+		mgr.store(id)?.noteSyncedNotes(false);
+		mgr.save(id, [m("user", "hi"), m("assistant", "yo")], { readSyncedNotes: false });
+		expect(mgr.get(id)?.readSyncedNotes).toBe(true);
+	});
+
+	test("an old .json chat active after the first sync is yes, also once moved to the tree", () => {
+		synced(FIRST_SYNC);
+		const legacy = {
+			id: "legacy01",
+			model: "m",
+			provider: "p",
+			cwd: "/work/a",
+			messageCount: 1,
+			createdAt: "2026-12-21T00:00:00Z",
+			lastActiveAt: "2026-12-21T00:00:00Z",
+			messages: [m("user", "hi")],
+		};
+		fs.writeFileSync(path.join(dir, "legacy01.json"), JSON.stringify(legacy));
+		expect(mgr.get("legacy01")?.readSyncedNotes).toBe(true);
+		// store() moves it into the tree store; the copy keeps the answer.
+		expect(mgr.store("legacy01")?.readSyncedNotes).toBe(true);
+		expect(SessionStore.exists("legacy01", dir)).toBe(true);
+		expect(mgr.get("legacy01")?.readSyncedNotes).toBe(true);
+	});
+
+	test("an imported chat that does not say is yes when notes are on this computer", () => {
+		synced(FIRST_SYNC);
+		const s = SessionStore.create({ id: "export01", cwd: "/work/a" }, path.join(dir, "from"));
+		s.append(m("user", "hi"));
+		const text = s.exportJSONL().replaceAll(/,"readSyncedNotes":(true|false)/g, "");
+		expect(text).not.toContain("readSyncedNotes");
+		const imp = SessionStore.importJSONL(text, { sessionsDir: path.join(dir, "to") });
+		expect(imp.readSyncedNotes).toBe(true);
+	});
+
+	test("a time-travel fork keeps the flag, and a checkpoint that does not say is judged by its age", async () => {
+		const { TimeTravelStore, checkpointReadNotes } = await import("./timetravel/checkpoint-store");
+		const tt = new TimeTravelStore({ dataDir: path.join(dir, "tt") });
+		const held = tt.save("tt-held", [m("user", "hi")], { reason: "manual", readSyncedNotes: true });
+		expect(tt.fork("tt-held", held.id, "tt-fork").readSyncedNotes).toBe(true);
+		synced(FIRST_SYNC);
+		const silent = tt.save("tt-old", [m("user", "hi")], { reason: "manual" });
+		expect(silent.readSyncedNotes).toBeUndefined();
+		expect(checkpointReadNotes(silent)).toBe(true);
+	});
+});

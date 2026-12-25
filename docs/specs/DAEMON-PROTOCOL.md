@@ -192,8 +192,7 @@ Sent to every other client bound to the session when one sends `prompt`. The sen
 - After every turn on a shared session the daemon saves the user/assistant history to the
   session store (SessionManager format plus `channel`; harness notes and the planning gate are
   left out), so the TUI and a later `session:attach` can resume it after a daemon restart.
-- Approvals are unchanged: `approval:*` still reaches only the registered approval bridge, and a
-  prompt from an attached client runs with no approval turn.
+- Approvals are unchanged: `approval:*` still reaches only the registered approval bridge.
 - `sessions:list` (v1.0) is unchanged.
 - `session:resume` follows the same rules. A live telegram session is resumed only by the
   registered approval bridge; table, delegation and computer sessions never. Joining a live
@@ -362,6 +361,20 @@ Client -> { "type": "prompt", "text": "Fix the auth bug in login.ts" }
 
 The client must have an active session (via `session:create` or `session:resume`). If not, the daemon responds with an error.
 
+### Text that must stay on this computer (#141)
+
+```
+Client -> { "type": "session:where" }
+Server -> { "type": "session:where", "sessionId": "s_abc123_xyz", "onDevice": true, "held": false, "provider": "ollama", "model": "..." }
+Client -> { "type": "prompt", "text": "...", "stayLocal": true }
+```
+
+`session:where` says which model this socket's session will really use and whether it runs on this computer. `onDevice` is false when there is no session. `held` is true when the conversation stays on this computer (below). Treat no answer as "could not check" and send no voice text. A daemon older than this question answers `unknown message type`; update the bridge and the daemon together.
+
+A `stayLocal` prompt goes to a model on this computer or nowhere. If the session's model is elsewhere the daemon answers "Not sent" and the text enters neither the history nor the journal. Once one is accepted, the whole conversation is held to models here: after an error, for helpers it starts, after a change of model, and after a restart. The Telegram bridge sends every voice note this way. Table sessions are held the same way from the start, unless `EIGHT_TABLE_CONSENT_CLOUD=1`.
+
+In a held conversation, a tool call that could reach the network (web, MCP, a shell command that is not plainly read-only, any tool not known to be local) needs a person's yes to that exact call, in every mode (#201). With nobody to ask it is refused. The conversation saves no memories, and never starts a helper on a hosted command-line tool.
+
 ### Response Flow
 
 The daemon processes the prompt asynchronously. As the agent works, the client receives a stream of events:
@@ -495,6 +508,67 @@ Server -> {
 GET http://localhost:18789/health
 -> { "status": "ok", "sessions": 2, "uptime": 3600.5 }
 ```
+
+## Roam (v1.10)
+
+Roam lets a phone browser WATCH a running session over our own WireGuard network (#143, slice 1,
+viewer only). It is a second listener, separate from the gateway port, and is off by default.
+
+- **Off by default.** Nothing listens unless `EIGHT_ROAM=1` at daemon start or the Mac user
+  types `/roam on` in a loopback `tui` client. It needs `EIGHT_ROAM_BIND` (this Mac's WireGuard
+  address; never `0.0.0.0`, `::` or loopback), `EIGHT_ROAM_SUBNET` (the range of that network,
+  such as `10.8.0.0/24`; there is no default, and without it roam does not start), the port `EIGHT_ROAM_PORT` (default 18790), and a configured daemon token. If the
+  WireGuard address disappears the listener closes. It never falls back to another address.
+  `EIGHT_ROAM_SUBNET` is owner configuration (floor /8): setting it to cover a LAN lets roam bind
+  a LAN address, so give only the range of your WireGuard network.
+- **Routes.** `GET /roam`, `GET /roam/app.js`, `GET /roam/app.css` and the WebSocket upgrade at
+  `/roam/ws`. Every other path, including `/health`, `/audit/access` and every daemon route, is an
+  empty 404. The daemon token and the `auth` frame do not exist on this port. The page is served
+  over http inside WireGuard (not a secure context; no `crypto.subtle`, see the PR), with
+  `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`, exact `Host` and exact
+  `Origin` (`http://<bind>:<port>`) required on the upgrade. The CSP also carries
+  `connect-src 'self' ws://<bind>:<port>` (never a wildcard) because older iOS Safari does not
+  match `ws:` to `'self'`.
+- **Strangers get silence.** A source address that is not a paired device, while no pairing
+  window is open, is closed with no frame and no text (HTTP: empty 404).
+- **Pairing.** The Mac user runs `/roam pair`: a code (8 characters, 40 bits, 5 minutes, one
+  use, 3 tries counted across ALL sources) is printed with the listener address. The phone sends
+  `{ "type": "roam:pair", "code": "<code>", "label": "<name>" }`. A right code is not enough:
+  the Mac shows the label and source address and waits for `/roam yes` (`/roam no` or 60 s of
+  nothing is No). Then the phone receives `{ "type": "roam:paired", "deviceId", "secret", "role": "viewer" }` once.
+- **Credential.** `<dataDir>/roam/devices.json` (0600, dir 0700) holds, per device: id, label,
+  role `viewer`, the 256-bit secret, the paired WireGuard address, created and expiry (30 days,
+  rotating on use). The file is therefore equivalent to the device secret: whoever reads it can
+  answer the proof for those devices, from the paired address only, as a viewer only, until
+  expiry or `/roam revoke`. It is not the daemon token.
+- **Proof.** On connect a paired source gets `{ "type": "roam:challenge", "nonce", "connId" }`
+  and answers `{ "type": "roam:auth", "deviceId", "role": "viewer", "mac" }` where
+  `mac = HMAC-SHA256(secret, "roam1|<nonce>|<connId>|<role>|<deviceId>")` (hex). The nonce is
+  random, single use, valid 30 s, compared in constant time. The device, its expiry and the peer
+  address are checked again on EVERY frame; a mismatch closes the socket (`roam: wrong network`).
+- **Refusals.** A refused proof closes the socket after `{ "type": "roam:refused", "reason": "revoked" }`
+  (the device was removed or has expired: the phone drops its saved key and shows the pair form) or
+  `"reason": "retry"` (a slow connect, a moved address, a bad proof: the phone keeps its key and
+  retries). A pairing that does not finish answers `roam:pair-bad` (wrong code) or
+  `roam:pair-denied` with `"reason": "no"` or `"timeout"`.
+- **Frames a viewer may send.** `session:list` (live sessions only), `session:attach` (live,
+  shareable channels only), `session:detach`, `session:abort`, `ping`. `prompt` returns
+  `viewer cannot send prompts`; every other type returns `frame not allowed for a viewer`. A
+  viewer cannot declare a channel, resume, create, persist or use the `home` alias.
+- **What a viewer receives.** The transcript on attach (the existing 200-message cap) and only
+  `agent:stream`, `user:message`, `session:end` and `agent:error` events, reduced to the fields
+  the page uses (`agent:stream` is `sessionId`, `chunk`, `final`; an error is a fixed plain line, never
+  the provider's text; notices meant for the Mac's own terminal, such as the pairing code, are
+  never sent). Never tool calls, tool results, audio or approvals.
+- **Limits.** 10 s to authenticate, 1 unauthenticated socket per source, 4 sockets in all, 64 KiB
+  frames before auth, 40 frames per 10 s per source.
+- **Audit.** Every pair, attach, list, abort, refusal and revoke is written to the access audit
+  with the device label, source address, action and session id. No prompt, transcript or secret text.
+- **Control.** `/roam on|off|pair|yes|no|revoke <label>|status`, loopback `tui` only.
+  `revoke` closes the device's sockets within 1 s and the row is gone after a restart. `off`
+  closes the listener and every socket.
+- **Not in slice 1.** Operator role, prompts from a phone, approval cards on a phone, passkeys.
+  A phone never gets a shell (`run_command` is hard-denied for any future roam turn).
 
 ## Keep-Alive
 
@@ -964,6 +1038,7 @@ goal package only emits in-memory `GoalEvent` records.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.10 | 2026-12-21 | Add Roam, slice 1: a viewer-only phone listener over WireGuard (`/roam`, `roam:*` frames), pairing, per-device proof, `/roam` control. Rewrite the shared-sessions approval line for remote peers. (#143) |
 | 1.9 | 2026-10-23 | Add the `identify` proof bound to the dialled address, the operator token and `home:declare`, the Telegram home session attach rule, the `turn-origin` capability and `origin` on turn-output events, and `daemon.json`. (#4829, #4834) |
 | 1.8 | 2026-10-23 | Add `commands` (accepted slash names) to `session:created`, `session:resumed` and `/health`. |
 | 1.7 | 2026-10-20 | Add `capabilities` (`["input-gate"]`) to `session:created`, `session:resumed` and `/health`. |

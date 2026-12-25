@@ -7,8 +7,9 @@
  * implementations (`OpenRouterClient`, `DeepSeekClient`) directly - bypassing
  * that gate. This module reuses the SAME local, deterministic anonymizer
  * (`packages/permissions/pii-anonymizer.ts`) to close that bypass for cloud
- * clients only. Local clients (ollama / lmstudio / apfel / apple-foundation)
- * never call this - their data never leaves the device.
+ * clients only. The clients that can be pointed at another computer or at a rented
+ * model (ollama / lmstudio / apfel / anthropic) have their own gate, `outboundFor` in
+ * `packages/ai/pii-egress.ts`. Only apple-foundation has none: it always runs on this device.
  *
  * Mirrors the providers-gate behaviour exactly:
  *   1. anonymize outbound messages (shared reverse map across the turn),
@@ -22,11 +23,8 @@
  * engine; it only imports the published anonymizer surface.
  */
 
-import {
-	anonymizeMessages,
-	deanonymize,
-	verifyClean,
-} from "../../permissions/pii-anonymizer";
+import { gateOutboundRequest } from "../../ai/pii-egress";
+import { deanonymize } from "../../permissions/pii-anonymizer";
 import type { LLMClient, LLMResponse, Message } from "../types";
 import { OllamaClient } from "./ollama";
 
@@ -49,6 +47,8 @@ export function resolveLocalFallback(): LLMClient | null {
 export interface OutboundGate {
 	/** Pseudonymized messages, safe to send to a cloud provider. */
 	messages: Message[];
+	/** The tool declarations with their text masked, names kept (#191). */
+	tools: object[];
 	/** Per-turn reverse map (pseudonym -> raw). Empty when nothing was masked. */
 	map: Map<string, string>;
 	/**
@@ -76,27 +76,25 @@ function contentToString(content: Message["content"]): string {
  * Anonymization runs on the flattened text of each message. When a message has
  * structured (image) content we replace it with the anonymized text form, since
  * the only maskable surface is the text and the cloud must not see raw text PII.
+ *
+ * Tool declarations go through the same pass, so a name in both gets one pseudonym.
  */
-export function anonymizeOutbound(messages: Message[]): OutboundGate {
+export function anonymizeOutbound(messages: Message[], tools: object[] = []): OutboundGate {
 	try {
 		const flat = messages.map((m) => ({
 			role: m.role,
 			content: contentToString(m.content),
-			__orig: m,
 		}));
-		const gated = anonymizeMessages(flat);
-		const joined = gated.messages.map((m) => m.content).join("\n");
-		if (!verifyClean(joined)) {
-			return { messages, map: new Map(), clean: false };
-		}
+		// Throws when personal data survives in a message.
+		const gated = gateOutboundRequest(flat, tools, "");
 		const rebuilt: Message[] = gated.messages.map((m, i) => ({
 			...messages[i],
 			content: m.content,
 		}));
-		return { messages: rebuilt, map: gated.map, clean: true };
+		return { messages: rebuilt, tools: gated.tools, map: gated.map, clean: true };
 	} catch {
 		// Anonymizer unavailable / errored: cannot prove the payload is clean.
-		return { messages, map: new Map(), clean: false };
+		return { messages, tools, map: new Map(), clean: false };
 	}
 }
 

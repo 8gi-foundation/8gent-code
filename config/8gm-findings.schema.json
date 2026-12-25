@@ -1,0 +1,49 @@
+{
+	"$comment": "The shape of a finding recorded by the 8GM harness. omp's subagents yield a schema-validated object the parent reads directly - 'no prose to parse' - and the 8GM agents' rules already say that a finding without a citation is a hunch. This makes that a check rather than a promise. The schema is governance: the harness may not weaken it, and `scripts/check-8gm-findings.mjs` fails when a finding does not match.",
+	"version": 1,
+	"required": ["id", "agent", "claim", "citations", "verdict"],
+	"fields": {
+		"id": {
+			"type": "string",
+			"pattern": "^f-[0-9a-f]{6,}$",
+			"why": "an id nobody can quote is not an id"
+		},
+		"agent": {
+			"type": "string",
+			"enum": [
+				"8gm-comprehension",
+				"8gm-design-critic",
+				"8gm-elephant",
+				"8gm-implementation-readiness",
+				"8gm-intermediate-zoom-out",
+				"8gm-zoom-out"
+			],
+			"why": "a finding without an author cannot be asked about it later"
+		},
+		"claim": {
+			"type": "string",
+			"minLength": 12,
+			"why": "a claim must be a sentence that could be false"
+		},
+		"citations": {
+			"type": "array",
+			"minItems": 1,
+			"items": {
+				"type": "object",
+				"required": ["path", "sha"],
+				"properties": {
+					"path": { "type": "string", "minLength": 1 },
+					"sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+					"line": { "type": "number", "minimum": 1 }
+				},
+				"why": "a claim with no path and no SHA is a hunch, and the harness says so"
+			}
+		},
+		"verdict": {
+			"type": "string",
+			"enum": ["block", "warn", "note"],
+			"why": "a finding with no verdict cannot gate anything"
+		},
+		"recordedAt": { "type": "string" }
+	}
+}

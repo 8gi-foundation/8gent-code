@@ -14,8 +14,10 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,7 +42,9 @@ import {
 	sessionShellCommand,
 	setTmuxRunForTest,
 	spawnTmuxSession,
+	startScriptPath,
 	sweepDeadRuns,
+	sweepStartScripts,
 	thisTmuxRun,
 	tmuxArgv,
 } from "./tmux-session.js";
@@ -85,7 +89,8 @@ const tmuxServes = (() => {
 
 const live = tmuxServes && process.env.TMUX_INTEGRATION === "1";
 
-describe("buildTmuxNewSessionArgs", () => {
+// POSIX only: there is no tmux on Windows.
+describe.skipIf(process.platform === "win32")("buildTmuxNewSessionArgs", () => {
 	it("builds detached new-session with size and command", () => {
 		const args = buildTmuxNewSessionArgs({
 			sessionId: "term-abc",
@@ -124,7 +129,7 @@ describe("buildTmuxNewSessionArgs", () => {
 	});
 });
 
-describe("buildSendKeysArgs", () => {
+describe.skipIf(process.platform === "win32")("buildSendKeysArgs", () => {
 	it("types the text literally with -l and a -- guard", () => {
 		expect(buildSendKeysArgs("term-x", "hello world")).toEqual([
 			"send-keys",
@@ -162,13 +167,13 @@ describe("buildSendKeysArgs", () => {
 	});
 });
 
-describe("buildEnterKeyArgs", () => {
+describe.skipIf(process.platform === "win32")("buildEnterKeyArgs", () => {
 	it("presses Enter as a key, in its own call", () => {
 		expect(buildEnterKeyArgs("term-x")).toEqual(["send-keys", "-t", "=term-x:", "Enter"]);
 	});
 });
 
-describe("buildPipePaneArgs", () => {
+describe.skipIf(process.platform === "win32")("buildPipePaneArgs", () => {
 	it("builds pipe-pane to a log file with -o so the pipe is open", () => {
 		const args = buildPipePaneArgs("term-x", "/tmp/x.log");
 		expect(args[0]).toBe("pipe-pane");
@@ -182,7 +187,7 @@ describe("buildPipePaneArgs", () => {
 	});
 });
 
-describe("parseLogTail", () => {
+describe.skipIf(process.platform === "win32")("parseLogTail", () => {
 	it("returns all lines + the new byte offset on first read", () => {
 		const log = "a\nb\nc\n";
 		expect(parseLogTail(log, 0)).toEqual({ lines: ["a", "b", "c"], nextOffset: 6 });
@@ -239,7 +244,7 @@ afterAll(() => {
 	rmSync(TMP, { recursive: true, force: true });
 });
 
-describe("spawnTmuxSession — live", () => {
+describe.skipIf(process.platform === "win32")("spawnTmuxSession — live", () => {
 	it.if(live)(
 		"text spelling a key name is typed literally, not pressed",
 		async () => {
@@ -252,7 +257,8 @@ describe("spawnTmuxSession — live", () => {
 			liveSessions.push(handle.sessionId);
 			await sendKeys(handle.sessionId, "echo KEYNAME-C-u-BSpace-Up", { appendEnter: false });
 			await sendKeys(handle.sessionId, "", { appendEnter: false });
-			await sendKeys(handle.sessionId, "C-u", { appendEnter: false });
+			// Enter ends the line: the log only gives whole lines, and a pressed C-u would leave nothing to run.
+			await sendKeys(handle.sessionId, "C-u", { appendEnter: true });
 			await new Promise((r) => setTimeout(r, 600));
 			const concat = readSessionLog(handle.logPath, 0).lines.join("\n");
 			expect(concat).toContain("echo KEYNAME-C-u-BSpace-Up");
@@ -260,6 +266,73 @@ describe("spawnTmuxSession — live", () => {
 			await killTmuxSession(handle.sessionId);
 		},
 		8000,
+	);
+
+	it.if(live)(
+		"a command that ends at once still leaves its output in the log",
+		async () => {
+			// A tmux that waits before a log that comes in its own call, so a log attached after
+			// the start is always too late here, not once in a while.
+			const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
+			const bin = mkdtempSync(join(TMP, "slow-"));
+			writeFileSync(
+				join(bin, "tmux"),
+				`#!/bin/sh\ncase " $* " in *" new-session "*) ;; *" pipe-pane "*) sleep 1 ;; esac\nexec '${real}' "$@"\n`,
+				{ mode: 0o755 },
+			);
+			const before = process.env.PATH;
+			process.env.PATH = `${bin}:${before}`;
+			try {
+				const handle = await spawnTmuxSession({
+					command: "echo",
+					args: ["QUICK-END"],
+					cwd: process.cwd(),
+					logPath: tmpLog("quick"),
+				});
+				liveSessions.push(handle.sessionId);
+				const seen = () => readSessionLog(handle.logPath, 0).lines.join("\n").includes("QUICK-END");
+				for (let t = 0; t < 80 && !seen(); t++) await new Promise((r) => setTimeout(r, 25));
+				expect(seen()).toBe(true);
+			} finally {
+				process.env.PATH = before;
+			}
+		},
+		15_000,
+	);
+
+	it.if(live)(
+		"a session runs on an account with no login shell, as a service account has",
+		async () => {
+			const open = async (command: string, args: string[], name: string) => {
+				const handle = await spawnTmuxSession({
+					command,
+					args,
+					cwd: process.cwd(),
+					logPath: tmpLog(name),
+				});
+				liveSessions.push(handle.sessionId);
+				return handle;
+			};
+			await open("/bin/sh", ["-i"], "keeps-server"); // the option below needs a running server
+			const refusing = join(mkdtempSync(join(TMP, "nologin-")), "nologin");
+			writeFileSync(refusing, "#!/bin/sh\necho 'This account is currently not available.'\nexit 1\n", {
+				mode: 0o755,
+			});
+			const option = (...rest: string[]) =>
+				execFileSync("tmux", tmuxArgv(rest), { encoding: "utf8" }).trim();
+			const before = option("show-options", "-gv", "default-shell");
+			option("set-option", "-g", "default-shell", refusing);
+			try {
+				const handle = await open("echo", ["NO-LOGIN-SHELL"], "nologin");
+				const log = () => readSessionLog(handle.logPath, 0).lines.join("\n");
+				for (let t = 0; t < 80 && log() === ""; t++) await new Promise((r) => setTimeout(r, 25));
+				expect(log()).toContain("NO-LOGIN-SHELL");
+				expect(log()).not.toContain("not available");
+			} finally {
+				option("set-option", "-g", "default-shell", before);
+			}
+		},
+		15_000,
 	);
 
 	it.if(live)(
@@ -310,7 +383,7 @@ describe("spawnTmuxSession — live", () => {
 // #146: every call goes to the app's own tmux server
 // -------------------------------------------------------
 
-describe("private tmux socket", () => {
+describe.skipIf(process.platform === "win32")("private tmux socket", () => {
 	it("every tmux argv carries -S and this run's own socket path first", () => {
 		const run = thisTmuxRun();
 		expect(run.socketPath.endsWith(`${process.pid}-${run.id.split("-")[1]}.sock`)).toBe(true);
@@ -420,7 +493,7 @@ describe("private tmux socket", () => {
 	);
 });
 
-describe("composeShellCommand", () => {
+describe.skipIf(process.platform === "win32")("composeShellCommand", () => {
 	it("no args passes the command line through as written", () => {
 		expect(composeShellCommand("echo hi; ls")).toBe("echo hi; ls");
 		expect(composeShellCommand("ls", [])).toBe("ls");
@@ -450,9 +523,15 @@ describe("composeShellCommand", () => {
 
 /** Variables /bin/sh itself may set, besides the ones the wrapper passes. */
 const SHELL_OWN = new Set(["PWD", "OLDPWD", "SHLVL", "_"]);
-const ALLOWED = new Set<string>([...SESSION_ENV_ALLOW, "TERM", "EIGHT_UNATTENDED", ...SHELL_OWN]);
+const ALLOWED = new Set<string>([
+	...SESSION_ENV_ALLOW,
+	"TERM",
+	"EIGHT_UNATTENDED",
+	"EIGHT_PARENT_SESSION",
+	...SHELL_OWN,
+]);
 
-describe("session environment", () => {
+describe.skipIf(process.platform === "win32")("session environment", () => {
 	const run = thisTmuxRun();
 	/** The app's own environment as it might be inside the person's tmux, with secrets. */
 	const appEnv = {
@@ -516,7 +595,7 @@ describe("session environment", () => {
 // S0: an 8gent in a session has nobody present (issue 180)
 // -------------------------------------------------------
 
-describe("EIGHT_UNATTENDED in every session", () => {
+describe.skipIf(process.platform === "win32")("EIGHT_UNATTENDED in every session", () => {
 	const run = thisTmuxRun();
 	const out = (env: Record<string, string>) =>
 		execFileSync(
@@ -572,7 +651,7 @@ describe("EIGHT_UNATTENDED in every session", () => {
 
 // The child is a real bun process inside a real tmux server. It prints what core/one-yes.ts
 // and the permission manager say about it, found by its own parents (ps), nothing injected.
-describe("a child 8gent in an owned tmux session (live)", () => {
+describe.skipIf(process.platform === "win32")("a child 8gent in an owned tmux session (live)", () => {
 	const HOME = join(TMP, "h");
 	const probe = join(TMP, "probe.ts");
 	const root = join(dirname(new URL(import.meta.url).pathname), "..");
@@ -683,4 +762,190 @@ console.log(JSON.stringify({ pane: inOwnedPane(), forced: forcedUnattended(), va
 		},
 		60000,
 	);
+});
+
+// #171: the server keeps the environment it was started with and shows it on its socket.
+describe.skipIf(process.platform === "win32")("the tmux server's own environment (live)", () => {
+	it.if(tmuxServes)(
+		"holds no key of this process, and what tmux needs",
+		async () => {
+			const planted = {
+				TELEGRAM_BOT_TOKEN: "invented-0000:planted",
+				ZZ_PROVIDER_API_KEY: "invented-key",
+				ZZ_PLAIN_NAME: "invented-plain",
+				EIGHT_SHELL_ENV_PASS: "ZZ_PLAIN_NAME",
+			};
+			const names = Object.keys(planted);
+			const before = new Map(names.map((k) => [k, process.env[k]]));
+			const prev = thisTmuxRun();
+			// A run of its own, so this session starts a new server and not one from an earlier test.
+			setTmuxRunForTest(newTmuxRun(join(TMP, "env")));
+			Object.assign(process.env, planted);
+			let id = "";
+			try {
+				id = (
+					await spawnTmuxSession({
+						command: "sleep",
+						args: ["30"],
+						cwd: TMP,
+						logPath: tmpLog("server-env"),
+					})
+				).sessionId;
+				const shown = execFileSync("tmux", tmuxArgv(["show-environment", "-g"]), {
+					encoding: "utf-8",
+				});
+				const has = (n: string) => shown.split("\n").some((l) => l.startsWith(`${n}=`));
+				expect(names.filter(has)).toEqual([]);
+				expect(["HOME", "PATH"].filter((n) => !has(n))).toEqual([]);
+			} finally {
+				for (const [k, v] of before) {
+					if (v === undefined) Reflect.deleteProperty(process.env, k);
+					else process.env[k] = v;
+				}
+				if (id) await killTmuxSession(id);
+				setTmuxRunForTest(prev);
+			}
+		},
+		30000,
+	);
+});
+
+// 8SO F2 on #164: a start file holds a session's command line and sandbox rules until its shell
+// reads it. One a crash left is removed at the next start, and nothing else is.
+describe.skipIf(process.platform === "win32")("start files a crash left", () => {
+	const noServer = () => {
+		throw Object.assign(new Error("no server running"), { status: 1 });
+	};
+	const stuckServer = () => "still here\n";
+	let n = 0;
+	const fresh = () => {
+		const dir = join(TMP, `st${n++}`);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		return dir;
+	};
+	const write = (p: string) => writeFileSync(p, 'rm -f -- "$0"\nsandboxed line\n', { mode: 0o600 });
+	const DEAD_PID = 2147483000;
+
+	it("the start file name carries the run that wrote it", () => {
+		const run = newTmuxRun("/x", 123);
+		expect(startScriptPath(run, "8gent-term-abc")).toBe(`/x/${run.id}.8gent-term-abc.start`);
+	});
+
+	it("a dead run's start file is removed, with its socket and owner record", () => {
+		const dir = fresh();
+		const dead = newTmuxRun(dir, DEAD_PID);
+		writeFileSync(dead.socketPath, "");
+		writeFileSync(dead.ownerPath, `${DEAD_PID}\n`, { mode: 0o600 });
+		const file = startScriptPath(dead, "8gent-term-0123456789ab");
+		write(file);
+		const swept = sweepDeadRuns(dir, noServer, () => false, newTmuxRun(dir, process.pid));
+		expect(swept).toEqual([dead.id]);
+		expect(existsSync(file)).toBe(false);
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("a start file left after a clean exit (no socket, no record) is removed once its run is dead", () => {
+		const dir = fresh();
+		const dead = newTmuxRun(dir, DEAD_PID);
+		const file = startScriptPath(dead, "term-x-y");
+		write(file);
+		sweepDeadRuns(dir, noServer, () => false, newTmuxRun(dir, process.pid));
+		expect(existsSync(file)).toBe(false);
+	});
+
+	it("a live run's start file, still waiting to run, is kept", () => {
+		const dir = fresh();
+		const other = newTmuxRun(dir, DEAD_PID);
+		writeFileSync(other.ownerPath, `${DEAD_PID}\n`, { mode: 0o600 });
+		const file = startScriptPath(other, "8gent-term-0123456789ab");
+		write(file);
+		// Its process is alive: nothing of it is touched.
+		sweepDeadRuns(dir, noServer, (pid) => pid === DEAD_PID, newTmuxRun(dir, process.pid));
+		expect(existsSync(file)).toBe(true);
+		// Alive even with no owner record yet: still kept.
+		rmSync(other.ownerPath);
+		sweepDeadRuns(dir, noServer, (pid) => pid === DEAD_PID, newTmuxRun(dir, process.pid));
+		expect(existsSync(file)).toBe(true);
+	});
+
+	it("this run's own start file is kept", () => {
+		const dir = fresh();
+		const self = newTmuxRun(dir, DEAD_PID);
+		const file = startScriptPath(self, "8gent-term-0123456789ab");
+		write(file);
+		sweepDeadRuns(dir, noServer, () => false, self);
+		expect(existsSync(file)).toBe(true);
+	});
+
+	it("a dead run whose tmux server would not stop keeps its start file: the server may still start it", () => {
+		const dir = fresh();
+		const dead = newTmuxRun(dir, DEAD_PID);
+		writeFileSync(dead.socketPath, "");
+		writeFileSync(dead.ownerPath, `${DEAD_PID}\n`, { mode: 0o600 });
+		const file = startScriptPath(dead, "8gent-term-0123456789ab");
+		write(file);
+		expect(sweepDeadRuns(dir, stuckServer, () => false, newTmuxRun(dir, process.pid))).toEqual([]);
+		expect(existsSync(file)).toBe(true);
+	});
+
+	it("a run with a socket but an unreadable owner record keeps its start file", () => {
+		const dir = fresh();
+		const dead = newTmuxRun(dir, DEAD_PID);
+		writeFileSync(dead.socketPath, "");
+		writeFileSync(dead.ownerPath, "not a pid\n", { mode: 0o600 });
+		const file = startScriptPath(dead, "8gent-term-0123456789ab");
+		write(file);
+		sweepDeadRuns(dir, noServer, () => false, newTmuxRun(dir, process.pid));
+		expect(existsSync(file)).toBe(true);
+	});
+
+	it("only names this code makes: anything else ending in .start is kept", () => {
+		const dir = fresh();
+		const keep = [
+			"term-x-y.start", // no run id
+			`${DEAD_PID}-0123abcd.start`, // no session id
+			`${DEAD_PID}-0123ABCD.term-x.start`, // run id not as made
+			`${DEAD_PID}-0123abcd.te.rm.start`, // a dot in the session id
+			"notes.txt",
+		];
+		for (const k of keep) write(join(dir, k));
+		sweepDeadRuns(dir, noServer, () => false, newTmuxRun(dir, process.pid));
+		expect(readdirSync(dir).sort()).toEqual([...keep].sort());
+	});
+
+	it("a link or a folder with a start file name is kept, and what a link points at is untouched", () => {
+		const dir = fresh();
+		const dead = newTmuxRun(dir, DEAD_PID);
+		const target = join(TMP, `target${n}`);
+		write(target);
+		const before = statSync(target);
+		symlinkSync(target, startScriptPath(dead, "linked"));
+		mkdirSync(startScriptPath(dead, "folder"));
+		sweepDeadRuns(dir, noServer, () => false, newTmuxRun(dir, process.pid));
+		expect(readdirSync(dir).sort()).toEqual(
+			[`${dead.id}.folder.start`, `${dead.id}.linked.start`].sort(),
+		);
+		const after = statSync(target);
+		expect([after.ino, after.size, after.mtimeMs]).toEqual([before.ino, before.size, before.mtimeMs]);
+	});
+
+	it("a linked run folder, or one owned by another user, is never swept", () => {
+		const real = fresh();
+		const dead = newTmuxRun(real, DEAD_PID);
+		const file = startScriptPath(dead, "8gent-term-0123456789ab");
+		write(file);
+		const link = join(TMP, `lnk${n}`);
+		symlinkSync(real, link);
+		sweepDeadRuns(link, noServer, () => false, newTmuxRun(link, process.pid));
+		expect(existsSync(file)).toBe(true);
+		const uid = process.getuid?.();
+		if (uid !== undefined) {
+			const names = readdirSync(real);
+			expect(sweepStartScripts(real, names, () => false, newTmuxRun(real, 1), uid + 1)).toEqual([]);
+			expect(existsSync(file)).toBe(true);
+			expect(sweepStartScripts(real, names, () => false, newTmuxRun(real, 1), uid)).toEqual([
+				`${dead.id}.8gent-term-0123456789ab.start`,
+			]);
+		}
+	});
 });

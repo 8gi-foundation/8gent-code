@@ -43,7 +43,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
+import { modelOnDevice } from "../providers/local-providers";
+import { setsGitProgram } from "./git-settings";
 import { CLOUD_METADATA_REASON, findMetadataHost } from "./metadata-hosts";
+import { SEND_WORDS, type Send, commandSend } from "./send-acts";
 import { splitPipeline, tokenize } from "./src/workspace-boundary";
 
 /**
@@ -73,6 +76,10 @@ export interface GitState {
 }
 
 export interface CommandPolicyContext {
+	/** Whether a send goes with no question: named at the start, or Infinite (send-gate.ts). */
+	covered?: (send: Send) => boolean;
+	/** Receives every send on the line. The line is then read to its end, whatever else asks. */
+	collect?: Send[];
 	git: GitState;
 	/** The user pinned a local provider: every network command asks. */
 	pinnedLocalProvider: boolean;
@@ -1413,9 +1420,42 @@ export function isLoopbackOnlyFetch(argv: string[]): boolean {
 // ── the decision ──────────────────────────────────────────────────────────
 
 const PUSH_REASON = "it can push to the default branch";
+export const GIT_PROGRAM_REASON = "it changes a git setting that can start a program";
+
+/** Whether this argv is a git command that changes, or sets for one run, a setting that can start a program. */
+export const changesGitProgram = (argv: string[], moreArgs = false): boolean =>
+	setsGitProgram(argv, (name) => GIT_BUILTINS.has(name), moreArgs);
 
 /** Environment that changes which repository or git configuration git reads. */
 const GIT_ENV_ASSIGNMENT = /^(GIT_\w+|HOME|XDG_CONFIG_HOME)=/;
+
+/** What this argv sends. A git alias that can reach push counts, and so does one that cannot be read. */
+export function sendIn(argv: string[], git: GitState, dir?: string): Send | null {
+	return commandSend(argv, (name) => {
+		if (!name || GIT_BUILTINS.has(name)) return false;
+		try {
+			return pushCapableAliases(git.aliases(dir)).has(name.toLowerCase());
+		} catch {
+			return true;
+		}
+	});
+}
+
+/** The programs whose sends a person can name, by their own name: a path or a runner may start another. */
+const NAMED_PROGRAM = /^(git|gh|vercel|now|vc)$/;
+/** One quoted or bare word after another, with nothing in them that a shell reads as more than text. */
+const PLAIN_WORDS = /^(?:[\w./:@%+=,^~-]|[ \t]|'[^']*'|"[^"$`\\!]*")+$/;
+
+/**
+ * The send this line is, or null. The line is that one command and nothing else: no second command,
+ * shell, wrapper, pipe, redirect, substitution or assignment. A line that only holds a send is not one.
+ */
+export function plainSend(command: string, git: GitState): Send | null {
+	const line = command.trim();
+	if (!PLAIN_WORDS.test(line) || commandSegments(line).length !== 1) return null;
+	const argv = tokenize(line);
+	return NAMED_PROGRAM.test(argv[0] ?? "") ? sendIn(argv, git) : null;
+}
 
 /** What earlier segments of one command line did to the state git will see. */
 interface LineState {
@@ -1475,7 +1515,19 @@ function argvReason(
 	if (
 		pushTargetsDefaultBranch(argv, ctx.git, { appendsArgs: moreArgs, dir: line.dir, unknownRepo })
 	) {
+		ctx.collect?.push({ act: "push", hard: true });
 		return PUSH_REASON;
+	}
+	// Before the sends: naming a push at the start does not name a program to run with it.
+	if (!ctx.collect && changesGitProgram(argv, moreArgs)) return GIT_PROGRAM_REASON;
+	const send = sendIn(argv, ctx.git, line.dir);
+	if (send) {
+		// Only the command as it stands is what was named: no wrapper, no other folder or repository.
+		const plain = raw.length === argv.length && !unknownRepo && !line.dir && !moreArgs;
+		const found: Send = plain ? send : { ...send, hard: true };
+		ctx.collect?.push(found);
+		if (!ctx.covered?.(found)) return `it is ${SEND_WORDS[found.act]}`;
+		return null;
 	}
 
 	const use = networkUse(argv);
@@ -1494,7 +1546,7 @@ function argvReason(
 		for (const payload of findPayloads(argv)) {
 			if (payload.length === 0) continue;
 			const inner = argvReason(payload, ctx, depth + 1, line, moreArgs || payload.includes("{}"));
-			if (inner) return inner;
+			if (inner && !ctx.collect) return inner;
 		}
 	}
 	return null;
@@ -1524,10 +1576,22 @@ function plainCdTarget(raw: string[], dir: string | undefined): string | null {
 	return path.isAbsolute(target) ? target : path.join(dir ?? ".", target);
 }
 
-/** Carry what this segment does to the state later segments' git commands see. */
+/** Commands that set a name later commands read. */
+const SETS_NAMES =
+	/^(export|declare|typeset|readonly|local|read|mapfile|readarray|printf|set|alias)$/;
+
+/** This may choose another project for a later gh: by GH_REPO or GH_HOST, a name we cannot read, or gh itself. */
+function choosesProject(raw: string[]): boolean {
+	if (raw.some((t) => /\bGH_[A-Z]/.test(t))) return true;
+	const at = raw.findIndex((t) => SETS_NAMES.test(t));
+	if (at >= 0 && raw.slice(at + 1).some((t) => SHELL_EXPANSION.test(t))) return true;
+	return raw.some((t) => path.basename(t) === "gh") && raw.includes("set-default");
+}
+
+/** Carry what this segment does to the state later segments' git and gh commands see. */
 function advanceLine(line: LineState, raw: string[]): void {
 	const first = raw[0] ?? "";
-	if (raw.some((t) => /CDPATH/.test(t))) {
+	if (raw.some((t) => /CDPATH/.test(t)) || choosesProject(raw)) {
 		line.unknownRepo = true;
 		return;
 	}
@@ -1593,12 +1657,12 @@ export function mustAskReason(
 			for (const t of raw) {
 				if (/\s/.test(t)) {
 					const inner = mustAskReason(t, ctx, depth + 1, { ...line });
-					if (inner) return inner;
+					if (inner && !ctx.collect) return inner;
 				}
 			}
 		}
 		const reason = argvReason(raw, ctx, depth, line);
-		if (reason) return reason;
+		if (reason && !ctx.collect) return reason;
 		advanceLine(line, raw);
 	}
 	return null;
@@ -1699,21 +1763,14 @@ export function repoGitState(
 	};
 }
 
-/** Providers that run on the user's machine. */
-export const LOCAL_PROVIDERS = new Set([
-	"8gent",
-	"ollama",
-	"lmstudio",
-	"llama-server",
-	"apfel",
-	"apple-foundation",
-]);
-
 /** EIGHT_PROVIDERS_ALLOW names only local providers: a pinned local setup by config. */
-export function allowListIsLocalOnly(value: string | undefined): boolean {
+export function allowListIsLocalOnly(
+	value: string | undefined,
+	env: Record<string, string | undefined> = process.env,
+): boolean {
 	const list = (value ?? "")
 		.split(",")
 		.map((s) => s.trim().toLowerCase())
 		.filter(Boolean);
-	return list.length > 0 && list.every((p) => LOCAL_PROVIDERS.has(p));
+	return list.length > 0 && list.every((p) => modelOnDevice(p, undefined, env));
 }

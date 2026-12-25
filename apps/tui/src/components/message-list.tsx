@@ -355,6 +355,28 @@ export function MessageList({
 	const chatMessages = chatItems.map((i) => i.message);
 	const trailById = new Map(chatItems.map((i) => [i.message.id, i.trail]));
 
+	// A tool-call item renders as a reply-less assistant turn, so a turn that DID answer
+	// still shows "No reply." on the item above the answer. Collect the items that have an
+	// answer later in the same turn (an assistant message with words, before the next user
+	// message) and stay quiet on those: the answer is already on screen.
+	const answeredAfter = (() => {
+		const ids = new Set<string>();
+		let laterAnswer = false;
+		for (let i = chatItems.length - 1; i >= 0; i--) {
+			const m = chatItems[i].message;
+			if (m.role === "user") {
+				laterAnswer = false;
+				continue;
+			}
+			if (m.role === "assistant" && m.content.trim()) {
+				laterAnswer = true;
+				continue;
+			}
+			if (laterAnswer) ids.add(m.id);
+		}
+		return ids;
+	})();
+
 	// Folded mode (#5170): the live trail is one status row; every finished turn
 	// keeps its results, and a turn a blocked step ended gets one plain sentence.
 	const lastItemId = chatItems[chatItems.length - 1]?.message.id;
@@ -598,6 +620,7 @@ export function MessageList({
 								fold={foldFor(message)}
 								liveTool={liveTool}
 								turnStartedAt={turnStartedAt}
+								answeredAfter={answeredAfter.has(message.id)}
 								onToggleTrace={onToggleTrace}
 								onToggleCompaction={onToggleCompaction}
 								onAnimationStart={(id) => {
@@ -642,6 +665,8 @@ interface MessageItemProps {
 	fold?: TraceFold;
 	liveTool?: string | null;
 	turnStartedAt?: number;
+	/** An answer arrived later in this turn: never claim "No reply." above it. */
+	answeredAfter?: boolean;
 	onToggleTrace?: () => void;
 	/** Fires once on first mount when isNew=true. Parent uses it to record
 	 *  that this message has begun its typing animation, so future remounts
@@ -692,6 +717,7 @@ function MessageItem({
 	fold,
 	liveTool = null,
 	turnStartedAt = 0,
+	answeredAfter = false,
 	onToggleTrace,
 	onToggleCompaction,
 	onAnimationStart,
@@ -921,7 +947,7 @@ function MessageItem({
 			{/* A turn that ended with calls and no words says so, quietly. Never while a
 			    turn still runs: a queued follow-up lands after the trail, which settles it
 			    to a reply-less item although its turn is mid-flight (#4756). */}
-			{!isUser && !turnRunning && !message.content.trim() && trail.length > 0 ? (
+			{!isUser && !turnRunning && !answeredAfter && !message.content.trim() && trail.length > 0 ? (
 				<MutedText>No reply.</MutedText>
 			) : null}
 

@@ -13,6 +13,7 @@
  * `ANTHROPIC_API_KEY`; never logs the key.
  */
 
+import { deanonymizeDeep, outboundFor } from "../../ai/pii-egress";
 import type { LLMClient, LLMResponse, Message, MessageContent } from "../types";
 
 const DEFAULT_BASE_URL = "https://api.anthropic.com/v1";
@@ -59,23 +60,31 @@ export class AnthropicClient implements LLMClient {
 	}
 
 	async chat(messages: Message[], tools?: object[]): Promise<LLMResponse> {
+		// Always pseudonyms: whatever the address, a vendor's model does not run on this machine.
+		const out = outboundFor(
+			"anthropic",
+			this.model,
+			this.baseUrl,
+			messages.map((m) => ({ role: m.role, content: flattenContent(m.content) })),
+			tools,
+		);
 		// Anthropic carries the system prompt out-of-band, not as a message.
-		const systemMessage = messages.find((m) => m.role === "system");
-		const otherMessages = messages.filter((m) => m.role !== "system");
+		const systemMessage = out.messages.find((m) => m.role === "system");
+		const otherMessages = out.messages.filter((m) => m.role !== "system");
 
 		const body: Record<string, unknown> = {
 			model: this.model,
 			max_tokens: 4096,
 			messages: otherMessages.map((m) => ({
 				role: m.role === "assistant" ? "assistant" : "user",
-				content: flattenContent(m.content),
+				content: m.content,
 			})),
 		};
 		if (systemMessage) {
-			body.system = flattenContent(systemMessage.content);
+			body.system = systemMessage.content;
 		}
 		if (tools && tools.length > 0) {
-			body.tools = tools.map(toAnthropicTool);
+			body.tools = out.tools.map(toAnthropicTool);
 		}
 
 		const response = await fetch(`${this.baseUrl}/messages`, {
@@ -87,12 +96,10 @@ export class AnthropicClient implements LLMClient {
 		if (!response.ok) {
 			const errorText = await response.text().catch(() => "");
 			const safeText = errorText.replace(this.apiKey, "[REDACTED]");
-			throw new Error(
-				`Anthropic error: ${response.status} ${response.statusText} - ${safeText}`,
-			);
+			throw new Error(`Anthropic error: ${response.status} ${response.statusText} - ${safeText}`);
 		}
 
-		const data = await response.json();
+		const data = deanonymizeDeep(await response.json(), out.map);
 
 		let content = "";
 		const toolCalls: NonNullable<LLMResponse["message"]["tool_calls"]> = [];

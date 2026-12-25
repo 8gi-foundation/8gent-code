@@ -104,6 +104,14 @@ describe("redact: bounded time", () => {
 		for (const s of inputs) redact(s);
 		expect(performance.now() - t0).toBeLessThan(500);
 	});
+	test("a long run of digits stays fast", () => {
+		const digits = "1".repeat(100_000);
+		for (const s of [digits, `${digits}:`, `${digits}:${"a".repeat(29)}`]) {
+			const t0 = performance.now();
+			redact(s);
+			expect(performance.now() - t0).toBeLessThan(500);
+		}
+	});
 });
 
 describe("bot tokens and env-style secrets", () => {
@@ -111,6 +119,11 @@ describe("bot tokens and env-style secrets", () => {
 		const t = "123456789:AAEhBOweik6ad9r_QXv45nQSzIuPDwF9wQy";
 		expect(redact(`x ${t} y`)).not.toContain(t);
 		expect(redact(`https://api.telegram.org/bot${t}/getMe`)).not.toContain("AAEhBOwe");
+	});
+	test("a bot token is caught whatever the length of its number", () => {
+		const tail = "AAEhBOweik6ad9r_QXv45nQSzIuPDwF9wQy";
+		for (const id of ["12", "12345", "4503599627370495", "9".repeat(17)])
+			expect(redact(`token ${id}:${tail} end`)).toBe("token [REDACTED_BOT_TOKEN] end");
 	});
 	test("redacts the value of a secret-named env line, keeps the name", () => {
 		const out = redact("DB_PASSWORD=p4ss\nMY_API_KEY: abc123");

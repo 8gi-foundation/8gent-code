@@ -331,8 +331,9 @@ export const BUILT_IN_SLASH_COMMANDS: BuiltInSlashCommandDef[] = [
 	{
 		name: "me",
 		aliases: [],
-		description: "Show, add to or forget what 8gent knows about you (needs EIGHT_ME=1)",
-		usage: "/me [add <text> | forget <name>]",
+		description:
+			"Show, add to or forget what 8gent knows about you, and confirm or undo proposed terms (needs EIGHT_ME=1)",
+		usage: "/me [add <text> | forget <name> | confirm <term> | undo <term>]",
 	},
 	{
 		name: "toolshed",

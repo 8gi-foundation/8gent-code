@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { partialCloneWithout } from "../../../tests/partial-clone";
 import type { RunSessionStore } from "../../eight/run-session.js";
 import { parseRunArgs, runRunCommand } from "../../eight/run.js";
 import {
@@ -16,6 +17,7 @@ import {
 	DURABLE_EXIT,
 	buildSignature,
 	durableResumeNotice,
+	effectLanded,
 	headlessDurableGate,
 	setDurableRoot,
 } from "./durable-verify.js";
@@ -240,3 +242,19 @@ describe("durable turns, slice 3: verified effects", () => {
 		expect(parseRunArgs(["-p", "x", "--resume"]).continueLatest).toBe(true);
 	});
 });
+
+test.skipIf(process.platform === "win32")(
+	"checking a commit starts nothing the repository names, and does not fetch what a clone lacks",
+	() => {
+		const marker = path.join(home, "marker");
+		const program = path.join(home, "program");
+		fs.writeFileSync(program, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+		git("init", "-q", "-b", "main");
+		fs.writeFileSync(path.join(work, "a.txt"), "a\n");
+		git("add", ".");
+		git("commit", "-qm", "first");
+		partialCloneWithout(work, "HEAD^{tree}", program);
+		expect(effectLanded({ t: "commit", dir: work, head: null, index: "x", msg: "x" })).toBe(false);
+		expect(fs.existsSync(marker)).toBe(false);
+	},
+);

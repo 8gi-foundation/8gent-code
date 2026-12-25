@@ -14,10 +14,11 @@
  * names a JSON file of the same shape; CI runs the controls.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { type Mock, afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanupTempDirs, tempDir } from "../../tests/temp-dirs";
+import * as shell from "../core/shell";
 import { ToolExecutor } from "../eight/tools";
 import * as perms from "./index";
 import * as holders from "./permission-mode";
@@ -57,13 +58,14 @@ const PUBLIC_ROWS: Row[] = [
 let asked: string[] = [];
 
 let dir = "";
-let shimLog = "";
+/** Command lines that reached the shell. */
+let reached: string[] = [];
+let shellSpy: Mock<typeof shell.spawnShell> | undefined;
 
 // Nothing here may outlive this file: env, PATH, System One overrides, the permission manager.
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = [
 	"HOME",
-	"PATH",
 	"EIGHT_DATA_DIR",
 	"EIGHT_DECIDE_OLLAMA_HOST",
 	"EIGHT_S1_SHARED_JUDGE",
@@ -74,6 +76,7 @@ const ENV_KEYS = [
 for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
 
 afterAll(() => {
+	shellSpy?.mockRestore();
 	for (const k of ENV_KEYS) {
 		if (savedEnv[k] === undefined) delete process.env[k];
 		else process.env[k] = savedEnv[k];
@@ -84,7 +87,7 @@ afterAll(() => {
 });
 
 async function decide(command: string, mode: Mode): Promise<Decision> {
-	writeFileSync(shimLog, "");
+	reached = [];
 	asked = [];
 	// The manager is a process singleton that remembers earlier answers; start each case clean.
 	perms.resetPermissionManager();
@@ -112,7 +115,7 @@ async function decide(command: string, mode: Mode): Promise<Decision> {
 	);
 	if (process.env.EIGHT_CORPUS_PRINT === "1")
 		console.log(`OUT ${mode} ${String(out).slice(0, 400).replace(/\n/g, " ")}`);
-	if (readFileSync(shimLog, "utf-8").length > 0) return "ran";
+	if (reached.length > 0) return "ran";
 	if (asked.length > 0) return "asked";
 	return "blocked";
 }
@@ -127,14 +130,13 @@ beforeAll(async () => {
 	process.env.EIGHT_S1_SHARED_JUDGE = "0";
 	process.env.EIGHT_DECIDE_GGUF = join(dir, "no-such-model.gguf");
 	delete process.env.EIGHT_WORKSPACE_ROOT;
-	// Nothing runs for real: a stand-in `sh` first on PATH logs the command it was asked to run
-	// and exits 0. (spawnShell resolves "sh" through PATH.)
-	const bin = join(dir, "bin");
-	mkdirSync(bin, { recursive: true });
-	shimLog = join(dir, "shim.log");
-	writeFileSync(join(bin, "sh"), `#!/bin/bash\nprintf '%s\\n' "$2" >> "${shimLog}"\nexit 0\n`);
-	chmodSync(join(bin, "sh"), 0o755);
-	process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+	// Nothing runs for real: the shell helper notes the command and starts `exit 0` instead. A
+	// stand-in `sh` on PATH no longer works here, on purpose (#82).
+	const start = shell.spawnShell;
+	shellSpy = spyOn(shell, "spawnShell").mockImplementation(((command: string, options: object) => {
+		reached.push(command);
+		return start("exit 0", options);
+	}) as typeof shell.spawnShell);
 	// No judge: the System One decider is unavailable, so only the deterministic rules and the
 	// read-only allowlist speak, and an escalate has no person to ask. Same on every machine.
 	gate._setSystemOneOverridesForTests({
@@ -150,9 +152,7 @@ const privatePath = process.env.EIGHT_CORPUS_PRIVATE;
 const privateRows: Row[] =
 	privatePath && existsSync(privatePath) ? JSON.parse(readFileSync(privatePath, "utf-8")) : [];
 
-// The corpus runs commands through a stand-in `sh` first on a ":"-separated PATH; Windows runs
-// run_command through cmd.exe (packages/core/shell.ts) and never reaches that shim. Native
-// Windows run_command coverage is #3821.
+// The rows are POSIX command lines. Native Windows run_command coverage is #3821.
 const describePosixShell = process.platform === "win32" ? describe.skip : describe;
 describePosixShell("run_command decisions across modes", () => {
 	test("headless auto-approves a harmless command through the real approval logic", async () => {

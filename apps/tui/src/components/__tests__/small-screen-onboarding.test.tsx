@@ -124,7 +124,8 @@ describe("onboarding on a small terminal", () => {
 	test("the one-line status names the next step; the full guide is behind /provider", () => {
 		expect(NO_MODEL_HINT).toBe("No model yet. Type /provider to choose one.");
 		const guide = guidanceText(undefined, "Ollama at localhost:11434 did not answer.");
-		expect(guide).toContain("/provider ollama");
+		// The local path names llama.cpp's llama-server first (c2cf6350).
+		expect(guide).toContain("/provider llama-server");
 		expect(guide).toContain("8gent keys set openrouter");
 	});
 });

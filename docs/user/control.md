@@ -41,6 +41,8 @@ Write `~/.8gent/jobs/<name>.json`, one file per loop:
 
 Update the file whenever the state changes, and write `done` when the loop ends. A `running` row whose file has not been touched for 60 minutes (set `staleAfterMin` in the file to change it, or in `~/.8gent/control.json`) is shown as `stalled`.
 
+Run the loop on its own (a terminal, cron). A command that 8gent runs in a chat cannot read or write this folder.
+
 Write the file atomically so the tab never reads half of it: write to a temporary name in the same folder, then rename it over the real one.
 
 ```sh

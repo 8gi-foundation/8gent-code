@@ -166,7 +166,15 @@ export type AgentRuntime =
  * - openrouter / openrouter-free     -> openrouter
  * - apfel (apple-foundation), ollama -> ollama (apfel rides the ollama adapter
  *   chain, matching prior behaviour)
- * - undefined / unknown              -> ollama (safe local default)
+ * - undefined / unknown              -> ollama (the runtime default)
+ *
+ * llama.cpp's llama-server is the RECOMMENDED local server, and every screen now
+ * says so. It is not yet the runtime default, and the reason belongs here
+ * rather than in a plan: ollama has a dedicated dispatch path (chatOllama) and
+ * llama-server does not, so if llama-server were the only local provider the
+ * fail-closed reroute could itself fail on a missing model. The mode switch is
+ * small - 27 call sites across isOllamaEnabled, isLlamaServerSelected and
+ * resolveLocalServerKind. The dispatch path is the part that is not.
  */
 export function providerToRuntime(provider?: string): AgentRuntime {
 	if (provider === "lmstudio") return "lmstudio";

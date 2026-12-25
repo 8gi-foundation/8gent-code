@@ -97,7 +97,10 @@ describe("frozen hold-out loader (anti-train-on-test guarantee)", () => {
 		expect(meta._frozen).toBe(true);
 		expect(meta._never_train_on).toBe(true);
 		// And it physically lives under a holdout/ directory, apart from training data.
-		expect(DEFAULT_HOLDOUT_PATH).toContain("/holdout/");
+		// The PROMISE is that the directory is named holdout - not that the path is
+		// spelled with a slash, which is only true on POSIX. So the segments are
+		// compared, and the promise holds on every platform.
+		expect(DEFAULT_HOLDOUT_PATH.split(/[\\/]/)).toContain("holdout");
 	});
 
 	test("a file WITHOUT the frozen marker is refused (treated as empty -> reject)", () => {

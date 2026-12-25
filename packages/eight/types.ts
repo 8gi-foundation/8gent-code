@@ -159,6 +159,10 @@ export interface AgentEventCallbacks {
 	}) => void;
 	/** A steering message (Agent.steer) was delivered into the running turn (D1). */
 	onSteer?: (event: { text: string }) => void;
+	/** Synced note text entered this conversation for the first time (#148): mark its saved copy. */
+	onSyncedNotesHeld?: () => void;
+	/** Text that stays on this computer entered this conversation for the first time (#141, #206). */
+	onStaysHere?: () => void;
 	onCompaction?: (event: {
 		summary: string;
 		tokensBefore: number;
@@ -297,6 +301,10 @@ export interface AgentConfig {
 	 * mode, today's behaviour.
 	 */
 	permission?: import("../permissions/permission-mode").PermissionModeHolder;
+	/** This agent never reads notes synced from other tools: its replies can leave the computer (#148). */
+	noSyncedNotes?: boolean;
+	/** This conversation goes only to models on this computer, failover and helpers included (#141). */
+	stayLocal?: boolean;
 }
 
 export interface LLMResponse {

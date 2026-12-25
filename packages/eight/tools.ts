@@ -10,6 +10,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type ExtractVideoMode, extractVideo, formatExtractVideoResult } from "@8gent/eyes/marlin";
 import { z } from "zod";
+import { decideReadSize } from "../decide/read";
+import type { Decider } from "../decide/index";
 import {
 	type FormattingStop,
 	checkDraftConstraints,
@@ -82,14 +84,11 @@ import {
 	detectScreenScale,
 	validateDesktopActArgs,
 } from "../computer/desktop-act";
-import {
-	askOnTerminal,
-	desktopApprovalCard,
-	desktopApprovalDetails,
-	redactDesktopArgs,
-} from "../computer/desktop-approval";
+import { desktopApprovalCard, desktopApprovalDetails } from "../computer/desktop-approval";
 import { DESKTOP_POLICY_ACTION, desktopPolicyContext } from "../computer/desktop-policy";
 import { desktopPreflight } from "../computer/preflight";
+import { newModelId } from "../core/model-id";
+import { forcedUnattended } from "../core/one-yes";
 import {
 	type ResolvedShell,
 	activeShellKind,
@@ -131,6 +130,7 @@ import {
 } from "../lsp";
 import { formatToolResult, getMCPClient } from "../mcp";
 import { getMemoryManager } from "../memory";
+import { type NoteReader, mustStay, rememberRefusal, recallForModel } from "../memory/synced-note";
 import {
 	ALLOWED_PATHS_DESCRIPTION,
 	CHECK_AGENT_DESCRIPTION,
@@ -143,6 +143,7 @@ import {
 	listAgentsTool,
 	spawnAgentTool,
 } from "../orchestration/delegation-tools";
+import { currentAgentDepth } from "../orchestration/index";
 import {
 	type PermissionManager,
 	channelDenialMessage,
@@ -157,6 +158,14 @@ import {
 	folderLabel,
 } from "../permissions/cd-prefix";
 import { commandDir, withCommandDir } from "../permissions/command-policy";
+import {
+	UNATTENDED_CARRY_ON,
+	askDesktop,
+	desktopGate,
+	isDesktopTool,
+	leavesTo,
+	someoneToAsk,
+} from "../permissions/desktop-gate";
 import {
 	editScopeViolation,
 	emptyOldTextError,
@@ -173,8 +182,9 @@ import {
 	askMcpStartApproval,
 	mcpPolicyContext,
 } from "../permissions/mcp-gate";
-import { toolShellEnv } from "../permissions/nested-guard";
 import { filterToolOutput } from "../permissions/output-filter";
+import { assertWriteAgreed, withFileToolGate } from "../permissions/file-tool-gate";
+import { isWithheld, lookNow } from "../permissions/held-files";
 import { type PathAccess, validatePath as guardPath } from "../permissions/path-guard.js";
 import {
 	type PermissionModeHolder,
@@ -185,6 +195,7 @@ import {
 	runWithPermissionHolder,
 	systemOneEnvFor,
 } from "../permissions/permission-mode";
+import { openOne } from "../permissions/open-one";
 import { preSpawnRefusal } from "../permissions/pre-spawn-backstops";
 import {
 	isReadAllowed,
@@ -192,13 +203,13 @@ import {
 	readAllowPrefixes,
 	terminalBoundaryText,
 } from "../permissions/read-allow";
-import { osReadSpec } from "../permissions/read-boundary";
+import { savedChatCheck } from "../permissions/read-boundary";
 import { REFUSAL_LEAD, REFUSAL_NOTE, refusalLead } from "../permissions/refusal-lead";
 import {
+	RunCommandSandboxRequired,
+	installRefusedNote,
 	osReadNotice,
-	osReadRefusal,
-	runCommandSandboxRefusal,
-	wrapRunCommand,
+	wrapRunCommandArgv,
 } from "../permissions/run-command-sandbox";
 import {
 	CreatedFiles,
@@ -208,8 +219,14 @@ import {
 	watchWrite,
 } from "../permissions/s1-created-files";
 import { isolatedInlinePython } from "../permissions/s1-inline-python";
+import { sandboxedCommand } from "../permissions/sandboxed-command";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
+import { ModelValue, argvDisplay } from "../permissions/argv-display";
+import { type SendAct, commandSend } from "../permissions/send-acts";
+import { commandSendStop, sendGate } from "../permissions/send-gate";
+import { commandYes, shellStartGate } from "../permissions/shell-start-gate";
 import { systemOneGate, systemOneMode } from "../permissions/system-one-gate";
+import { defaultVetRulesPath, vetCommand } from "../permissions/vet-rules";
 import { ToolG8 } from "../permissions/toolg8.js";
 import { hasTuiApprovalHandler, requestTuiApproval } from "../permissions/tui-approval-channel";
 import type { PolicyActionType } from "../permissions/types.js";
@@ -275,13 +292,9 @@ import { formatCommandOutput } from "./command-output";
 import { CommitGate, type CommitTarget, parseGitCommit } from "./commit-gate";
 import { formatEditNotFound } from "./edit-hint";
 import { linksFooter } from "./file-links";
-import {
-	ENV_PASS_HINT,
-	GH_ENV_NAMES,
-	GIT_ENV_NAMES,
-	buildChildEnv,
-	withheldAny,
-} from "./harness/child-env";
+import { ENV_PASS_HINT, judgedShellEnv, runCommandEnv, withheldAny } from "./harness/child-env";
+import { heldGit, lookForHeldGit } from "./harness/held-git";
+import { gitAddArgs, planToolGh, planToolGit } from "./harness/tool-git";
 import { isErrorToolResult } from "./honesty";
 import { downscaleNote, imageMaxSide } from "./image-fit";
 import { IssueBlameGate, issueBodyOf } from "./issue-blame";
@@ -429,6 +442,7 @@ export function safePath(userPath: string, workingDirectory: string, access: Pat
 	if (!guard.ok) {
 		throw new Error(`Path blocked by path-guard: ${guard.reason} ("${userPath}")`);
 	}
+	if (access === "write") assertWriteAgreed(userPath, workingDirectory);
 
 	// Expand a leading `~` to the real home directory BEFORE normalizing, so a
 	// model-supplied "~/notes.txt" resolves to the actual home path instead of
@@ -448,6 +462,14 @@ export function safePath(userPath: string, workingDirectory: string, access: Pat
 
 	const normalizedBase = path.resolve(workingDirectory);
 	const normalizedTarget = path.resolve(absolutePath);
+
+	// Older chats are not for a new one to read, even with the home folder as the workspace (#153).
+	if (isWithheld(normalizedTarget))
+		throw new Error(
+			`Path blocked: "${userPath}" was written in a conversation that stays on this computer, and nobody agreed to send it to this model.`,
+		);
+	if (savedChatCheck()(normalizedTarget))
+		throw new Error(`Path blocked: "${userPath}" is in 8gent's saved chats.`);
 
 	// Allow the working directory itself
 	if (normalizedTarget === normalizedBase) return normalizedTarget;
@@ -555,7 +577,7 @@ function assertNoSymlinkEscape(target: string, base: string, userPath: string): 
  * Shared by the text-tool and native handlers.
  */
 export function resolveSpeakOut(out: unknown, workingDirectory: string): string {
-	const named = typeof out === "string" && out.trim() ? out.trim() : `speak-${Date.now()}.wav`;
+	const named = typeof out === "string" && out.trim() ? out.trim() : `${newModelId("speak-")}.wav`;
 	if (!named.toLowerCase().endsWith(".wav")) throw new Error(`out must end in .wav ("${named}")`);
 	const target = safePath(named, workingDirectory, "write");
 	// safePath is lexical. A directory symlink inside the workspace would carry the
@@ -650,34 +672,30 @@ export function confineRead(named: string, workingDirectory: string): string {
 
 /**
  * Execute a git command safely using spawn with argument arrays.
- * Prevents shell injection from LLM-generated arguments.
+ * Prevents shell injection from LLM-generated arguments. planToolGit decides the environment
+ * and switches, or refuses, and git starts inside run_command's OS sandbox (#93).
  */
-const GIT_NON_INTERACTIVE_ENV = {
-	GIT_TERMINAL_PROMPT: "0",
-	GIT_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS: "/usr/bin/true",
-	SSH_ASKPASS_REQUIRE: "force",
-	GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=no",
-};
-
-const SPAWN_NON_INTERACTIVE_ENV = {
-	...GIT_NON_INTERACTIVE_ENV,
-	DEBIAN_FRONTEND: "noninteractive",
-	NPM_CONFIG_YES: "true",
-};
-
-function spawnGit(args: string[], cwd: string): Promise<string> {
-	const TIMEOUT_MS = 30_000;
-	return new Promise(async (resolve) => {
-		const { spawn } = await import("node:child_process");
-		const proc = spawn("git", args, {
+async function spawnGit(args: string[], cwd: string): Promise<string> {
+	// A commit's hooks may run the project's checks.
+	const TIMEOUT_MS = args[0] === "commit" ? 120_000 : 30_000;
+	const plan = planToolGit(args, cwd);
+	if ("refusal" in plan) return plan.refusal;
+	const { spawn } = await import("node:child_process");
+	let argv: string[];
+	await lookNow();
+	try {
+		argv = wrapRunCommandArgv("git", plan.args);
+	} catch (err) {
+		if (err instanceof RunCommandSandboxRequired) return err.message;
+		throw err;
+	}
+	const [file, ...fileArgs] = argv as [string, ...string[]];
+	return new Promise((resolve) => {
+		const proc = spawn(file, fileArgs, {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: process.platform !== "win32",
-			env: {
-				...(buildChildEnv(process.env, GIT_ENV_NAMES) as NodeJS.ProcessEnv),
-				...GIT_NON_INTERACTIVE_ENV,
-			},
+			env: plan.env,
 		});
 		let stdout = "";
 		let stderr = "";
@@ -693,7 +711,10 @@ function spawnGit(args: string[], cwd: string): Promise<string> {
 		}, TIMEOUT_MS);
 		const finish = (code: number | null) => {
 			clearTimeout(timer);
-			resolve(code === 0 ? stdout.trim() : `Error (exit ${code}): ${stderr.trim()}`);
+			const hint = stderr.includes("transport 'file' not allowed")
+				? "\nThis remote is a folder, and pushing to it runs that folder's hooks. Use run_command."
+				: "";
+			resolve(code === 0 ? stdout.trim() : `Error (exit ${code}): ${stderr.trim()}${hint}`);
 		};
 		proc.on("close", finish);
 		proc.on("error", (err: Error) => {
@@ -871,6 +892,9 @@ const getEightBrowser = (workspace: string) => {
 	}
 	return eightBrowser;
 };
+const VERCEL_READ_CARD =
+	"Read your Vercel account: projects, deployments, domains and logs. One yes covers these reads until 8gent closes.";
+
 /**
  * 8gent Browser tabs share the person's logged-in session partition (8gent-browser #80), so tools that
  * act or capture there ask first, like desktop_*: gated as desktop_use, where no rule allows them.
@@ -1009,6 +1033,28 @@ export const OFFICE_SPEC_PARAMETERS: Record<OfficeToolName, Record<string, unkno
 
 export { REFUSAL_LEAD, REFUSAL_NOTE, refusalLead };
 
+/**
+ * The judge for read sizes, built once per process and only when it is first
+ * needed.
+ *
+ * `createDecider()` probes the machine for a backend, so a box with no local
+ * model would pay for a probe it will not use.
+ */
+let _readSizeDecider: Decider | null = null;
+let _readSizeDeciderTried = false;
+
+async function readSizeDecider(): Promise<Decider | null> {
+	if (_readSizeDeciderTried) return _readSizeDecider;
+	_readSizeDeciderTried = true;
+	try {
+		const { createDecider } = await import("../decide/index");
+		_readSizeDecider = createDecider();
+	} catch {
+		_readSizeDecider = null;
+	}
+	return _readSizeDecider;
+}
+
 export class ToolExecutor {
 	private workingDirectory: string;
 	private permissionManager: PermissionManager;
@@ -1084,6 +1130,8 @@ export class ToolExecutor {
 	 */
 	private visionCapable: () => Promise<boolean>;
 	private localRuntime: () => boolean;
+	/** May this session's model read notes synced from other tools (#146)? Unset: no. */
+	private importedNotes: NoteReader | undefined;
 	private tabVoice: string | undefined;
 	/**
 	 * Results the harness itself built with an image attachment (#4295). Held by
@@ -1108,6 +1156,7 @@ export class ToolExecutor {
 			visionCapable?: () => Promise<boolean>;
 			/** The model runs on this box, so read_image keeps the small image bound (#4293). */
 			localRuntime?: () => boolean;
+			importedNotes?: NoteReader;
 			/** Voice for `speak` when the call names none (the voice of the tab this 8gent serves). */
 			tabVoice?: string;
 			resolveVisionModel?: () => Promise<VisionRouterResult>;
@@ -1122,10 +1171,11 @@ export class ToolExecutor {
 		this.postSession = sessionId ?? `${agentId}-${process.pid}-${Date.now()}`;
 		this.permission = options.permission;
 		this.visionCapable = options.visionCapable ?? (async () => false);
+		this.importedNotes = options.importedNotes;
 		this.localRuntime = options.localRuntime ?? (() => true);
 		this.tabVoice = options.tabVoice;
 		this.resolveVisionModel =
-			options.resolveVisionModel ?? (() => findVisionModel({ preferLocal: true }));
+			options.resolveVisionModel ?? (() => findVisionModel({ preferLocal: true, localOnly: true }));
 		this.agentId = agentId;
 		this.unattended = options.unattended ?? false;
 		this.attended =
@@ -2675,7 +2725,19 @@ export class ToolExecutor {
 		// those rules match on (#3213). It was gated as `computer_use`, which
 		// has no rules, so every desktop call - quitting apps included - fell
 		// through to the engine's default allow and no card appeared.
-		const isDesktop = toolName.startsWith("desktop_") || BROWSER_ASK_FIRST.has(toolName);
+		if (isDesktopTool(toolName)) {
+			// A call that could never act is answered with what is wrong in it, not with a card.
+			const wrong = toolName === "desktop_act" ? validateDesktopActArgs(args) : null;
+			if (typeof wrong === "string") return wrong;
+			const refusal = await desktopGate(toolName, args, {
+				agentId: this.agentId,
+				cwd: this.workingDirectory,
+				leavesTo: () => leavesTo(this.importedNotes),
+				notes: this.importedNotes,
+			});
+			if (refusal) return refusal;
+		}
+		const asksInBrowser = BROWSER_ASK_FIRST.has(toolName);
 		const isMcpCall = toolName === "mcp_call_tool";
 		const filmWrites = toolName === "film_craft" ? filmCraftWriteTargets(args) : [];
 		// speak names its file in `out`, film_craft its first write target, everything else in `path`.
@@ -2695,7 +2757,7 @@ export class ToolExecutor {
 			ToolExecutor.TOOL_ACTION_MAP[toolName] ??
 			(isTermTool(toolName)
 				? "term_orchestration"
-				: isDesktop
+				: asksInBrowser
 					? (DESKTOP_POLICY_ACTION as PolicyActionType)
 					: isExtension
 						? (EXTENSION_POLICY_ACTION as PolicyActionType)
@@ -2716,7 +2778,7 @@ export class ToolExecutor {
 						: undefined;
 			const gateResult = this.toolG8.gate(this.agentId, policyAction, {
 				...(readPrefixes ? { allowedAbsolutePrefixes: readPrefixes } : {}),
-				...(isDesktop ? desktopPolicyContext(toolName, args) : {}),
+				...(asksInBrowser ? desktopPolicyContext(toolName, args) : {}),
 				...(isMcpCall ? mcpPolicyContext(String(args.server), String(args.tool)) : {}),
 				// Unattended sessions ask before an extension tool runs (default policy).
 				...(isExtension ? { tool: toolName, attended: this.attended } : {}),
@@ -2735,10 +2797,9 @@ export class ToolExecutor {
 				key: args.key as string,
 			});
 			const askFirst = !gateResult.allowed && gateResult.requiresApproval;
-			if (askFirst && isDesktop) {
-				const ownBrowser = BROWSER_ASK_FIRST.has(toolName) && isolatedBrowser();
-				if (!ownBrowser) {
-					const refusal = await this.askDesktopApproval(toolName, args, gateResult.reason);
+			if (askFirst && asksInBrowser) {
+				if (!isolatedBrowser()) {
+					const refusal = await this.askBrowserApproval(toolName, args, gateResult.reason);
 					if (refusal) return refusal;
 				}
 			} else if (askFirst && isMcpCall) {
@@ -2748,6 +2809,7 @@ export class ToolExecutor {
 					String(args.tool),
 					args.args as Record<string, unknown> | undefined,
 					gateResult.reason,
+					this.importedNotes,
 				);
 				if (refusal) return refusal;
 			} else if (!gateResult.allowed) {
@@ -2777,6 +2839,18 @@ export class ToolExecutor {
 			}
 		}
 
+		// File tools (#210, #212): 8gent's own files are refused, and a write inside .git asks. Last
+		// before the tool runs, on the arguments it runs with. A yes covers this call only.
+		return withFileToolGate(
+			toolName,
+			args,
+			this.workingDirectory,
+			() => this.dispatch(toolName, args),
+			this.importedNotes,
+		);
+	}
+
+	private async dispatch(toolName: string, args: Record<string, unknown>): Promise<string> {
 		// One-file extension tools (G1): after every gate above, never in a Table
 		// session. execute() then scrubs, filters and chips the result.
 		if (this.extensionRunner?.has(toolName)) {
@@ -2795,6 +2869,10 @@ export class ToolExecutor {
 		if (isTermTool(toolName)) {
 			return executeTermTool(toolName, args);
 		}
+
+		await lookForHeldGit(this.importedNotes, toolName, args);
+		const held = heldGit(this.importedNotes, toolName, args, this.workingDirectory);
+		if (held !== null) return held;
 
 		switch (toolName) {
 			// Code exploration
@@ -2864,6 +2942,7 @@ export class ToolExecutor {
 			}
 			case "search_files": {
 				const safeDir = safePath((args.path as string) || ".", this.workingDirectory, "read");
+				const inSavedChats = savedChatCheck();
 				return formatSearch(
 					await searchFiles({
 						root: safeDir,
@@ -2871,7 +2950,8 @@ export class ToolExecutor {
 						glob: args.glob as string | undefined,
 						ignoreCase: typeof args.ignoreCase === "boolean" ? args.ignoreCase : undefined,
 						// Same read guard as read_file: credential files and dirs are never walked.
-						allow: (abs) => guardPath(abs, this.workingDirectory, {}, "read").ok,
+						allow: (abs) =>
+							guardPath(abs, this.workingDirectory, {}, "read").ok && !inSavedChats(abs),
 					}),
 				);
 			}
@@ -2893,30 +2973,35 @@ export class ToolExecutor {
 			case "git_branch":
 				return spawnGit(["branch", "-a"], this.workingDirectory);
 			case "git_checkout":
+				if (String(args.branch).startsWith("-"))
+					return `[BLOCKED] git_checkout takes a branch, not the option ${args.branch}.`;
 				return spawnGit(["checkout", String(args.branch)], this.workingDirectory);
 			case "git_create_branch":
 				return spawnGit(["checkout", "-b", String(args.branch)], this.workingDirectory);
 			case "git_add": {
-				const files = String(args.files || ".")
-					.split(/\s+/)
-					.filter(Boolean);
-				return spawnGit(["add", ...files], this.workingDirectory);
+				const add = gitAddArgs(String(args.files || "."));
+				return "refusal" in add ? add.refusal : spawnGit(add, this.workingDirectory);
 			}
-			case "git_commit":
-				return this.gatedCommit(() =>
-					spawnGit(["commit", "-m", String(args.message)], this.workingDirectory),
-				);
+			case "git_commit": {
+				const commit = ["commit", "-m", String(args.message)];
+				// Asked first, so a commit that cannot run does not run the test suite either.
+				const plan = planToolGit(commit, this.workingDirectory);
+				if ("refusal" in plan) return plan.refusal;
+				return this.gatedCommit(() => spawnGit(commit, this.workingDirectory));
+			}
 			case "git_push": {
 				const pushArgs = ["push"];
 				if (args.setUpstream) pushArgs.push("-u", "origin", "HEAD");
-				return spawnGit(pushArgs, this.workingDirectory);
+				return (
+					(await this.argvRefusal("git", pushArgs)) ?? spawnGit(pushArgs, this.workingDirectory)
+				);
 			}
 
 			// GitHub CLI (spawn with arg arrays, no shell interpolation)
 			case "gh_pr_list":
 				return this.runCommand("gh pr list");
 			case "gh_pr_create":
-				return this.runSpawn("gh", [
+				return this.runGh([
 					"pr",
 					"create",
 					"--title",
@@ -2925,7 +3010,7 @@ export class ToolExecutor {
 					String(args.body || ""),
 				]);
 			case "gh_pr_view":
-				return this.runSpawn("gh", ["pr", "view", String(args.number || "")]);
+				return this.runGh(["pr", "view", String(args.number || "")]);
 			case "gh_issue_list":
 				return this.runCommand("gh issue list");
 			case "post_message": {
@@ -2973,7 +3058,7 @@ export class ToolExecutor {
 			case "gh_issue_create": {
 				const held = this.issueBlameGate.check(String(args.body || ""));
 				if (held) return held;
-				return this.runSpawn("gh", [
+				return this.runGh([
 					"issue",
 					"create",
 					"--title",
@@ -3169,24 +3254,55 @@ export class ToolExecutor {
 
 			// Vercel deployment tools
 			case "vercel_list_projects":
-				return vercelListProjects();
+				return this.vercel(
+					toolName,
+					"vercel-read",
+					VERCEL_READ_CARD,
+					undefined,
+					vercelListProjects,
+				);
 			case "vercel_get_deployments":
-				return vercelGetDeployments(args.projectId as string, args.limit as number);
+				return this.vercel(toolName, "vercel-read", VERCEL_READ_CARD, String(args.projectId), () =>
+					vercelGetDeployments(args.projectId as string, args.limit as number),
+				);
 			case "vercel_deploy":
-				return vercelDeploy(args.projectId as string);
+				return this.vercel(
+					toolName,
+					"deploy",
+					`Deploy the Vercel project ${args.projectId} again, to where its last deployment went. That is often the live site.`,
+					String(args.projectId),
+					() => vercelDeploy(args.projectId as string),
+				);
 			case "vercel_set_env":
-				return vercelSetEnv(
-					args.projectId as string,
-					args.key as string,
-					args.value as string,
-					args.target as string[],
+				return this.vercel(
+					toolName,
+					"setting",
+					`Set ${args.key} in the settings of the Vercel project ${args.projectId}, for ${args.target ? String(args.target).replace(/,/g, ", ") : "production, preview and development"}. The value is not shown.`,
+					String(args.projectId),
+					() =>
+						vercelSetEnv(
+							args.projectId as string,
+							args.key as string,
+							args.value as string,
+							args.target as string[],
+						),
 				);
 			case "vercel_get_env":
-				return vercelGetEnv(args.projectId as string);
+				return this.vercel(
+					toolName,
+					"setting-names",
+					`List the names of the settings of the Vercel project ${args.projectId}. Their values are not read.`,
+					String(args.projectId),
+					() => vercelGetEnv(args.projectId as string),
+				);
 			case "vercel_list_domains":
-				return vercelListDomains(args.projectId as string);
+				return this.vercel(toolName, "vercel-read", VERCEL_READ_CARD, String(args.projectId), () =>
+					vercelListDomains(args.projectId as string),
+				);
 			case "vercel_get_deployment_logs":
-				return vercelGetDeploymentLogs(args.deploymentId as string);
+				return this.vercel(toolName, "vercel-read", VERCEL_READ_CARD, undefined, () =>
+					vercelGetDeploymentLogs(args.deploymentId as string),
+				);
 
 			case "batch":
 				// Each call takes the owner's item gate, then re-enters execute(), as run_batch items do.
@@ -3568,6 +3684,36 @@ export class ToolExecutor {
 	// File Operations
 	// ============================================
 
+	/**
+	 * The smaller slice System One says is enough, or undefined.
+	 *
+	 * Never throws and never enlarges a read: a truncated read can hide the
+	 * answer, and the judge's answer is advisory.
+	 */
+	private async suggestedReadLimit(
+		absolutePath: string,
+		lineCount: number,
+		requested: number,
+	): Promise<number | undefined> {
+		const rawLimit = process.env.EIGHT_DECIDE_READ_LIMIT;
+		const rawThreshold = process.env.EIGHT_DECIDE_READ_THRESHOLD;
+		if (rawLimit === undefined || rawThreshold === undefined) return undefined;
+		const suggested = Number(rawLimit);
+		const threshold = Number(rawThreshold);
+		if (!Number.isFinite(suggested) || !Number.isFinite(threshold)) return undefined;
+		if (suggested >= requested) return undefined;
+		const decider = await readSizeDecider();
+		if (!decider) return undefined;
+		const verdict = await decideReadSize({
+			requested,
+			suggested,
+			state: `file: ${path.basename(absolutePath)}\nlines: ${lineCount}`,
+			decider,
+			threshold,
+		});
+		return verdict.limit ?? undefined;
+	}
+
 	private async readFile(
 		filePath: string,
 		offsetArg?: unknown,
@@ -3613,7 +3759,20 @@ export class ToolExecutor {
 		// Anchors per row with EIGHT_EDIT_FORMAT=hashline (#3472), else `cat -n`.
 		const numberRows = hashlineEnabled() ? hashLines : numberLines;
 		const offset = positiveInt(offsetArg);
-		const limit = positiveInt(limitArg);
+		let limit = positiveInt(limitArg);
+		// M2: System One may say the model's slice is more than the question
+		// needs. It is advisory, and it may only make the slice smaller: a
+		// truncated read can hide the answer, and a suggestion that enlarges
+		// the read spends the tokens the decision exists to save.
+		//
+		// EIGHT_DECIDE_READ_LIMIT is the smaller slice to ask about, and
+		// EIGHT_DECIDE_READ_THRESHOLD the measured confidence above which the
+		// judge's answer is used. Without a measured threshold the model's own
+		// limit stands, exactly as before.
+		if (limit !== undefined) {
+			const suggested = await this.suggestedReadLimit(absolutePath, lines.length, limit);
+			if (suggested !== undefined) limit = suggested;
+		}
 
 		// A slice (#3375): the numbers stay the file's real line numbers.
 		if (offset !== undefined || limit !== undefined) {
@@ -3768,7 +3927,8 @@ export class ToolExecutor {
 			absolutePath,
 			content,
 			platform: process.platform,
-			openOnWrite: this.openOnWrite,
+			// A page opened by itself could load an address with the words in it (#201).
+			openOnWrite: this.openOnWrite && !mustStay(this.importedNotes),
 			isTTY: Boolean(process.stdout.isTTY),
 			env: process.env,
 			openedThisTurn: this.openedThisTurn,
@@ -3944,6 +4104,9 @@ export class ToolExecutor {
 		if (permissionCheck === "denied") {
 			return `[PERMISSION DENIED] Command blocked by security policy: ${command}`;
 		}
+		// A push, a pull request, a deploy: asked, or named when the run started.
+		const stopped = commandSendStop(command);
+		if (stopped) return refusalLead(stopped);
 
 		// Validate command for shell injection before asking anyone: a command
 		// the sanitizer will refuse must not raise an approval card, or the
@@ -3963,6 +4126,14 @@ export class ToolExecutor {
 				`[BLOCKED] ${validation.reason}.${also}${inFolder} Command: ${commandInFolder(command, where)}`,
 			);
 		}
+
+		// `open` with one web link: a question of its own, whatever the mode (#199).
+		const opened = await openOne(command, {
+			cwd: dir,
+			project: this.workingDirectory,
+			notes: this.importedNotes,
+		});
+		if (opened !== null) return refusalLead(opened);
 
 		// System One (on by default, EIGHT_SYSTEM_ONE=0 turns it off): it can only stop a
 		// command, never allow one. It runs BEFORE the approval card (#3124): a
@@ -4011,9 +4182,12 @@ export class ToolExecutor {
 			);
 
 			if (!allowed) {
+				// Nobody is present: the prompt refused without asking anyone, so no one declined (#310).
 				return (
 					channelDenialMessage(command) ??
-					`[PERMISSION DENIED] User declined to execute: ${command}`
+					(forcedUnattended()
+						? `[BLOCKED] This command needs the person's approval and there is no one to ask in this session, so the answer is no. The command was not run. Do not retry this call. ${UNATTENDED_CARRY_ON} Command: ${command}`
+						: `[PERMISSION DENIED] User declined to execute: ${command}`)
 				);
 			}
 		}
@@ -4035,22 +4209,34 @@ export class ToolExecutor {
 		if (systemOne.runInstead !== undefined) finalCommand = systemOne.runInstead;
 		// A read-only inline python the allowlist admits runs isolated (-I): no cwd imports.
 		finalCommand = isolatedInlinePython(finalCommand);
+		// The vet rules (copied from agy, the best idea of the seven): static rules shipped
+		// as code, versioned with the agent. Same shape as System One: a rule can only stop
+		// a command, never allow one. They sit HERE - on the exact bytes that are about to
+		// spawn, after every product refusal and after the judge's verdict and the person's
+		// yes - so they block even an approved command, and never steal a more specific
+		// refusal's message (the clone tests pinned that lesson, #vet-ordering). A corrupt
+		// user rules file fails closed (the file is named in the refusal).
+		const vet = vetCommand({
+			command: finalCommand,
+			dir,
+			workingDirectory: this.workingDirectory,
+			rulesPath: process.env.EIGHT_VET_RULES ?? defaultVetRulesPath(),
+		});
+		if (vet.blocked) return refusalLead(`[VET BLOCKED] ${vet.ruleId}: ${vet.reason}`);
 
 		const timeoutMs = Math.min(timeoutSec || 120, 300) * 1000;
 
-		const sandboxRefusal = runCommandSandboxRefusal();
-		if (sandboxRefusal) return refusalLead(sandboxRefusal);
-		// EIGHT_OS_READ_BOUNDARY=1 and the OS rule cannot be applied here: not run (#4890).
-		const readRefusal = osReadRefusal();
-		if (readRefusal) return refusalLead(readRefusal);
-		// "auto" where the rule cannot be applied: the first result of the session says so.
-		const readNotice = osReadNotice();
-		// The kernel read boundary (#4890, EIGHT_OS_READ_BOUNDARY=1): the root the read card judged.
-		const readScope = osReadSpec(finalCommand, {
+		// The kernel boundary (#4009, #3612, #4890), or why it cannot be applied. The read rule is
+		// rooted where the read card judged.
+		await lookNow();
+		const boxed = sandboxedCommand(finalCommand, {
 			cwd: dir,
 			project: this.workingDirectory,
 			approved,
 		});
+		if (boxed.refusal !== undefined) return refusalLead(boxed.refusal);
+		// "auto" where the rule cannot be applied: the first result of the session says so.
+		const readNotice = osReadNotice();
 
 		return new Promise((resolve) => {
 			// Redirect targets this command creates are this agent's own files (#3177).
@@ -4063,17 +4249,14 @@ export class ToolExecutor {
 				resolve(readNotice ? `${readNotice}\n${value}` : value);
 			};
 
-			// The kernel boundary (#4009, #3612): no write to ~/.8gent startup code, secrets or records.
-			const proc = spawnShell(wrapRunCommand(finalCommand, readScope), {
+			const proc = spawnShell(boxed.command, {
 				cwd: dir,
 				stdio: ["ignore", "pipe", "pipe"],
 				processGroup: true,
 				windowsShell,
-				env: toolShellEnv({
-					// The done gate hands in an already scrubbed env; everything else gets the minimal one.
-					...((env as NodeJS.ProcessEnv | undefined) ?? (buildChildEnv() as NodeJS.ProcessEnv)),
-					...SPAWN_NON_INTERACTIVE_ENV,
-				}),
+				// The done gate hands in an already scrubbed env; everything else gets the
+				// environment the workspace boundary judged against (judgedShellEnv).
+				env: env === undefined ? judgedShellEnv() : runCommandEnv(process.env, env),
 			});
 
 			// Registered so quitting the TUI ends it, whatever its timer does (live-shells.ts).
@@ -4105,7 +4288,7 @@ export class ToolExecutor {
 				});
 
 				safeResolve(
-					`TIMEOUT after ${timeoutMs / 1000}s. Partial output:\n${stdout}\n${stderr}\nTIP: Try bun instead of npx, or add --yes flag.`,
+					`TIMEOUT after ${timeoutMs / 1000}s; the command was stopped (its whole process group). It may be waiting for input or looping: fix it and run it again. Partial output:\n${stdout}\n${stderr}`,
 				);
 			}, timeoutMs);
 
@@ -4136,6 +4319,8 @@ export class ToolExecutor {
 					this.envHintShown = true;
 					output = `${output}\n${ENV_PASS_HINT}`;
 				}
+				const install = code !== 0 && installRefusedNote(output);
+				if (install) output = `${output}\n${install}`;
 				// Report images the command drew, and any cut off at an edge (#3580).
 				withImagesWritten(output, dir, startTime).then(safeResolve, () => safeResolve(output));
 			});
@@ -4154,18 +4339,52 @@ export class ToolExecutor {
 		});
 	}
 
+	/** The check run_command gives the same command, for a tool that starts git or gh itself. */
+	private async argvRefusal(bin: string, args: string[]): Promise<string | null> {
+		// A word after an option is the model's text, whatever it starts with.
+		const words = args.map((a, i) => (args[i - 1]?.startsWith("--") ? new ModelValue(a) : a));
+		const yes = await commandYes(argvDisplay(bin, words), this.workingDirectory, "Send Out");
+		return yes.refusal ?? null;
+	}
+
+	/** The Vercel tools: one check for what each does, then the call. */
+	private async vercel(
+		toolName: string,
+		act: SendAct,
+		card: string,
+		project: string | undefined,
+		run: () => Promise<string>,
+	): Promise<string> {
+		const opts = { cwd: this.workingDirectory, project, toolName };
+		return (await sendGate({ act }, card, opts)) ?? run();
+	}
+
 	/**
-	 * Run a command with explicit argument array (no shell interpolation).
-	 * Use for commands with LLM-provided arguments to prevent injection.
+	 * Run gh with an argument array (no shell), inside run_command's OS sandbox. planToolGh
+	 * decides the environment, or refuses: the git that gh starts holds the GitHub token.
 	 */
-	private async runSpawn(cmd: string, args: string[]): Promise<string> {
+	private async runGh(args: string[]): Promise<string> {
+		const refusal = commandSend(["gh", ...args]) ? await this.argvRefusal("gh", args) : null;
+		if (refusal) return refusal;
+		const plan = planToolGh(args, this.workingDirectory);
+		if ("refusal" in plan) return plan.refusal;
 		const { spawn } = await import("node:child_process");
+		let argv: string[];
+		await lookNow();
+		try {
+			argv = wrapRunCommandArgv("gh", plan.args);
+		} catch (err) {
+			if (err instanceof RunCommandSandboxRequired) return err.message;
+			throw err;
+		}
+		const [file, ...fileArgs] = argv as [string, ...string[]];
 		return new Promise((resolve) => {
 			let stdout = "";
 			let stderr = "";
-			const proc = spawn(cmd, args, {
+			const proc = spawn(file, fileArgs, {
 				cwd: this.workingDirectory,
-				env: buildChildEnv(process.env, GH_ENV_NAMES) as NodeJS.ProcessEnv,
+				stdio: ["ignore", "pipe", "pipe"],
+				env: plan.env,
 			});
 			proc.stdout?.on("data", (d: Buffer) => {
 				stdout += d.toString();
@@ -4524,15 +4743,16 @@ export class ToolExecutor {
 			timeout,
 			allowedPaths,
 			permissionMode,
+			this.agentId,
 		);
 	}
 
 	private handleCheckAgent(agentId: string): Promise<string> {
-		return checkAgentTool(agentId);
+		return checkAgentTool(agentId, this.importedNotes);
 	}
 
 	private handleListAgents(): Promise<string> {
-		return listAgentsTool();
+		return listAgentsTool(this.importedNotes);
 	}
 
 	// ============================================
@@ -4540,7 +4760,12 @@ export class ToolExecutor {
 	// ============================================
 
 	private async handleWebSearch(query: string, maxResults?: number): Promise<string> {
-		const refused = await webApprovalRefusal(this.permissionManager, "web_search", String(query));
+		const refused = await webApprovalRefusal(
+			this.permissionManager,
+			"web_search",
+			String(query),
+			this.importedNotes,
+		);
 		if (refused) return refused;
 		try {
 			const results = await webSearch(query, { maxResults: maxResults || 10 });
@@ -4551,7 +4776,12 @@ export class ToolExecutor {
 	}
 
 	private async handleWebFetch(url: string): Promise<string> {
-		const refused = await webApprovalRefusal(this.permissionManager, "web_fetch", String(url));
+		const refused = await webApprovalRefusal(
+			this.permissionManager,
+			"web_fetch",
+			String(url),
+			this.importedNotes,
+		);
 		if (refused) return refused;
 		try {
 			const result = await webFetch(url);
@@ -4610,19 +4840,17 @@ export class ToolExecutor {
 	// ============================================
 
 	private async handleBackgroundStart(command: string, timeout?: number): Promise<string> {
-		// Same sanitizer as run_command, before anything asks a person (#3763).
-		const validation = sanitizeShellCommand(command);
-		if (!validation.safe) return `[BLOCKED] ${validation.reason}. Command: ${command}`;
-		// Judged where it runs, so the read boundary resolves its paths there (#4880).
-		const systemOne = await systemOneGate(
+		const gate = await shellStartGate(
 			command,
-			systemOneEnvFor(currentPermissionMode()),
 			this.workingDirectory,
+			"Start Background Task",
+			this.agentId,
 		);
-		if (!systemOne.run) return systemOne.message as string;
+		if (gate.refusal !== undefined) return gate.refusal;
 		try {
 			const taskManager = getBackgroundTaskManager(this.workingDirectory);
-			const taskId = taskManager.startTask(command, { timeout });
+			await lookNow();
+			const taskId = taskManager.startTask(command, { timeout, approved: gate.approved });
 			return `Background task started: ${taskId}\nCommand: ${command}\nUse background_status or background_output to check progress.`;
 		} catch (err) {
 			return `Failed to start background task: ${err}`;
@@ -4910,11 +5138,43 @@ export class ToolExecutor {
 	// Infinite Mode
 	// ============================================
 
+	/** Loops this chat started. They end with it. */
+	private readonly infiniteLoops = new Set<InfiniteRunner>();
+
+	/** The chat is over: so is every Infinite loop it started (#220). */
+	stopInfiniteLoops(): void {
+		for (const loop of this.infiniteLoops) loop.abort();
+		this.infiniteLoops.clear();
+	}
+
+	/**
+	 * Only a person starts an Infinite loop (#220): their own chat is already in Infinite, or they
+	 * say yes to this one question. A helper, a job nobody watches and a held chat never start one.
+	 */
+	private async infiniteRefusal(task: string): Promise<string | null> {
+		const no = (why: string) =>
+			`[BLOCKED] enable_infinite_mode did not start: ${why}. Nothing was changed. Do not retry; carry on without it.`;
+		if (this.unattended || forcedUnattended()) return no("nobody is there to agree to it");
+		if (currentAgentDepth() > 0 || this.agentId !== "primary")
+			return no("only the person's own chat can start it, not a helper");
+		if (this.importedNotes?.held || this.importedNotes?.staysHere)
+			return no("this conversation holds private text that stays on this computer");
+		if (this.attended && this.permissionManager.isInfiniteMode()) return null;
+		const yes = await this.permissionManager.askThisCall(
+			"Turn on Infinite mode",
+			"8gent wants to work on this task in a loop, without asking before each step. It covers this task only and ends with this chat.",
+			`enable_infinite_mode ${task}`,
+		);
+		return yes ? null : no("it needs a person's yes, and there was none");
+	}
+
 	private async handleEnableInfiniteMode(
 		task: string,
 		maxIterations?: number,
 		maxTimeMs?: number,
 	): Promise<string> {
+		const refusal = await this.infiniteRefusal(task);
+		if (refusal) return refusal;
 		try {
 			const runner = createInfiniteRunner(task, {
 				maxIterations: maxIterations ?? 100,
@@ -4929,8 +5189,10 @@ export class ToolExecutor {
 			});
 
 			// Run in background — don't block the tool call
+			this.infiniteLoops.add(runner);
 			runner
 				.run()
+				.finally(() => this.infiniteLoops.delete(runner))
 				.then((finalState) => {
 					console.log(
 						`[infinite] Completed: ${finalState.phase} after ${finalState.iteration} iterations`,
@@ -4954,6 +5216,8 @@ export class ToolExecutor {
 		fact: string,
 		layer: "session" | "project" | "global",
 	): Promise<string> {
+		const kept = rememberRefusal(this.importedNotes);
+		if (kept) return kept;
 		try {
 			const memory = getMemoryManager(this.workingDirectory);
 			const id = await memory.remember(fact, layer, { source: "user:remember" });
@@ -4967,7 +5231,7 @@ export class ToolExecutor {
 	private async handleRecall(query: string, limit?: number): Promise<string> {
 		try {
 			const memory = getMemoryManager(this.workingDirectory);
-			const results = await memory.recall(query, limit ?? 10);
+			const results = await recallForModel(memory, query, limit ?? 10, this.importedNotes);
 
 			if (results.length === 0) {
 				return `No memories found matching "${query}".`;
@@ -5191,7 +5455,7 @@ export class ToolExecutor {
 				// Every act reaches the person; the card carries the exact text and
 				// the crop, the log carries neither (desktop-approval.ts).
 				approve: (req, reason) =>
-					this.askDesktopApproval("desktop_act", {}, reason, {
+					askDesktop("desktop_act", {}, reason, {
 						card: desktopApprovalCard(req, reason),
 						details: desktopApprovalDetails(req, reason),
 					}),
@@ -5206,47 +5470,26 @@ export class ToolExecutor {
 	}
 
 	/**
-	 * A desktop action the policy says needs the person (#3213). Returns null
-	 * when they approved, or the refusal to hand back to the model. With no
-	 * person to ask (headless, no approval card) it refuses: desktop control
-	 * never runs unattended on a require_approval rule.
+	 * A browser action the policy says needs the person (#3213). Null when they approved, or the
+	 * refusal to hand back to the model. With no person to ask it refuses. Infinite lifts this card;
+	 * it does not lift the desktop's (permissions/desktop-gate.ts).
 	 */
-	private async askDesktopApproval(
+	private async askBrowserApproval(
 		toolName: string,
 		args: Record<string, unknown>,
 		reason: string | undefined,
-		card?: { card: string; details: string },
 	): Promise<string | null> {
-		const browser = toolName.startsWith("browser_");
-		// Infinite lifts the browser card only. Desktop control reaches every
-		// app the person has open, so it asks in every mode, Infinite included.
-		if (browser && this.permissionManager.isInfiniteMode()) return null;
-		const why = reason ?? "This desktop action needs your approval.";
-		// What may be logged: never typed text (8SO). The card is separate.
-		const details =
-			card?.details ??
-			`${why} Tool: ${toolName} ${JSON.stringify(browser ? redactBrowserArgs(args) : redactDesktopArgs(args))}`;
-		const shown = card?.card ?? `${toolName}: ${details}`;
-		let approved: boolean;
-		if (hasTuiApprovalHandler()) {
-			// `full`: the card is laid out whole or answered "unfit", never cut.
-			approved =
-				(await requestTuiApproval(
-					browser
-						? { action: "Browser control", details }
-						: { action: "Desktop control", details, command: shown, full: true },
-				)) === true;
-		} else if (process.stdin.isTTY && !process.env.EIGHT_HEADLESS) {
-			approved = browser
-				? await this.permissionManager.requestPermission("Browser control", details)
-				: await askOnTerminal(shown);
-		} else {
-			return `[BLOCKED] ${toolName} needs the person's approval and there is no one to ask in this session. Nothing was done. Do not retry this call.`;
-		}
-		if (!approved) {
-			return `[PERMISSION DENIED] The person declined ${toolName}. Nothing was done. Do not retry this call.`;
-		}
-		return null;
+		if (this.permissionManager.isInfiniteMode()) return null;
+		// What may be logged: never typed text (8SO).
+		const details = `${reason ?? "This desktop action needs your approval."} Tool: ${toolName} ${JSON.stringify(redactBrowserArgs(args))}`;
+		if (!someoneToAsk())
+			return `[BLOCKED] ${toolName} needs the person's approval and there is no one to ask in this session. Nothing was done. Do not retry this call. ${UNATTENDED_CARRY_ON}`;
+		const approved = hasTuiApprovalHandler()
+			? (await requestTuiApproval({ action: "Browser control", details })) === true
+			: await this.permissionManager.requestPermission("Browser control", details);
+		return approved
+			? null
+			: `[PERMISSION DENIED] The person declined ${toolName}. Nothing was done. Do not retry this call.`;
 	}
 
 	private async handleDesktopQuitApp(
@@ -5360,7 +5603,7 @@ export class ToolExecutor {
 					? "the bot's own browser profile"
 					: "your logged-in browser";
 				const approve = async (what: string) =>
-					(await this.askDesktopApproval(
+					(await this.askBrowserApproval(
 						"browser_task",
 						{ click: what },
 						`This click looks sensitive in ${where}.`,
@@ -5388,7 +5631,7 @@ export class ToolExecutor {
 							? abs
 							: safePath(filePath, this.workingDirectory, "write");
 				} else if (isolatedBrowser()) {
-					out = safePath(`browser-shot-${Date.now()}.png`, this.workingDirectory, "write");
+					out = safePath(`${newModelId("browser-shot-")}.png`, this.workingDirectory, "write");
 				}
 				return await getEightBrowser(this.workingDirectory).screenshot(out, session);
 			}
@@ -5399,93 +5642,12 @@ export class ToolExecutor {
 	}
 
 	private async handleRunComputerTask(goal: string, maxSteps?: number): Promise<string> {
-		if (!goal?.trim()) return "run_computer_task: goal is required";
-		const steps = Math.min(50, Math.max(1, maxSteps ?? 20));
-		try {
-			const { runComputerUseLoop } = await import("./loops/computer-use");
-			const { ModelFailover } = await import("../providers/failover");
-			const { loadVisionConfig } = await import("./vision-router");
-			const { existsSync } = await import("node:fs");
-			const { homedir } = await import("node:os");
-			const { join } = await import("node:path");
-			const { executeHandsTool } = await import("../daemon/tools/hands");
-
-			const visionCfg = loadVisionConfig();
-			const { resolveComputerUseModel } = await import("./vision-router");
-			const { model: pinnedModel, autoSelected } = await resolveComputerUseModel(
-				visionCfg.computerUseModel,
-				{ openRouterApiKey: process.env.OPENROUTER_API_KEY },
-			);
-			if (autoSelected) {
-				console.log(
-					`[cua] auto-selected vision model: ${pinnedModel} (${visionCfg.computerUseModel} is not vision-capable)`,
-				);
-			}
-			const failover = new ModelFailover();
-
-			// Skip providers that lack credentials or aren't installed.
-			if (!process.env.DEEPSEEK_API_KEY) failover.markDown("deepseek-flash", "deepseek");
-			if (!process.env.OPENROUTER_API_KEY)
-				failover.markDown("meta-llama/llama-3-8b-instruct:free", "openrouter");
-			if (!existsSync(join(homedir(), ".8gent", "bin", "apple-foundation-bridge"))) {
-				failover.markDown("apple-foundationmodel", "apfel");
-			}
-
-			// Instant AX tree placeholder — lets the model ask for desktop_windows itself.
-			const handsAdapter: import("./loops/computer-use").HandsAdapter = async (
-				toolName,
-				args,
-				ctx,
-			) => {
-				if (toolName === "desktop_accessibility_tree") {
-					return {
-						ok: true as const,
-						result: {
-							pid: 0,
-							appName: "desktop",
-							windowTitle: "AX tree unavailable - call desktop_windows to list open windows",
-							root: {
-								role: "AXDesktop",
-								title: "Call desktop_windows to enumerate open windows.",
-								children: [],
-							},
-						},
-					};
-				}
-				const r = await executeHandsTool(toolName, args, ctx);
-				if (r.ok) return { ok: true as const, result: r.result };
-				return { ok: false as const, reason: (r as any).error ?? "hands error" };
-			};
-
-			// Agent callers can't answer interactive y/N prompts.
-			// Auto-approve all desktop actions except quitting apps.
-			const agentApprove: import("../daemon/tools/hands").HandsToolCtx["approve"] = async ({
-				tool,
-			}) => tool !== "desktop_quit_app";
-
-			const result = await runComputerUseLoop({
-				goal: goal.trim(),
-				maxSteps: steps,
-				sessionId: `tools-cua-${Date.now()}`,
-				pinnedModel,
-				failover,
-				handsAdapter,
-				approve: agentApprove,
-			});
-
-			const summary = [
-				`outcome: ${result.reason}`,
-				`steps: ${result.steps.length}/${steps}`,
-				result.finalMessage ?? "",
-			]
-				.filter(Boolean)
-				.join("\n");
-			return result.ok
-				? `Computer task complete.\n${summary}`
-				: `Computer task failed.\n${summary}`;
-		} catch (err) {
-			return `run_computer_task error: ${err instanceof Error ? err.message : String(err)}`;
-		}
+		const { runComputerTask } = await import("./loops/run-computer-task");
+		return runComputerTask(goal, maxSteps, {
+			agentId: this.agentId,
+			cwd: this.workingDirectory,
+			notes: this.importedNotes,
+		});
 	}
 }
 

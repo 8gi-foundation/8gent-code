@@ -171,8 +171,8 @@ export interface DaemonCandidate {
 
 /**
  * Daemons to try for the Telegram home session (#4834): EIGHT_DAEMON_URL when set (it
- * names the one daemon), else the live daemons that wrote a daemon.json under ~/.8gent
- * (a dead pid is ignored), else the default port.
+ * names the one daemon), else the live daemons listed in 8gent's protected folder (#219; a
+ * dead pid is ignored), else the default port.
  */
 export function daemonCandidates(
 	env: Record<string, string | undefined> = process.env,

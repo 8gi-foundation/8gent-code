@@ -4,12 +4,13 @@ import path from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 
 import { describeShell, killProcessTree, resolvePowerShell, resolveWindowsShell, shellInvocation, spawnShell, withoutShellStartupVars } from "./shell";
+import { systemProgram } from "./system-program";
 
 describe("shellInvocation", () => {
 	test("posix runs the command with sh -c", () => {
 		for (const platform of ["linux", "darwin"] as const) {
 			expect(shellInvocation("git status && bun test", { platform })).toEqual({
-				file: "sh",
+				file: systemProgram("sh"),
 				args: ["-c", "git status && bun test"],
 				windowsVerbatimArguments: false,
 			});
@@ -18,7 +19,7 @@ describe("shellInvocation", () => {
 
 	test("posix honours a caller's shell and flags", () => {
 		expect(shellInvocation("nvm use", { platform: "linux", posix: ["bash", "-lc"] })).toEqual({
-			file: "bash",
+			file: systemProgram("bash"),
 			args: ["-lc", "nvm use"],
 			windowsVerbatimArguments: false,
 		});

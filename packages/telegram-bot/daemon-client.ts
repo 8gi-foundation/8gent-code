@@ -35,6 +35,8 @@ export interface DaemonClientConfig {
 	authToken?: string;
 	channel?: string;
 	reconnectDelayMs?: number;
+	/** How long one connection may take until the daemon has given it a session. Then it is dropped. */
+	connectTimeoutMs?: number;
 	pingIntervalMs?: number;
 	socketFactory?: (url: string) => WebSocketLike;
 	/** Register this socket as the approval bridge (#3621). Never logged. */
@@ -50,6 +52,8 @@ export interface WebSocketLike {
 	readyState: number;
 	send(data: string): void;
 	close(): void;
+	/** End it now, without waiting for the other side (not in every socket). */
+	terminate?(): void;
 	onopen: ((ev?: unknown) => void) | null;
 	onclose: ((ev?: unknown) => void) | null;
 	onerror: ((ev?: unknown) => void) | null;
@@ -57,6 +61,7 @@ export interface WebSocketLike {
 }
 
 const OPEN = 1;
+const CLOSED = 3;
 
 type Listener<E extends DaemonEventName> = (payload: EventPayloads[E]) => void;
 
@@ -75,21 +80,78 @@ export interface EventPayloads {
 	"session:end": { sessionId: string; reason: string };
 }
 
+/** How long an unanswered "which model?" waits before it counts as "could not check" (#202). */
+const WHERE_TIMEOUT_MS = 1_500;
+/** After silence, the next questions about the same voice note are answered at once. */
+const WHERE_SILENT_MS = 5_000;
+
+/** `here`: the model runs on this computer. `held`: the conversation stays here. Null: could not check. */
+export type Where = { here: boolean; held: boolean } | null;
+
+/**
+ * Asks the daemon where the session on this socket really runs (#141). The daemon is the only one
+ * that knows: its config file, its own environment and a model it picked at start all count.
+ * No answer, a dropped socket or a daemon too old to know the question all mean "could not check",
+ * and nobody sends a voice note on that.
+ */
+export class WhereAsk {
+	private waiting: Array<(at: Where) => void> = [];
+	private silentUntil = 0;
+
+	ask(send: (frame: object) => boolean, timeoutMs: number = WHERE_TIMEOUT_MS): Promise<Where> {
+		if (Date.now() < this.silentUntil) return Promise.resolve(null);
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				this.silentUntil = Date.now() + WHERE_SILENT_MS;
+				this.settle(null);
+			}, timeoutMs);
+			this.waiting.push((at) => {
+				clearTimeout(timer);
+				resolve(at);
+			});
+			if (!send({ type: "session:where" })) this.settle(null);
+		});
+	}
+
+	/** Every question in flight gets this answer: they were all about the one session. */
+	settle(at: Where): void {
+		for (const done of this.waiting.splice(0)) done(at);
+	}
+
+	/** Take a frame from the daemon. An older daemon answers with an error, which is its answer. */
+	hear(msg: { type?: unknown; [k: string]: unknown }, sessionId: string | null): void {
+		if (msg.type === "error" && msg.message === "unknown message type") this.settle(null);
+		if (msg.type !== "session:where") return;
+		this.silentUntil = 0;
+		this.settle(
+			sessionId && msg.sessionId === sessionId
+				? { here: msg.onDevice === true, held: msg.held !== false }
+				: null,
+		);
+	}
+}
+
 export class DaemonClient {
 	private config: Required<
-		Pick<DaemonClientConfig, "url" | "channel" | "reconnectDelayMs" | "pingIntervalMs">
+		Pick<
+			DaemonClientConfig,
+			"url" | "channel" | "reconnectDelayMs" | "connectTimeoutMs" | "pingIntervalMs"
+		>
 	> &
 		DaemonClientConfig;
 	private ws: WebSocketLike | null = null;
 	private sessionId: string | null = null;
 	/** Whose turn each reply belongs to: replies to a TUI turn never reach the adapter (#4834). */
 	private origins = new TurnOrigins();
+	private where = new WhereAsk();
 	private pingTimer: ReturnType<typeof setInterval> | null = null;
 	private listeners = new Map<DaemonEventName, Set<Listener<DaemonEventName>>>();
 	private connectResolvers: Array<() => void> = [];
 	private connectRejectors: Array<(err: Error) => void> = [];
 	private connecting = false;
 	private closed = false;
+	private limitTimer: ReturnType<typeof setTimeout> | undefined;
+	private redialTimer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(config: DaemonClientConfig) {
 		this.config = {
@@ -97,6 +159,7 @@ export class DaemonClient {
 			authToken: config.authToken,
 			channel: config.channel ?? "telegram",
 			reconnectDelayMs: config.reconnectDelayMs ?? 5000,
+			connectTimeoutMs: config.connectTimeoutMs ?? 20_000,
 			pingIntervalMs: config.pingIntervalMs ?? 10 * 60 * 1000,
 			socketFactory: config.socketFactory,
 			approvalSecret: config.approvalSecret,
@@ -104,25 +167,42 @@ export class DaemonClient {
 		};
 	}
 
-	/** Open the WebSocket and create (or resume) a session. Resolves once session:created or session:resumed arrives. */
+	/**
+	 * Open the WebSocket and create (or resume) a session. Resolves once session:created or
+	 * session:resumed arrives, also when that takes more than one connection. Rejects when the
+	 * daemon says no, when a connection fails, and when close() is called first.
+	 */
 	connect(): Promise<void> {
-		if (this.ws && this.ws.readyState === OPEN && this.sessionId) {
-			return Promise.resolve();
-		}
+		const open = this.ws?.readyState === OPEN;
+		if (open && this.sessionId && !this.connecting) return Promise.resolve();
 		return new Promise<void>((resolve, reject) => {
 			this.connectResolvers.push(resolve);
 			this.connectRejectors.push(reject);
-			if (!this.connecting) this.openSocket();
+			// An open socket with no session yet is waiting for the one resetSession() asked for.
+			if (!this.connecting && !open) this.openSocket();
 		});
 	}
 
 	private openSocket(): void {
+		clearTimeout(this.redialTimer);
+		this.drop(); // Never two connections: one that is still closing is let go here.
 		this.connecting = true;
 		const factory = this.config.socketFactory ?? defaultSocketFactory;
 		const ws = factory(this.config.url);
 		this.ws = ws;
+		/** What a connection we let go still says is not heard. */
+		const current = () => this.ws === ws;
+		// A server may take the connection and then never answer: do not wait for it for ever.
+		this.limitTimer = setTimeout(() => {
+			if (!current()) return;
+			console.warn(
+				`[daemon-client] no session after ${this.config.connectTimeoutMs} ms, trying again on a new connection`,
+			);
+			this.redial();
+		}, this.config.connectTimeoutMs);
 
 		ws.onopen = () => {
+			if (!current()) return;
 			if (this.config.authToken) {
 				this.send({ type: "auth", token: this.config.authToken });
 			}
@@ -143,6 +223,7 @@ export class DaemonClient {
 		};
 
 		ws.onmessage = (ev) => {
+			if (!current()) return;
 			const raw = typeof ev.data === "string" ? ev.data : new TextDecoder().decode(ev.data);
 			let msg: { type: string; [k: string]: unknown };
 			try {
@@ -154,21 +235,37 @@ export class DaemonClient {
 		};
 
 		ws.onerror = () => {
-			this.failConnect(new Error("daemon-client: socket error"));
+			if (current()) this.failConnect(new Error("daemon-client: socket error"));
 		};
 
 		ws.onclose = () => {
-			this.stopPing();
-			this.ws = null;
-			// Keep sessionId so the next open resumes it.
-			this.connecting = false;
-			if (!this.closed) {
-				setTimeout(() => {
-					// connect() may already have redialled; never open two sockets.
-					if (!this.closed && !this.ws) this.openSocket();
-				}, this.config.reconnectDelayMs);
-			}
+			if (current()) this.redial();
 		};
+	}
+
+	/** Let the present connection go. The session id stays, so the next one resumes it. */
+	private drop(): void {
+		clearTimeout(this.limitTimer);
+		this.stopPing();
+		this.where.settle(null);
+		this.connecting = false;
+		const ws = this.ws;
+		this.ws = null;
+		if (!ws || ws.readyState === CLOSED) return;
+		try {
+			if (ws.terminate) ws.terminate();
+			else ws.close();
+		} catch {
+			// It was already going.
+		}
+	}
+
+	/** Let it go, and try again after the usual wait. */
+	private redial(): void {
+		this.drop();
+		clearTimeout(this.redialTimer);
+		if (this.closed) return;
+		this.redialTimer = setTimeout(() => this.openSocket(), this.config.reconnectDelayMs);
 	}
 
 	private handleMessage(msg: { type: string; [k: string]: unknown }): void {
@@ -180,6 +277,7 @@ export class DaemonClient {
 				this.origins.setCapabilities(msg.capabilities);
 				if (this.config.home) this.send({ type: "home:declare" });
 				this.connecting = false;
+				clearTimeout(this.limitTimer);
 				this.startPing();
 				this.resolveConnect();
 				break;
@@ -198,18 +296,36 @@ export class DaemonClient {
 			case "approval:resolved":
 				this.dispatch("approval:resolved", msg as unknown as EventPayloads["approval:resolved"]);
 				break;
+			case "session:where":
+			case "error":
+				this.where.hear(msg, this.sessionId);
+				// Said while it connects, it is the daemon's no to the session we asked for. Pass it on;
+				// the limit then ends this connection. (An older daemon does not know every frame.)
+				if (this.connecting && msg.type === "error" && msg.message !== "unknown message type")
+					this.failConnect(new Error(`daemon-client: ${msg.message}`));
+				break;
 			case "pong":
 				break;
 		}
 	}
 
+	/** Where this session's next turn really runs, asked of the daemon (#141). */
+	whereNow(): Promise<Where> {
+		return this.where.ask((frame) => this.send(frame));
+	}
+
 	/** Who started the next turn and where; the daemon trusts it only from the bridge. */
 	turn: { chatId: string; operator: boolean } | null = null;
 
-	/** Send a prompt to the current session. */
-	sendPrompt(text: string): void {
+	/** Send a prompt to the current session. `stayLocal`: to a model on this computer or nowhere (#141). */
+	sendPrompt(text: string, stayLocal = false): void {
 		this.origins.own();
-		this.send({ type: "prompt", text, ...(this.turn ? { turn: this.turn } : {}) });
+		this.send({
+			type: "prompt",
+			text,
+			...(this.turn ? { turn: this.turn } : {}),
+			...(stayLocal ? { stayLocal: true } : {}),
+		});
 	}
 
 	/** Force a fresh session (e.g. on cancel / new task). */
@@ -251,19 +367,21 @@ export class DaemonClient {
 
 	close(): void {
 		this.closed = true;
-		this.stopPing();
-		this.ws?.close();
-		this.ws = null;
+		clearTimeout(this.redialTimer);
+		this.drop();
+		this.failConnect(new Error("daemon-client: closed"));
 	}
 
-	private send(payload: object): void {
+	private send(payload: object): boolean {
 		if (this.ws && this.ws.readyState === OPEN) {
 			try {
 				this.ws.send(JSON.stringify(payload));
+				return true;
 			} catch {
 				// Connection dropped between readyState check and send.
 			}
 		}
+		return false;
 	}
 
 	private dispatch<E extends DaemonEventName>(event: E, payload: EventPayloads[E]): void {

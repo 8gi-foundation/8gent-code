@@ -17,6 +17,7 @@ import {
 import { resolveRetrySettings } from "../settings/retry";
 import { loadSettings } from "../settings/store";
 import { modelFetchAsFetch } from "./model-fetch";
+import { leavesMachine, piiGatedFetch } from "./pii-egress";
 import { resolveOllamaBaseUrl } from "./text-tool-endpoint";
 
 export type LocalOrBuiltinProviderName =
@@ -99,9 +100,15 @@ export function createModel(config: ProviderConfig): LanguageModel {
 		// A hosted provider with no key gets no request at all (#3746): the
 		// refusal fires at send time, so a failover loop records it as this
 		// provider's error and nothing leaves the machine.
+		// A hosted base URL gets pseudonyms only, through the same personal-data
+		// gate as the legacy paths (#67); a model on this machine is passed through
+		// untouched, a cloud model behind a local address is not.
 		fetch: hostedWithoutKey(config.name, baseURL, apiKey)
 			? refuseWithoutKey(config.name, baseURL)
-			: guardedKeyedFetch(modelFetchAsFetch, apiKey),
+			: piiGatedFetch(
+					guardedKeyedFetch(modelFetchAsFetch, apiKey),
+					leavesMachine(config.name, config.model, baseURL),
+				),
 		headers: {
 			...config.headers,
 			...(config.name === "openrouter"
@@ -111,28 +118,39 @@ export function createModel(config: ProviderConfig): LanguageModel {
 					}
 				: {}),
 		},
-		// LM Studio requires `type: "object"` in tool parameter schemas.
-		// The AI SDK strips it — patch it back for lmstudio.
-		...(config.name === "lmstudio"
-			? {
-					transformRequestBody: (body: Record<string, unknown>) => {
-						if (Array.isArray(body.tools)) {
-							body.tools = (body.tools as Array<Record<string, unknown>>).map((t) => {
-								const fn = t.function as Record<string, unknown> | undefined;
-								if (fn?.parameters && typeof fn.parameters === "object") {
-									const params = fn.parameters as Record<string, unknown>;
-									if (!params.type) params.type = "object";
-								}
-								return t;
-							});
-						}
-						return body;
-					},
+		transformRequestBody: (body: Record<string, unknown>) => {
+			keepArgumentsObjects(body);
+			// LM Studio requires `type: "object"` in tool parameter schemas.
+			// The AI SDK strips it — patch it back for lmstudio.
+			if (config.name === "lmstudio" && Array.isArray(body.tools)) {
+				for (const t of body.tools as Array<{ function?: { parameters?: { type?: string } } }>) {
+					const params = t.function?.parameters;
+					if (params && typeof params === "object" && !params.type) params.type = "object";
 				}
-			: {}),
+			}
+			return body;
+		},
 	});
 
 	return scrubModelErrors(provider(config.model), apiKey);
+}
+
+/**
+ * A tool call whose arguments were broken off is refused, and the model is told. It stays in the history as
+ * plain text, and a model's own template (llama-server) then refuses the whole request, so the turn ended
+ * there. The call goes back with no arguments instead; the refusal beside it says what was wrong.
+ */
+function keepArgumentsObjects(body: Record<string, unknown>): void {
+	type Call = { function?: { arguments?: unknown } };
+	for (const m of (Array.isArray(body.messages) ? body.messages : []) as Array<{ tool_calls?: Call[] }>)
+		for (const { function: fn } of m.tool_calls ?? []) {
+			if (typeof fn?.arguments !== "string") continue;
+			let args: unknown;
+			try {
+				args = JSON.parse(fn.arguments);
+			} catch {}
+			if (typeof args !== "object" || args === null || Array.isArray(args)) fn.arguments = "{}";
+		}
 }
 
 function originOf(url: string | undefined): string {

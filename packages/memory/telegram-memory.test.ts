@@ -471,7 +471,7 @@ describe("C-M15 / M5: recalled text is quoted data, never instruction", () => {
 				chatId: String(OP),
 				content: t,
 				context: "",
-				tags: [],
+				tags: ["telegram", "typed"],
 				createdAt: now,
 				occurredAt: now,
 			});

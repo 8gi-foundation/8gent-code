@@ -13,7 +13,6 @@ import type { DoomLoopDetector } from "../eight/tool-loop-detector.js";
 import type { Eyes, Locator, LocatorQuery, Point } from "@8gent/eyes";
 import type {
 	HandsDriver,
-	OpResult,
 	Point as HandsPoint,
 } from "@8gent/hands";
 import {
@@ -44,7 +43,6 @@ import type {
 } from "./types.js";
 
 const DEFAULT_LOCATE_RETRIES = 1;
-const DEFAULT_VERIFY_RETRIES = 2;
 const DEFAULT_VERIFY_TIMEOUT_MS = 3_000;
 const DEFAULT_CLICK_TIMEOUT_MS = 5_000;
 const DEFAULT_CONFIRM_TIMEOUT_MS = 2_500;
@@ -180,35 +178,27 @@ class OrchestratorHandeyes implements Handeyes {
 		opts: VerifyOpts = {},
 	): Promise<VerifyResult> {
 		const start = Date.now();
-		const maxRetries = Math.max(1, opts.maxRetries ?? DEFAULT_VERIFY_RETRIES);
 		const timeoutMs = opts.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
 
-		let attempts = 0;
-		let lastResult: OpResult = { ok: false, error: "no attempt" };
-
-		while (attempts < maxRetries) {
-			attempts += 1;
-			lastResult = this.hands.click(asHandsPoint(point), "left", 1);
-			if (!lastResult.ok) {
-				return {
-					ok: false,
-					attempts,
-					elapsedMs: Date.now() - start,
-					reason: "predicate_never_true",
-				};
-			}
-
-			const remaining = timeoutMs - (Date.now() - start);
-			if (remaining <= 0) break;
+		// One click for one yes. A second click is a new call, and the person is asked again.
+		const clicked = this.hands.click(asHandsPoint(point), "left", 1);
+		if (!clicked.ok) {
+			return {
+				ok: false,
+				attempts: 1,
+				elapsedMs: Date.now() - start,
+				reason: "predicate_never_true",
+			};
+		}
+		const remaining = timeoutMs - (Date.now() - start);
+		if (remaining > 0) {
 			const wait = await this.eyes.wait_for(expected, { timeoutMs: remaining });
-			if (wait.ok) {
-				return { ok: true, attempts, elapsedMs: Date.now() - start };
-			}
+			if (wait.ok) return { ok: true, attempts: 1, elapsedMs: Date.now() - start };
 		}
 
 		const result: VerifyResult = {
 			ok: false,
-			attempts,
+			attempts: 1,
 			elapsedMs: Date.now() - start,
 			reason: "predicate_never_true",
 		};

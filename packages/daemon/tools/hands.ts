@@ -47,6 +47,8 @@ export interface HandsToolCtx {
 		input: unknown;
 		reason: string;
 	}) => Promise<boolean>;
+	/** The whole check, instead of the policy and `approve` below: null when the call may run. */
+	gate?: (tool: string, input: Record<string, unknown>) => Promise<string | null>;
 }
 
 /**
@@ -91,6 +93,10 @@ export async function executeHandsTool(
 	input: Record<string, unknown>,
 	ctx: HandsToolCtx,
 ): Promise<{ ok: true; result: unknown } | { ok: false; reason: string }> {
+	if (ctx.gate) {
+		const refusal = await ctx.gate(tool, input);
+		return refusal ? { ok: false, reason: refusal } : attempt(tool, input);
+	}
 	const policyCtx = desktopPolicyContext(tool, input);
 	const decision = evaluatePolicy(DESKTOP_POLICY_ACTION, policyCtx);
 
@@ -110,7 +116,13 @@ export async function executeHandsTool(
 	} else if (!decision.allowed) {
 		return { ok: false, reason: `[policy] ${decision.reason}` };
 	}
+	return attempt(tool, input);
+}
 
+async function attempt(
+	tool: string,
+	input: Record<string, unknown>,
+): Promise<{ ok: true; result: unknown } | { ok: false; reason: string }> {
 	try {
 		const result = await dispatch(tool, input);
 		return { ok: true, result };

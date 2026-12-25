@@ -29,6 +29,7 @@ import {
 	judgeModelPath,
 	judgeModelPresent,
 	judgeRepo,
+	recordJudgeModelName,
 	releaseUrl,
 	runtimeTarget,
 } from "./runtime-fetch";
@@ -115,6 +116,8 @@ describe("fetchLlamaServer: verify, then install atomically", () => {
 		platform: "linux",
 		arch: "x64",
 		version: "0.20.26",
+		// These releases carry no signature, whatever key 8gent ships with.
+		signingKey: "",
 	});
 
 	test("a good file is checksummed against SHA256SUMS, run, and installed 0755 with no leftovers", async () => {
@@ -338,7 +341,10 @@ describe("judge model: pinned, streamed, verified", () => {
 		expect(r).toEqual({ ok: true, path: dest });
 		expect(sha(readFileSync(dest))).toBe(pin.sha256);
 		expect(statSync(dest).mode & 0o777).toBe(0o600);
-		expect(readdirSync(dirname(dest))).toEqual([`${pin.sha256.slice(0, 12)}.gguf`]);
+		expect(readdirSync(dirname(dest)).sort()).toEqual([
+			`${pin.sha256.slice(0, 12)}.gguf`,
+			"manifest.json",
+		]);
 		expect(pcts.at(-1)).toBe(100);
 		expect(f.urls).toEqual([
 			"https://huggingface.co/api/models/AtlaAI/Selene-1-Mini-Llama-3.1-8B-Q4_K_M-GGUF/tree/main",
@@ -349,6 +355,30 @@ describe("judge model: pinned, streamed, verified", () => {
 		const again = hf();
 		await fetchJudgeModel({ env, pin, model, fetchImpl: again.fetchImpl });
 		expect(again.urls).toEqual([]);
+	});
+
+	test("the manifest records which file is which model", async () => {
+		// The file is named by its checksum, so the name on disk says nothing
+		// about the model. System One looks its thresholds up by the model's
+		// name, so the installer writes the name down and the decide package
+		// reads it.
+		const h = home();
+		const env = { EIGHT_HOME: h };
+		const f = hf();
+		await fetchJudgeModel({ env, pin, model, fetchImpl: f.fetchImpl });
+		const manifest = JSON.parse(
+			readFileSync(join(dirname(judgeModelPath(env, pin)), "manifest.json"), "utf8"),
+		) as Record<string, string>;
+		expect(manifest).toEqual({ [`${pin.sha256.slice(0, 12)}.gguf`]: model });
+		// A second model adds to the manifest rather than replacing it.
+		recordJudgeModelName(env, "other.gguf", "hf.co/other/Other-GGUF:latest");
+		const two = JSON.parse(
+			readFileSync(join(dirname(judgeModelPath(env, pin)), "manifest.json"), "utf8"),
+		) as Record<string, string>;
+		expect(two).toEqual({
+			[`${pin.sha256.slice(0, 12)}.gguf`]: model,
+			"other.gguf": "hf.co/other/Other-GGUF:latest",
+		});
 	});
 
 	test("same size, different bytes: refused and deleted", async () => {
@@ -488,6 +518,8 @@ describe("fetchWhisperCli: the phone gets 8gent's own whisper-cli, no build", ()
 		platform: "android",
 		arch: "arm64",
 		version: "0.20.27",
+		// These releases carry no signature, whatever key 8gent ships with.
+		signingKey: "",
 	});
 
 	test("downloads whisper-cli-android-arm64 from the running version's release, verifies it, runs -h, installs 0755 in ~/.8gent/bin", async () => {

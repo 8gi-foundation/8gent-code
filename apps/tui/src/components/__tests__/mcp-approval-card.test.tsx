@@ -241,6 +241,8 @@ test("the pilot's single-server card at 160x48 is shown, and Y starts it", async
 		args: ["/private/var/folders/xy/run-1790898045/mcp-fake/server.ts"],
 	});
 	const answer = askMcpStartApproval([line]);
+	// The wait counts from the card on screen, not from the question: a late draw is not a key too early.
+	while (!strip(stdout.last).includes("[Y] approve")) await tick(10);
 	await tick(CARD_MIN_SHOW_MS + 20);
 	expect(strip(stdout.last)).toContain("mcp-fake/server.ts");
 	settleApprovalKey("y", {}, stdout);

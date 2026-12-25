@@ -78,7 +78,7 @@ export interface Handeyes {
 
 All compound calls return a discriminated `ok` boolean plus a structured reason. Throwing is reserved for programmer errors (bad arg shape). User-driven and environment-driven failure modes are values. This is the same convention `@8gent/eyes` uses, kept consistent so the agent loop has one error model across all body-parts.
 
-The `LocateClickResult.escalatedTo` and `VerifyResult.escalatedTo` fields surface the StruggleHandle when a compound call auto-escalates into struggle mode (e.g. `clickAndVerify` exhausts its retries and `escalateOnFail` is set). The agent then has a handle it can use to pump the struggle session forward and exit it explicitly.
+The `LocateClickResult.escalatedTo` and `VerifyResult.escalatedTo` fields surface the StruggleHandle when a compound call auto-escalates into struggle mode (e.g. `clickAndVerify` never sees its predicate come true and `escalateOnFail` is set). The agent then has a handle it can use to pump the struggle session forward and exit it explicitly.
 
 ## 4. Engagement model
 

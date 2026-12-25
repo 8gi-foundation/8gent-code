@@ -12,6 +12,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { systemProgram } from "../core/system-program";
 import type { StoredToken, TokenStore } from "./types.js";
 
 // ============================================
@@ -129,7 +130,7 @@ export class KeychainTokenStore implements TokenStore {
 		args: string[],
 	): Promise<{ success: boolean; stdout: string; stderr: string }> {
 		try {
-			const proc = Bun.spawn(["security", ...args], {
+			const proc = Bun.spawn([systemProgram("security"), ...args], {
 				stdout: "pipe",
 				stderr: "pipe",
 			});

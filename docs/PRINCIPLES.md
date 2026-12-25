@@ -25,7 +25,7 @@ Each rule says what we do and its status on main. A rule marked as landing is a 
 4. **A deterministic tool before a model.** Ask whether code can do the step with no model before patching a prompt. Status: working practice, no CI check.
 5. **Nothing goes straight to the model.** Every input passes one deterministic gate (commands, sanitizer, policy) first. Status: enforced on the daemon path by `packages/daemon/input-gate.ts`, with the pool gate test in `packages/daemon` asserting the gate runs before the model call. Other surfaces are reviewed by hand, not by CI.
 6. **Install prompts default to No.** Asking is allowed; assuming yes is not. Status: the Termux voice question answers No on a bare Enter (#4910, merged); the local judge prompt lands with #4909.
-7. **No one at the keys means no.** With nobody to answer, nothing installs and nothing is sent. Status: landing: #4919 (open).
+7. **No one at the keys means no.** With nobody to answer, 8gent's own commands do not push, open a pull request or an issue, deploy, change a setting on a service, use a rented service or read your Vercel account, unless you named that act when you started the run. Status: checked for every tool by `packages/permissions/every-tool-asks.test.ts`.
 8. **Fail closed, with a reason.** When a check cannot pass, stop and say why in plain words. Status: merged for the permissions read rule and its Landlock helper (#4921); other paths are reviewed by hand.
 9. **Prohibitions hold everywhere.** No em dashes, no secrets in chat, no stat padding, no enthusiasm inflation, no direct push to main. Source: the repo root instruction file, section "Absolute Prohibitions".
 

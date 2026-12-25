@@ -248,14 +248,25 @@ describe("batched items take the same start path as a direct call (F8)", () => {
 		a.turnProvider = { name: "openrouter", model: "x/y", apiKey: "k" };
 		return { a, dir };
 	};
-	test("a batched read of .env on a cloud provider forces the local model", async () => {
+	test("a batched read of .env on a cloud provider is refused, as a direct one is (#131)", async () => {
 		process.env.EIGHT_RUN_BATCH = "1";
 		const { a, dir } = await mk();
 		const out = await a.executor.execute("run_batch", {
 			items: [{ tool: "read_file", args: { path: ".env" } }],
 		});
 		expect(out).toContain("1. read_file");
-		expect(a.recentFilePaths).toContain(".env");
+		expect(out).toContain("Not read: .env looks like a secrets file");
+		expect(out).not.toContain("SECRET=1");
+		expect(a.recentFilePaths).not.toContain(".env");
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	test("a batched write of .env on a cloud provider forces the local model", async () => {
+		process.env.EIGHT_RUN_BATCH = "1";
+		const { a, dir } = await mk();
+		await a.executor.execute("run_batch", {
+			items: [{ tool: "write_file", args: { path: ".env.local", content: "X=1\n" } }],
+		});
+		expect(a.recentFilePaths).toContain(".env.local");
 		expect(a.turnProvider?.name).not.toBe("openrouter");
 		expect(a.turnProvider?.apiKey).toBeUndefined();
 		fs.rmSync(dir, { recursive: true, force: true });

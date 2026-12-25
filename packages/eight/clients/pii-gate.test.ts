@@ -15,9 +15,9 @@ import * as gate from "./pii-gate";
 import * as anonymizer from "../../permissions/pii-anonymizer";
 
 const PII =
-	"James Spalding (owner@example.com) wants Sarah Connor called on +1 (415) 555-0182.";
+	"Ana Sample (owner@example.com) wants Sarah Connor called on +1 (415) 555-0182.";
 
-const OWNER_LEAKS = ["James Spalding", "owner@example.com"];
+const OWNER_LEAKS = ["Ana Sample", "owner@example.com"];
 
 const realFetch = globalThis.fetch;
 let lastBody: any = null;
@@ -110,7 +110,7 @@ describe("OpenRouterClient PII gate", () => {
 	test("de-anonymization restores PII inside tool-call argument strings", async () => {
 		const probe = anonymizer.anonymize(PII);
 		const personToken = [...probe.map.entries()].find(([, raw]) =>
-			raw.includes("James Spalding"),
+			raw.includes("Ana Sample"),
 		)?.[0];
 		expect(personToken).toBeDefined();
 
@@ -119,7 +119,7 @@ describe("OpenRouterClient PII gate", () => {
 		const res = await client.chat([{ role: "user", content: PII }]);
 
 		const args = res.message.tool_calls?.[0]?.function.arguments ?? "";
-		expect(args).toContain("James Spalding");
+		expect(args).toContain("Ana Sample");
 		expect(args).not.toContain(personToken as string);
 	});
 
@@ -173,6 +173,50 @@ describe("DeepSeekClient PII gate", () => {
 	});
 });
 
+// ── Tool declarations (#191) ──────────────────────────────────────────────
+
+describe("tool descriptions are masked like messages (#191)", () => {
+	const tools = [
+		{
+			type: "function",
+			function: {
+				name: "read_notes",
+				description: "Reads the notes Ana Sample keeps. Questions: owner@example.com",
+				parameters: {
+					type: "object",
+					properties: { who: { type: "string", description: "Such as owner@example.com" } },
+					required: ["who"],
+				},
+			},
+		},
+	];
+	const clients = {
+		OpenRouter: () => new OpenRouterClient("minimax/minimax-m2", "test-key"),
+		DeepSeek: () => new DeepSeekClient("deepseek-v4-flash", "test-key"),
+	};
+	for (const [name, make] of Object.entries(clients))
+		test(`${name}: personal data goes out masked, with the message's pseudonym, and the tool still works`, async () => {
+			stubFetch("ok", JSON.stringify({ who: "[EMAIL_1]" }));
+			const res = await make().chat([{ role: "user", content: "Ask owner@example.com" }], tools);
+			for (const leak of OWNER_LEAKS) expect(outboundText()).not.toContain(leak);
+			expect(lastBody.messages[0].content).toContain("[EMAIL_1]");
+			const sent = lastBody.tools[0].function;
+			expect(sent.description).toContain("[EMAIL_1]");
+			expect(sent.name).toBe("read_notes");
+			expect(sent.parameters.required).toEqual(["who"]);
+			expect(res.message.tool_calls?.[0]?.function.arguments).toContain("owner@example.com");
+		});
+
+	test("tools with nothing personal in them go out unchanged, and none stays none", async () => {
+		const plain = [{ type: "function", function: { name: "Read File", description: "Reads a file." } }];
+		stubFetch("ok");
+		await clients.OpenRouter().chat([{ role: "user", content: "hi" }], plain);
+		expect(lastBody.tools).toEqual(plain);
+		await clients.OpenRouter().chat([{ role: "user", content: "hi" }]);
+		expect(lastBody).not.toHaveProperty("tools");
+	});
+});
+
 // ── Local path is untouched ───────────────────────────────────────────────
 
 describe("local clients are NOT gated", () => {
@@ -190,7 +234,7 @@ describe("local clients are NOT gated", () => {
 
 		const sent = outboundText();
 		// Local data stays on-device, so the model sees the REAL values.
-		expect(sent).toContain("James Spalding");
+		expect(sent).toContain("Ana Sample");
 		expect(sent).toContain("owner@example.com");
 		expect(sent).not.toContain("[PERSON_");
 	});
@@ -202,7 +246,7 @@ describe("anonymizeOutbound / deanonymizeResponse", () => {
 	test("anonymizeOutbound masks then verifies clean", () => {
 		const g = gate.anonymizeOutbound([{ role: "user", content: PII }]);
 		expect(g.clean).toBe(true);
-		expect(g.messages[0].content).not.toContain("James Spalding");
+		expect(g.messages[0].content).not.toContain("Ana Sample");
 		expect(g.map.size).toBeGreaterThan(0);
 	});
 

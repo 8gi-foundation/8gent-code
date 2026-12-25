@@ -33,7 +33,10 @@ import type {
 } from "./dispatch";
 import { type EventName, bus } from "./events";
 import { type GoalManager, type GoalRpcOutbound, handleGoalRpc } from "./goal-rpc";
+import { stripFileNote } from "./file-notes";
 import { handleStageHttp } from "./huddle-stage";
+import type { RoamAudit, RoamHost } from "./roam";
+import { setRoamRuntime, startRoam } from "./roam-runtime";
 import { DAEMON_CAPABILITIES, classifyInput, daemonCommands, gateInput } from "./input-gate";
 import {
 	handleLiveHttp,
@@ -112,6 +115,8 @@ export interface GatewayConfig {
 	};
 	/** Optional goal-loop manager. When omitted, goal.* RPCs return an error. */
 	goal?: GoalManager;
+	/** The GET /health body, when set (a founder cell: tenant slug and mode only, 8gi-ops#95). */
+	health?: () => Record<string, unknown>;
 }
 
 interface ClientState {
@@ -125,6 +130,10 @@ interface ClientState {
 	operator?: boolean;
 	/** When the bridge declared this socket's session the Telegram home session (#4834). */
 	homeAt?: number;
+	/** A paired phone on the roam listener (#143): a viewer, never a prompt sender. */
+	roam?: boolean;
+	/** It has named a channel other than the terminal's, so it never gets synced notes (#148). */
+	notTerminal?: boolean;
 	/** Marks a connection upgraded on the /computer route. */
 	isComputerRoute?: boolean;
 	/** Marks a connection upgraded on the /dispatch route. */
@@ -154,7 +163,10 @@ type InboundMessage =
 	| { type: "session:compact"; sessionId: string }
 	| { type: "session:destroy"; sessionId: string }
 	/** `turn` counts only from the registered approval bridge (#3621). */
-	| { type: "prompt"; text: string; turn?: unknown; messageId?: string }
+	/** `stayLocal`: the text goes only to a model on this computer, or nowhere (#141). */
+	| { type: "prompt"; text: string; turn?: unknown; messageId?: string; stayLocal?: boolean }
+	/** Which model this socket's session will really use, and whether it runs here (#141). */
+	| { type: "session:where" }
 	| { type: "approvals:register"; secret: string }
 	| { type: "sessions:list" }
 	| { type: "cron:list" }
@@ -191,6 +203,15 @@ type OutboundMessage =
 			commands?: string[];
 	  }
 	| { type: "identify:ok"; proof: string }
+	| {
+			type: "session:where";
+			sessionId: string | null;
+			onDevice: boolean;
+			/** The conversation stays on this computer: its text is not saved or sent elsewhere (#201). */
+			held?: boolean;
+			provider?: string;
+			model?: string;
+	  }
 	| { type: "session:resumed"; sessionId: string; capabilities?: string[]; commands?: string[] }
 	| { type: "sessions:list"; sessions: unknown[] }
 	| { type: "cron:list"; jobs: unknown[] }
@@ -289,10 +310,20 @@ function homeSessionId(): string | null {
 }
 
 /** Show the other clients on a session what this one sent (#3929). */
+/** A line that controls the Mac's own roam listener: its text and its answer stay on the Mac (#143). */
+const ROAM_COMMAND = /^\s*\/roam(\s|$)/i;
+
 function echoPrompt(from: unknown, sessionId: string, text: string, channel: string): void {
+	const payload = { sessionId, text, channel };
 	for (const [ws, s] of clients) {
 		if (ws === from || s.isComputerRoute || !s.authenticated || s.sessionId !== sessionId) continue;
-		send(ws, { type: "event", event: "user:message", payload: { sessionId, text, channel } });
+		if (s.roam) {
+			// A phone gets the reduced view, and never sees the Mac's own /roam commands.
+			const view = ROAM_COMMAND.test(text) ? null : roamView("user:message", payload);
+			if (view !== null) send(ws, { type: "event", event: "user:message", payload: view });
+			continue;
+		}
+		send(ws, { type: "event", event: "user:message", payload });
 	}
 }
 
@@ -360,6 +391,87 @@ function tagOrigin(sessionId: string, event: string, payload: unknown): unknown 
 	return { ...(payload as object), origin: turnOriginFor(sessionId) };
 }
 
+const ROAM_EVENTS = new Set<string>(["agent:stream", "user:message", "session:end", "agent:error"]);
+
+/**
+ * What a phone is shown of an event (#143): only fields the page uses. Provider error text can
+ * carry paths or key fragments and a stream chunk can carry audio, so neither is forwarded raw.
+ * Null drops the event (a notice meant for the Mac's own terminal).
+ */
+export function roamView(event: string, payload: unknown): unknown | null {
+	const p = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+	if (p.local === true) return null;
+	if (event === "agent:stream") return { sessionId: p.sessionId, chunk: p.chunk, final: p.final };
+	if (event === "agent:error") {
+		return { sessionId: p.sessionId, error: "Your Mac hit a problem on that turn." };
+	}
+	if (event === "user:message") return { sessionId: p.sessionId, text: p.text };
+	return { sessionId: p.sessionId, reason: p.reason };
+}
+
+/**
+ * How a roam socket sees sessions (#143). It reuses the shared-session handler with the
+ * restrictions of a viewer: live sessions only, no restore from disk, no persist mark, no
+ * home alias, no resume secret, and the channel is the daemon's own word "roam", never the client's.
+ */
+export function makeRoamHost(pool: AgentPool): RoamHost {
+	return {
+		opened(ws, _send, _label, address) {
+			clients.set(ws, {
+				id: `r_${nextClientId++}`,
+				channel: "roam",
+				sessionId: null,
+				authenticated: true,
+				roam: true,
+				subscribedChannels: new Set<string>(),
+				remoteAddress: address,
+			});
+		},
+		frame(ws, frame) {
+			const state = clients.get(ws);
+			if (!state?.roam) return { type: "error", message: "not a roam socket" };
+			if (frame.type === "session:attach" && !pool.hasSession(String(frame.sessionId))) {
+				return { type: "error", message: "session not found" };
+			}
+			const { reply, bind } = handleSharedSession(frame as unknown as SharedSessionInbound, {
+				pool: pool as unknown as SharedPool,
+				store: getSessionStore(),
+				boundSessionId: state.sessionId,
+				clientsOn: (id) => clientsOn(id),
+				persistable: new Set<string>(),
+				allowRestore: () => false,
+				operator: false,
+				homeSessionId: null,
+			});
+			if (bind !== undefined) state.sessionId = bind;
+			// A file note (#79) sits in a user message in the history, and names Mac paths and other
+			// sessions' ids. A phone gets the person's own words only; the Mac-side attach is unchanged.
+			if (reply.type === "session:attached") {
+				const transcript = reply.transcript.flatMap((m) => {
+					if (m.role !== "user") return [m];
+					const text = stripFileNote(m.content);
+					return text === null ? [] : [{ ...m, content: text }];
+				});
+				return { ...reply, transcript };
+			}
+			return reply;
+		},
+		closed(ws) {
+			clients.delete(ws);
+		},
+	};
+}
+
+/**
+ * May a session this connection creates, forks or restores read synced notes (#148)? Only the
+ * terminal on this computer: a loopback connection that is not the Telegram bridge and has never
+ * named another channel. Asking for "tui" afterwards does not undo that.
+ */
+function maySyncedNotes(state: ClientState, channel?: string): boolean {
+	if (channel !== undefined && channel !== "tui") state.notTerminal = true;
+	return !state.notTerminal && !state.approvalBridge && isLoopbackAddress(state.remoteAddress);
+}
+
 function broadcastToSession(sessionId: string, event: EventName, payload: unknown): void {
 	payload = tagOrigin(sessionId, event, payload);
 	for (const [ws, state] of clients) {
@@ -368,7 +480,14 @@ function broadcastToSession(sessionId: string, event: EventName, payload: unknow
 		if (state.isComputerRoute) continue;
 		// Approval traffic names commands and carries live ids: the bridge only.
 		if (event.startsWith("approval:") && !state.approvalBridge) continue;
+		// A roam viewer sees the conversation, never tool calls or their results (#143).
+		if (state.roam && !ROAM_EVENTS.has(event)) continue;
 		if (state.sessionId === sessionId && state.authenticated) {
+			if (state.roam) {
+				const view = roamView(event, payload);
+				if (view !== null) send(ws, { type: "event", event, payload: view });
+				continue;
+			}
 			send(ws, { type: "event", event, payload });
 		}
 	}
@@ -529,6 +648,7 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 			allowRestore: () => allowRestore(state),
 			operator: state.operator === true,
 			homeSessionId: homeSessionId(),
+			syncedNotes: maySyncedNotes(state, (msg as { channel?: string }).channel),
 		});
 		if (bind !== undefined) state.sessionId = bind;
 		if (surface) state.channel = surface;
@@ -608,7 +728,8 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 			bus.emit("session:start", { sessionId, channel: state.channel });
 
 			// Create Agent instance async (constructor does blocking AST indexing)
-			setTimeout(() => pool.createSession(sessionId, state.channel), 0);
+			const notes = maySyncedNotes(state, state.channel) ? { syncedNotes: true } : undefined;
+			setTimeout(() => pool.createSession(sessionId, state.channel, notes), 0);
 			break;
 		}
 
@@ -628,6 +749,7 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 				isBridge: state.approvalBridge === true,
 				loopback: isLoopbackAddress(state.remoteAddress),
 				channel,
+				syncedNotes: maySyncedNotes(state, msg.channel),
 				resumeSecretOk: resumeSecrets.matches(msg.sessionId, msg.resumeSecret),
 			});
 			if (reply.type === "error") {
@@ -694,6 +816,18 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 			break;
 		}
 
+		case "session:where": {
+			const at = state.sessionId ? pool.sessionRunsOn(state.sessionId) : null;
+			send(ws, {
+				type: "session:where",
+				sessionId: state.sessionId,
+				// No session yet, or none found: unknown, and unknown is not here.
+				onDevice: at?.onDevice === true,
+				...(at ? { provider: at.provider, model: at.model, held: at.held } : {}),
+			});
+			break;
+		}
+
 		case "prompt": {
 			if (!state.sessionId) {
 				send(ws, { type: "error", message: "no active session" });
@@ -746,6 +880,7 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 					inTurn(() =>
 						pool.chat(sid, msg.text, turn, {
 							messageId: typeof msg.messageId === "string" ? msg.messageId : undefined,
+							...(msg.stayLocal ? { stayLocal: true } : {}),
 						}),
 					);
 				(noCard ? runWithoutApprovalSurface(run) : run())
@@ -779,6 +914,8 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 			void gateInput(msg.text, {
 				sessionId: sid,
 				channel: state.channel,
+				// /roam controls a listener: only a loopback client may run it (#143).
+				local: isLoopbackAddress(state.remoteAddress),
 				model: agent?.getModel?.(),
 				runtime: agent?.getRuntime?.(),
 				messageCount: info?.messageCount,
@@ -790,6 +927,8 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 						sessionId: sid,
 						chunk: r.text ?? "",
 						final: true,
+						// The answer to /roam (the pairing code, the phones and their addresses) is the Mac's alone.
+						...(ROAM_COMMAND.test(msg.text) ? { local: true } : {}),
 						...(r.audio ? { audio: r.audio } : {}),
 					});
 					bus.emit("session:end", { sessionId: sid, reason: "turn-complete" });
@@ -849,6 +988,10 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 				pool,
 				activeSessionId: state.sessionId,
 				channel: state.channel,
+				syncedNotes: maySyncedNotes(
+					state,
+					msg.type === "timetravel:fork" ? msg.channel : undefined,
+				),
 			});
 			if (out.type === "timetravel:forked") {
 				// Bind this client to the fork so its next prompt continues there.
@@ -1008,6 +1151,38 @@ export function startGateway(config: GatewayConfig): ReturnType<typeof Bun.serve
 	installTablePolicies();
 	installClassroomPolicies();
 
+	// Roam (#143) is off unless EIGHT_ROAM=1 or the Mac user types /roam on.
+	const roamAudit: RoamAudit = (e) => {
+		try {
+			// Metadata only: who, from where, what kind of frame, which session. Never text.
+			logAccess({
+				actor: `roam:${e.label}`,
+				actorKind: "human",
+				targetTable: "roam",
+				targetId: e.source || "-",
+				operation: "read",
+				reason: e.detail ? `${e.action} ${e.detail}` : e.action,
+				sessionId: e.sessionId ?? null,
+			});
+		} catch {
+			// an audit failure must not take the daemon down
+		}
+	};
+	setRoamRuntime({
+		host: makeRoamHost(config.pool),
+		audit: roamAudit,
+		hasToken: Boolean(config.authToken || config.operatorToken),
+		// local: true keeps the notice (and the pairing code in it) off any phone on the session.
+		notify: (sessionId, text) => {
+			const notice = { sessionId, chunk: text, final: true, local: true };
+			bus.emit("agent:stream", notice);
+		},
+	});
+	if (process.env.EIGHT_ROAM === "1") {
+		const r = startRoam();
+		if (!r.ok) console.warn(`[gateway] roam stays off: ${r.detail ?? r.reason}`);
+	}
+
 	// Loopback unless DAEMON_HOSTNAME says otherwise, and never a wider bind
 	// without a token. The /computer route and Table frames keep their own
 	// per-surface loopback checks on top of this.
@@ -1148,6 +1323,7 @@ export function startGateway(config: GatewayConfig): ReturnType<typeof Bun.serve
 
 			// Health check endpoint
 			if (url.pathname === "/health") {
+				if (config.health) return Response.json(config.health());
 				const telegram = telegramBridgeHealth();
 				return Response.json({
 					status: "ok",

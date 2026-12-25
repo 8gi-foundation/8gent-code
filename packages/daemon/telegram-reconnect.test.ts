@@ -11,6 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { DaemonClient } from "../telegram-bot/daemon-client";
 import type { AgentPool } from "./agent-pool";
+import { bridgeSecret } from "./channel-approvals";
 import { startGateway } from "./gateway";
 import { TelegramDaemonBridge } from "./telegram-bridge";
 
@@ -81,10 +82,19 @@ function reset() {
 	pool.hasSessionCalls = 0;
 }
 
+/** As the bridge makes it: only the registered bridge gets a telegram session back (#3929). */
+const telegramClient = () =>
+	new DaemonClient({
+		url,
+		channel: "telegram",
+		reconnectDelayMs: 10,
+		approvalSecret: bridgeSecret(),
+	});
+
 describe("DaemonClient against the real gateway", () => {
 	it("keeps one telegram agent across repeated reconnects", async () => {
 		reset();
-		const client = new DaemonClient({ url, channel: "telegram", reconnectDelayMs: 10 });
+		const client = telegramClient();
 		await client.connect();
 		await until(() => pool.created.length === 1);
 		const id = client.getSessionId();
@@ -103,7 +113,7 @@ describe("DaemonClient against the real gateway", () => {
 
 	it("recreates a lost session under the telegram channel, not api", async () => {
 		reset();
-		const client = new DaemonClient({ url, channel: "telegram", reconnectDelayMs: 10 });
+		const client = telegramClient();
 		await client.connect();
 		await until(() => pool.created.length === 1);
 		const id = client.getSessionId() as string;
@@ -120,7 +130,7 @@ describe("DaemonClient against the real gateway", () => {
 
 	it("resetSession destroys the old agent", async () => {
 		reset();
-		const client = new DaemonClient({ url, channel: "telegram", reconnectDelayMs: 10 });
+		const client = telegramClient();
 		await client.connect();
 		await until(() => pool.created.length === 1);
 		const old = client.getSessionId() as string;

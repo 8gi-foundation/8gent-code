@@ -23,6 +23,7 @@ import type { EpisodicMemory } from "./types.js";
 export const MEMORY_COMMANDS = ["/memoff", "/memon", "/memwipe"] as const;
 export const MAX_ROW_BYTES = 2048;
 export const RECALL_LIMIT = 5;
+const TYPED = "typed";
 const WIPE_TTL_MS = 120_000;
 const WIPE_ATTEMPTS = 3;
 const CAPS = ["memory_write", "memory_recall"] as const;
@@ -286,6 +287,11 @@ export class TelegramMemory {
 
 	// ── Write ───────────────────────────────────────────────────────────
 
+	/** Would this message be saved or recalled at all? Lets the caller skip work when not. */
+	wants(ctx: TurnCtx): boolean {
+		return this.admit(ctx, "memory_write").ok || this.admit(ctx, "memory_recall").ok;
+	}
+
 	/** Remember one operator turn. Returns a code, never content. */
 	record(ctx: TurnCtx): string {
 		const ok = this.admit(ctx, "memory_write");
@@ -312,7 +318,8 @@ export class TelegramMemory {
 			channel: "telegram",
 			content: text,
 			context: "telegram dm",
-			tags: ["telegram"],
+			// Typed, in a conversation that may leave this computer. Older rows may be a voice note (#201).
+			tags: ["telegram", TYPED],
 			entities: [],
 			occurredAt: now,
 			importance: 0.5,
@@ -340,8 +347,11 @@ export class TelegramMemory {
 
 	// ── Recall: the single reader ───────────────────────────────────────
 
-	/** Context block for the next prompt, or "". Same user, same chat, tenant-checked twice. */
-	recall(ctx: TurnCtx): string {
+	/**
+	 * Context block for the next prompt, or "". Same user, same chat, tenant-checked twice.
+	 * Only rows known to be typed, unless the message goes nowhere but this computer (`staysHere`).
+	 */
+	recall(ctx: TurnCtx, staysHere = false): string {
 		const ok = this.admit(ctx, "memory_recall");
 		if (!ok.ok) return "";
 		if (ctx.text.startsWith("/")) return "";
@@ -364,6 +374,7 @@ export class TelegramMemory {
 					`SELECT m.data FROM memories_fts f JOIN memories m ON m.rowid = f.rowid
 					 WHERE memories_fts MATCH ? AND m.deleted_at IS NULL ${t.sql}
 					   AND json_extract(m.data, '$.chatId') = ?
+					   ${staysHere ? "" : `AND json_extract(m.data, '$.tags') LIKE '%"${TYPED}"%'`}
 					 ORDER BY rank LIMIT ?`,
 				)
 				.all(terms, ...t.params, String(ctx.chatId), RECALL_LIMIT * 2) as Array<{ data: string }>;

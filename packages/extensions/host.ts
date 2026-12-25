@@ -262,6 +262,7 @@ export class ExtensionHost {
 	/** The last good registration of each file, by real path. */
 	private byFile = new Map<string, FileRegistration>();
 	private uiProvider: PlugUIProvider | null = null;
+	private mustStay: () => boolean = () => false;
 	private log: (line: string) => void = (line) => console.warn(line);
 	private skips: string[] = [];
 
@@ -579,7 +580,26 @@ export class ExtensionHost {
 	}
 
 	private handlersFor(event: PlugEventName): Array<Registered<PlugHandler>> {
-		return this.handlers.filter((h) => h.value.event === event);
+		const all = this.handlers.filter((h) => h.value.event === event);
+		// session_start carries no words, and the caller asks a person before tool_call (guardFiles).
+		if (event === "session_start" || event === "tool_call" || !all.length || !this.mustStay())
+			return all;
+		const names = [...new Set(all.map((h) => path.basename(h.file)))].join(", ");
+		this.note(`${names} did not see ${event}: this conversation stays on this computer`);
+		return [];
+	}
+
+	/**
+	 * Tell the host when the conversation may not leave this computer (#207). An extension runs with
+	 * the network open, so from then on it is not shown what is typed, answered or read.
+	 */
+	setMustStay(mustStay: () => boolean): void {
+		this.mustStay = mustStay;
+	}
+
+	/** The extensions that check tool calls before they run. */
+	guardFiles(): string[] {
+		return [...new Set(this.handlersFor("tool_call").map((h) => path.basename(h.file)))];
 	}
 
 	private freeze<T>(value: T): T | null {

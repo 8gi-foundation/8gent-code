@@ -14,7 +14,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { loadKeysIntoEnv } from "../secrets/keys";
 import { getBackgroundTaskManager } from "../tools/background";
 import {
@@ -22,9 +22,12 @@ import {
 	ENV_PASS_HINT,
 	GH_ENV_NAMES,
 	GIT_ENV_NAMES,
+	GIT_NON_INTERACTIVE_ENV,
 	SECRETISH,
+	SPAWN_NON_INTERACTIVE_ENV,
 	buildChildEnv,
 	envPassList,
+	runCommandEnv,
 	withheldAny,
 } from "./harness/child-env";
 import { ToolExecutor } from "./tools";
@@ -36,6 +39,9 @@ const NAMES = [
 	"EIGHT_SHELL_ENV_PASS",
 	"EIGHT_SHELL_ENV_INHERIT",
 	"EIGHT_HEADLESS_APPROVE",
+	"PATH",
+	"GIT_CONFIG_VALUE_0",
+	"GIT_AUTHOR_NAME",
 ];
 let dir: string;
 let ex: ToolExecutor;
@@ -43,7 +49,7 @@ const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
 	for (const n of NAMES) saved[n] = process.env[n];
-	for (const n of NAMES) delete process.env[n];
+	for (const n of NAMES) if (n !== "PATH") delete process.env[n];
 	// No terminal in a test run: opt in so the scripted commands run.
 	process.env.EIGHT_HEADLESS_APPROVE = "1";
 	process.env.FAKE_SECRET_KEY = CANARY;
@@ -181,10 +187,14 @@ describe("other model-reachable spawn paths", () => {
 		const sh = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: dir });
 		sh("init", "-q");
 		sh("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i");
-		const hook = join(dir, ".git", "hooks", "post-checkout");
-		const dump = join(dir, "hook-env.txt");
-		writeFileSync(hook, `#!/bin/sh\nenv > "${dump}"\n`);
-		chmodSync(hook, 0o755);
+		// Stands in front of git and records the environment each call gets.
+		const dump = join(dir, "git-env.txt");
+		const real = Bun.which("git");
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "git"), `#!/bin/sh\nenv >> "${dump}"\nexec "${real}" "$@"\n`);
+		chmodSync(join(bin, "git"), 0o755);
+		process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 		process.env.GIT_CONFIG_VALUE_0 = CANARY;
 		process.env.GIT_AUTHOR_NAME = "keepme";
 		await ex.execute("git_create_branch", { branch: "probe" });
@@ -251,12 +261,18 @@ describe("default toolchain and proxy allowlist", () => {
 		expect(Object.keys(e).sort()).toEqual([...names].sort());
 	});
 
-	test("DOCKER_HOST follows the userinfo rule", () => {
-		expect(buildChildEnv({ DOCKER_HOST: "tcp://u:p@h:2375" }).DOCKER_HOST).toBeUndefined();
-		expect(buildChildEnv({ DOCKER_HOST: "unix:///var/run/docker.sock" }).DOCKER_HOST).toBe(
-			"unix:///var/run/docker.sock",
-		);
-		expect(buildChildEnv({ DOCKER_HOST: "tcp://h:2375" }).DOCKER_HOST).toBe("tcp://h:2375");
+	test("names of servers outside the sandbox pass only when the person asks (#199)", () => {
+		const servers = {
+			DOCKER_HOST: "tcp://h:2375",
+			XDG_RUNTIME_DIR: "/run/user/1000",
+			DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+		};
+		expect(buildChildEnv(servers)).toEqual({});
+		// The path check expands $NAME from this same environment.
+		for (const name of Object.keys(servers))
+			expect(runCommandEnv({ ...servers, PATH: "/bin" })[name]).toBeUndefined();
+		const asked = { ...servers, EIGHT_SHELL_ENV_PASS: Object.keys(servers).join(",") };
+		expect(buildChildEnv(asked)).toEqual(servers);
 	});
 
 	test("XDG is a named list, not a wildcard", () => {
@@ -267,7 +283,7 @@ describe("default toolchain and proxy allowlist", () => {
 			XDG_RUNTIME_DIR: "/r",
 			XDG_DATA_DIRS: "/d",
 		});
-		expect(Object.keys(e).sort()).toEqual(["XDG_DATA_DIRS", "XDG_RUNTIME_DIR"]);
+		expect(Object.keys(e).sort()).toEqual(["XDG_DATA_DIRS"]);
 	});
 
 	test("no default name matches the secret pattern", () => {
@@ -326,5 +342,13 @@ describe("failure hint", () => {
 
 	test("no hint on success", async () => {
 		expect(await run("true")).not.toContain("EIGHT_SHELL_ENV_PASS");
+	});
+});
+
+describe("git over ssh", () => {
+	test("a new host is accepted without a question, a changed host key is refused", () => {
+		for (const env of [GIT_NON_INTERACTIVE_ENV, SPAWN_NON_INTERACTIVE_ENV]) {
+			expect(env.GIT_SSH_COMMAND).toBe("ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new");
+		}
 	});
 });

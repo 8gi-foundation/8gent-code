@@ -703,6 +703,8 @@ describe("8SO review of #4057", () => {
 			textLength: 7,
 		});
 		expect(loggableToolArgs("desktop_type", { text: "hunter2" })).toEqual({ textLength: 7 });
+		for (const t of ["handeyes_type_and_confirm", "desktop_clipboard"])
+			expect(loggableToolArgs(t, { text: "hunter2" })).toEqual({ textLength: 7 });
 		const other = { path: "a", text: "kept" };
 		expect(loggableToolArgs("write_file", other)).toBe(other);
 	});

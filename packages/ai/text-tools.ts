@@ -261,6 +261,19 @@ function locateBlocks(text: string): LocatedBlock[] {
 		// Skip openers that fall inside an already-consumed block.
 		if (fenceStart < searchFrom) continue;
 
+		// Only the tool's name in the block (GLM 5.3 Flash, live): a call with no arguments. Left
+		// alone it was no call at all, so the plan above it was sent as the finished answer.
+		const nameOnly = /^\s*([a-z][a-z0-9_]*)[ \t]*\r?\n?[ \t]*```[^\n]*(\r?\n)?/.exec(
+			text.slice(opener.lastIndex),
+		);
+		if (nameOnly) {
+			const end = opener.lastIndex + nameOnly[0].length;
+			blocks.push({ fenceStart, end, call: { name: nameOnly[1], arguments: {} } });
+			searchFrom = end;
+			opener.lastIndex = end;
+			continue;
+		}
+
 		const obj = scanBalancedObject(text, opener.lastIndex);
 		if (!obj) {
 			// No JSON object after this fence; advance past the fence and continue.
@@ -484,6 +497,12 @@ function toCall(parsed: unknown): ParsedToolCall | null {
 	// object" ran the tool with no arguments at all.
 	if (typeof rawArgs === "string") {
 		rawArgs = rawArgs.trim() === "" ? {} : parseJsonLoose(rawArgs.trim());
+	}
+	if (rawArgs === undefined) {
+		// {"name": "edit_file", "path": "a.ts", ...}: the arguments beside the name. GLM 5.3 writes
+		// this after a few correct calls. Read as "no arguments", the tool only said the path was empty.
+		const { name: _name, type: _type, id: _id, ...beside } = obj;
+		rawArgs = beside;
 	}
 	const args =
 		typeof rawArgs === "object" && rawArgs !== null && !Array.isArray(rawArgs)

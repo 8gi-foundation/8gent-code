@@ -40,7 +40,10 @@ export { chatMessages, isHarnessNote };
 /** The slice of Agent this module needs. */
 export interface SharedAgent {
 	getMessageHistory(): Array<{ role: string; content: unknown }>;
-	restoreFromCheckpoint(messages: ChatMessage[]): void;
+	restoreFromCheckpoint(messages: ChatMessage[], readSyncedNotes?: boolean): void;
+	hasReadSyncedNotes?(): boolean;
+	/** From now on this session reads no synced notes, and a held one sends nothing (#148). */
+	barSyncedNotes?(): void;
 	getModel?(): string;
 	getRuntime?(): string;
 	getWorkingDirectory?(): string;
@@ -52,7 +55,7 @@ export interface SharedPool {
 	createSession(
 		sessionId: string,
 		channel: string,
-		overrides?: { workingDirectory?: string },
+		overrides?: { workingDirectory?: string; syncedNotes?: boolean },
 	): void;
 	getAgent(sessionId: string): SharedAgent | null;
 	getSessionInfo(sessionId: string): {
@@ -78,6 +81,7 @@ export interface PastSessionFile {
 	messageCount: number;
 	lastActiveAt: string;
 	messages: ChatMessage[];
+	readSyncedNotes?: boolean;
 }
 
 /** The slice of SessionManager this module needs. */
@@ -87,7 +91,13 @@ export interface SharedStore {
 	save(
 		id: string,
 		messages: ChatMessage[],
-		meta: { channel?: string; model?: string; provider?: string; cwd?: string },
+		meta: {
+			channel?: string;
+			model?: string;
+			provider?: string;
+			cwd?: string;
+			readSyncedNotes?: boolean;
+		},
 	): void;
 }
 
@@ -171,6 +181,8 @@ export interface SharedSessionDeps {
 	persistable: Set<string>;
 	/** Per-connection rate limit for restores from disk. False = refuse. */
 	allowRestore(): boolean;
+	/** The gateway's word that this client is the terminal on this computer (#148). Absent: no. */
+	syncedNotes?: boolean;
 	/** The connection proved the operator token (#4834). Required for the home session. */
 	operator?: boolean;
 	/** The session bound to the Telegram bridge's socket, if one is connected (#4834). */
@@ -233,11 +245,19 @@ function restoreFromStore(
 	if (!deps.allowRestore()) return { error: "too many restores; wait a minute, then try again" };
 	// The directory comes from the local file, never the wire, and must exist.
 	const workingDirectory = isDirectory(past.cwd) ? past.cwd : undefined;
-	deps.pool.createSession(sessionId, channel, workingDirectory ? { workingDirectory } : undefined);
+	const overrides = {
+		...(workingDirectory ? { workingDirectory } : {}),
+		...(deps.syncedNotes ? { syncedNotes: true } : {}),
+	};
+	deps.pool.createSession(
+		sessionId,
+		channel,
+		Object.keys(overrides).length > 0 ? overrides : undefined,
+	);
 	const agent = deps.pool.getAgent(sessionId);
 	if (!agent) return { error: "session could not be restored" };
 	const messages = chatMessages(Array.isArray(past.messages) ? past.messages : []);
-	agent.restoreFromCheckpoint(messages);
+	agent.restoreFromCheckpoint(messages, past.readSyncedNotes);
 	deps.persistable.add(sessionId);
 	return { channel, messages };
 }
@@ -451,6 +471,8 @@ export function handleResume(sessionId: unknown, deps: ResumeDeps): SharedSessio
 			// A remote client proves the session is its own with the secret it was
 			// given at create/attach/resume; holding a live id is not enough.
 			if (!deps.loopback && !deps.resumeSecretOk) return fail("resume secret required");
+			// Its replies now go to another machine (#148).
+			if (!deps.loopback) deps.pool.getAgent(sessionId)?.barSyncedNotes?.();
 			return { bind: sessionId, reply: { type: "session:resumed", sessionId } };
 		}
 
@@ -474,7 +496,11 @@ export function handleResume(sessionId: unknown, deps: ResumeDeps): SharedSessio
 		if (!SHAREABLE_CHANNELS.has(deps.channel) && !(deps.isBridge && deps.channel === "telegram")) {
 			return fail("session cannot be shared");
 		}
-		deps.pool.createSession(sessionId, deps.channel);
+		deps.pool.createSession(
+			sessionId,
+			deps.channel,
+			deps.syncedNotes ? { syncedNotes: true } : undefined,
+		);
 		return { bind: sessionId, reply: { type: "session:resumed", sessionId } };
 	} catch (err) {
 		return { reply: { type: "error", message: `resume: ${(err as Error).message}` } };
@@ -507,6 +533,7 @@ export function persistSession(
 			model: agent.getModel?.(),
 			provider: agent.getRuntime?.(),
 			cwd: agent.getWorkingDirectory?.(),
+			readSyncedNotes: agent.hasReadSyncedNotes?.(),
 		});
 		return true;
 	} catch (err) {

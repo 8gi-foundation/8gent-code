@@ -107,7 +107,7 @@ closed and two are open; the open ones are first.
    (`shared-sessions.ts` line 272 still keeps `telegram` out of
    `SHAREABLE_CHANNELS`, line 25, so it is never listed or attached by id).
 4. The TUI found the wrong daemon. Slice 2 discovery reads `daemon.json` from
-   `~/.8gent` and `~/.8gent/*/daemon.json`, ignores dead pids and takes the token from
+   `~/.8gent` and `~/.8gent/daemons/` (#219), ignores dead pids and takes the token from
    the discovered directory (`daemon-sessions.ts` line 174). The daemon itself
    reads `${DATA_DIR}/config.json` (`packages/daemon/index.ts` line 73).
 5. The bridge would post TUI turns to Telegram. The bridge now posts only events
@@ -241,9 +241,9 @@ that resolves a request. Surfaces only answer.
 - **Discovery file.** The daemon writes `<dataDir>/daemon.json` (0600):
   `{ "url": "ws://127.0.0.1:<port>", "pid": <n>, "dataDir": "<path>", "bridge": true|false }`.
   No token inside. The TUI resolves in order: `EIGHT_DAEMON_URL`, then
-  `~/.8gent/daemon.json`, then `~/.8gent/*/daemon.json` whose `bridge` is true
-  (this finds `eightgent-data` on this Mac), then `ws://127.0.0.1:18789`. It reads
-  the token from the same directory as the discovery file it used.
+  `~/.8gent/daemon.json`, then `~/.8gent/daemons/`, where a daemon with another data
+  directory also writes it (#219), then `ws://127.0.0.1:18789`. It reads
+  the token from the daemon's data directory.
 - **Liveness.** The TUI treats a discovery file whose pid is dead as absent.
 
 ### 4.6 Multi-tab mapping
@@ -472,7 +472,7 @@ What it does:
   also the operator token.
 - **Discovery.** The daemon writes `<dataDir>/daemon.json` (0600): url, pid, data
   dir, no token. The identity proof is bound to the address the client dialled, so a squatter
-  cannot relay it. The TUI scans `~/.8gent/daemon.json` and `~/.8gent/*/daemon.json`,
+  cannot relay it. The TUI reads `~/.8gent/daemon.json` and `~/.8gent/daemons/` (#219),
   ignores dead pids, reads the token from the same directory, and tries `home` on each.
 - **A dedicated tab.** `/sessions attach home` opens one tab, "Telegram", reused if open,
   labelled linked, reconnecting or detached. Only that tab is linked; no other tab or its

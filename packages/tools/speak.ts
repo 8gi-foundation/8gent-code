@@ -15,6 +15,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { resolveHome } from "../core/home";
+import { newModelId } from "../core/model-id";
 
 type Engine = "supertonic" | "kitten";
 
@@ -219,7 +220,8 @@ function run(
 		if (signal?.aborted) return resolve(false);
 		// Own process group (POSIX) so the engine and anything it forked can be signalled together.
 		const detached = process.platform !== "win32";
-		const child = spawn(cmd, args, { stdio: "ignore", detached, env });
+		// `python -c` imports from its working folder first, and the project's is the model's to write.
+		const child = spawn(cmd, args, { stdio: "ignore", detached, env, cwd: env.HOME });
 		const send = (sig: NodeJS.Signals) => {
 			try {
 				if (detached && child.pid) process.kill(-child.pid, sig);
@@ -302,7 +304,7 @@ export function wavDurationSec(file: string): number {
 
 /** `out` is an absolute path the caller already vetted (safePath); default is the creative folder. */
 function resolveOut(out?: string): string {
-	if (!out) return path.join(creativeDir(), `speak-${Date.now()}.wav`);
+	if (!out) return path.join(creativeDir(), `${newModelId("speak-")}.wav`);
 	if (!out.toLowerCase().endsWith(".wav")) throw new Error(`out must end in .wav ("${out}")`);
 	return path.resolve(out);
 }

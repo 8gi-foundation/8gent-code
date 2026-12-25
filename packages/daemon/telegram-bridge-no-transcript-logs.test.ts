@@ -104,6 +104,7 @@ describe("voice branch: log line and private-chat guard", () => {
 			authorizedChatIds: [String(chatId)],
 			authorizedUserIds: [String(JAMES)],
 			operatorUserIds: [String(JAMES)],
+			staysHere: async () => true,
 			// biome-ignore lint/suspicious/noExplicitAny: private fields under test.
 		}) as any;
 		b.originChatId = String(chatId);

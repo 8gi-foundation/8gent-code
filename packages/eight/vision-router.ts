@@ -318,6 +318,8 @@ export async function findVisionModel(options?: {
 	ollamaUrl?: string;
 	openRouterApiKey?: string;
 	preferLocal?: boolean;
+	/** Ask no service about its models: the caller could not use one. */
+	localOnly?: boolean;
 	taskType?: VisionTaskType;
 	config?: VisionConfig;
 }): Promise<VisionRouterResult> {
@@ -370,7 +372,7 @@ export async function findVisionModel(options?: {
 	}
 
 	// Step 2: Check OpenRouter (works with or without API key for free models)
-	const orModels = await checkOpenRouterVision(apiKey);
+	const orModels = options?.localOnly ? [] : await checkOpenRouterVision(apiKey);
 	allAvailable.push(...orModels);
 
 	// Prefer free OpenRouter models (no API key needed for :free models)

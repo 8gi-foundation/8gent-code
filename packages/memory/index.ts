@@ -41,6 +41,7 @@ import {
 } from "./promote.js";
 import { type RecallOptions, SemanticRecall, createSemanticRecall } from "./recall.js";
 import { MemoryStore } from "./store.js";
+import { syncedNoteEntry } from "./synced-note.js";
 import {
 	type ConsolidationLevel,
 	type ContextEntry,
@@ -246,6 +247,8 @@ export interface MemoryEntry {
 	tags: string[];
 	createdAt: string;
 	source?: string;
+	/** Synced notes only: the file it came from. */
+	notePath?: string;
 }
 
 export interface RecallResult {
@@ -388,17 +391,22 @@ export class MemoryManager {
 	 * V1 compatible: recall(query, 10) — returns RecallResult[]
 	 * V2 enhanced:   recall(query, { types, scope, minImportance }) — returns SearchResult[]
 	 */
-	async recall(query: string, limit: number): Promise<RecallResult[]>;
+	async recall(
+		query: string,
+		limit: number,
+		v1Options?: SearchOptions,
+	): Promise<RecallResult[]>;
 	async recall(query: string, options?: SearchOptions): Promise<SearchResult[]>;
 	async recall(
 		query: string,
 		optionsOrLimit?: SearchOptions | number,
+		v1Options?: SearchOptions,
 	): Promise<SearchResult[] | RecallResult[]> {
 		await this.init();
 
 		// V1 compat: recall(query, limit)
 		if (typeof optionsOrLimit === "number") {
-			return this._recallV1(query, optionsOrLimit);
+			return this._recallV1(query, optionsOrLimit, v1Options);
 		}
 
 		const options = optionsOrLimit ?? {};
@@ -715,9 +723,13 @@ export class MemoryManager {
 		return id;
 	}
 
-	private async _recallV1(query: string, limit: number): Promise<RecallResult[]> {
+	private async _recallV1(
+		query: string,
+		limit: number,
+		options?: SearchOptions,
+	): Promise<RecallResult[]> {
 		// Use v2 search if available, then convert to v1 format
-		const results = (await this.recall(query, { limit })) as SearchResult[];
+		const results = (await this.recall(query, { ...options, limit })) as SearchResult[];
 
 		return results.map((r) => ({
 			entry: {
@@ -730,6 +742,7 @@ export class MemoryManager {
 				tags: "tags" in r.memory ? ((r.memory as { tags?: string[] }).tags ?? []) : [],
 				createdAt: new Date(r.memory.createdAt).toISOString(),
 				source: r.memory.source,
+				...syncedNoteEntry(r.memory, query),
 			},
 			score: r.score,
 		}));

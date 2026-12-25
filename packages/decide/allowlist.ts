@@ -61,6 +61,12 @@ export interface AllowlistOptions {
 	bunTest?: boolean;
 	/** The shell that will parse the line. Default: the resolved shell on this machine. */
 	shell?: ActiveShellKind;
+	/**
+	 * For a conversation that stays on this computer (#201). Also refuses git (the repository's
+	 * settings can name a program), curl (a server here can pass a request on) and a redirect
+	 * into any file but /dev/null.
+	 */
+	readHere?: boolean;
 }
 
 export interface AllowlistResult {
@@ -119,13 +125,14 @@ export const READ_ONLY_BINS: ReadonlySet<string> = new Set([
  */
 const WRITING_ARGS: Record<string, RegExp> = {
 	find: /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/,
-	sort: /^(?:-[^-okStT]*o|--o(?:u(?:t(?:p(?:u(?:t)?)?)?)?)?(?:=.*)?$)/,
+	// --compress-program (GNU also takes --co...) names a program sort starts.
+	sort: /^(?:-[^-okStT]*o|--co.*$|--o(?:u(?:t(?:p(?:u(?:t)?)?)?)?)?(?:=.*)?$)/,
 	// -R re-runs tree in every directory with `-o 00Tree.html`.
 	tree: /^(?:-[^-LPIHToR]*[oR]|--o(?:u(?:t(?:p(?:u(?:t)?)?)?)?)?(?:=.*)?$)/,
 	date: /^(?:-[^-dfrIs]*s|--s(?:e(?:t)?)?(?:=.*)?$)/,
 	// -C compiles a magic file and writes <name>.mgc.
 	file: /^(?:-[^-mefFPC]*C|--c(?:o(?:m(?:p(?:i(?:l(?:e)?)?)?)?)?)?(?:=.*)?$)/,
-	rg: /^(--pre(=.*)?|--pre-glob(=.*)?)$/,
+	rg: /^(--pre(=.*)?|--pre-glob(=.*)?|--hostname-bin(=.*)?)$/,
 };
 
 const GIT_READ = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "blame"]);
@@ -224,12 +231,13 @@ const REDIR_RE = /(?<![<>&\d])(\d?|&)(>>?|<)(\|?)\s*(&?[^\s;|&<>()]+)/g;
  * word; a `..` segment, or anything that normalises outside the temp root, is refused
  * (`/tmp/../x` was an arbitrary write, #3306).
  */
-function okTarget(raw: string): boolean {
+function okTarget(raw: string, noFile = false): boolean {
 	if (/^&\d+$/.test(raw)) return true;
 	const words = shellWords(raw);
 	if (!words || words.length !== 1) return false;
 	const t = words[0];
 	if (t === "/dev/null") return true;
+	if (noFile) return false;
 	if (t.split("/").includes("..")) return false;
 	return /^\/(private\/)?tmp\/[^/]/.test(posix.normalize(t));
 }
@@ -362,7 +370,7 @@ function segmentOk(text: string, opts: AllowlistOptions): string | null {
 		const op = m[2];
 		if (op === "<") {
 			if (SECRET_ARG.test(target)) return `reads a secret (${target})`;
-		} else if (!okTarget(rawTarget)) return `writes to ${target}`;
+		} else if (!okTarget(rawTarget, opts.readHere)) return `writes to ${target}`;
 		stripped += text.slice(last, m.index);
 		last = (m.index ?? 0) + m[0].length;
 	}
@@ -377,6 +385,7 @@ function segmentOk(text: string, opts: AllowlistOptions): string | null {
 	if (b === "cd") return null;
 	if (versionOnly(b, args)) return null;
 	if (b === "mkdir") return mkdirOk(args);
+	if (opts.readHere && (b === "curl" || b === "git")) return `${b} can reach the network`;
 	if (b === "curl") return loopbackFetchOk(b, args);
 	if (b === "git") return gitOk(args);
 	if (b === "bun") {

@@ -120,7 +120,7 @@ afterAll(() => {
 	rmRetry(repo);
 });
 
-async function rerouteTurn(ollamaHost: string) {
+async function rerouteTurn(ollamaHost: string, readNotes = false) {
 	process.env.OLLAMA_HOST = ollamaHost;
 	llamaBodies.length = 0;
 	ollamaBodies.length = 0;
@@ -129,7 +129,12 @@ async function rerouteTurn(ollamaHost: string) {
 		runtime: "llama-server",
 		workingDirectory: repo,
 	} as ConstructorParameters<typeof Agent>[0]);
-	const reply = await agent.chat("Say hi to the team in one short line, nothing else, no tools needed.");
+	if (readNotes) {
+		(agent as unknown as { importedNotes: { held: boolean } }).importedNotes.held = true;
+	}
+	const reply = await agent.chat(
+		"Say hi to the team in one short line, nothing else, no tools needed.",
+	);
 	return { reply: String(reply) };
 }
 
@@ -149,6 +154,13 @@ describe("a turn rerouted to another local provider", () => {
 			// The rest of the user context still goes.
 			expect(body).toContain("Communication style: **concise**.");
 		}
+	}, 60_000);
+
+	test("off-box ollama: a conversation that read synced notes is not sent (#148)", async () => {
+		const { reply } = await rerouteTurn(`localhost.:${ollama.port}`, true);
+		expect(llamaBodies.length).toBeGreaterThan(0);
+		expect(ollamaBodies).toEqual([]);
+		expect(reply).toContain("may have read your synced notes");
 	}, 60_000);
 
 	test("on-box ollama (loopback): the reroute keeps them", async () => {

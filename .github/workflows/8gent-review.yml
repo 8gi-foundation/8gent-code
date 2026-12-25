@@ -12,56 +12,146 @@ jobs:
   review:
     runs-on: ubuntu-latest
     permissions:
-      # An explicit permissions block sets every UNLISTED scope to `none`, so
-      # listing only pull-requests left contents: none and actions/checkout@v4
-      # failed with "remote: Repository not found" on every PR since this
-      # workflow was added. The review step never ran once.
+      # An explicit permissions block sets every UNLISTED scope to `none`, so listing only
+      # pull-requests left contents: none and actions/checkout failed with "remote:
+      # Repository not found" on every PR.
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      # This workflow had NO checkout and no bun: `bun install` ran in an empty directory
+      # with no bun on PATH, and `git diff` then ran in no repository. The job died at
+      # step two, so the review never started - measured from inside the runner:
+      # bun=[none], ls=[. ..], git=[not a git repository].
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
 
-      - run: bun install --frozen-lockfile
+      - name: Setup Node 22 (native deps must build against the Node we ship)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      # The checkout and the frozen install are what `.github/actions/setup-repo` does,
+      # written out. The action cannot be used here: `act_runner` resolves a LOCAL
+      # composite action at job-prep, before any step has run, so with an empty workspace
+      # it reports
+      #   failed to read action 'Set up the repository ...', no files found
+      # and every later step is skipped. A checkout first, then the action, is the
+      # GitHub ordering; this runner resolves earlier. Measured in job 1926's log.
+      #
+      # No base ref is fetched. The diff comes from the forge below, which already holds
+      # the full history: a depth-1 base beside a depth-1 head shares no merge base, and
+      # a three-dot `git diff` against them dies with
+      #   fatal: origin/<base>...HEAD: no merge base
+      # which is how this job failed.
+      - name: Checkout (shallow)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      - name: Install the dependencies (frozen)
+        run: bun install --frozen-lockfile
 
       - name: Get PR diff
-        run: git diff origin/${{ github.base_ref }}...HEAD > /tmp/pr.diff
+        env:
+          # Read access is enough for the PR's own diff, and it is the same token the
+          # comment step uses.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The forge computes the PR diff, so no history is needed and no merge base has
+          # to exist. The two shortcuts are both wrong: a three-dot `git diff` needs a
+          # merge base that a depth-1 base and a depth-1 head do not share ("fatal: no
+          # merge base"), and a two-dot diff returns every difference between the tips
+          # rather than the PR.
+          #
+          # -f makes curl fail on an HTTP error instead of writing an error page into the
+          # diff, so a rejected token fails loudly rather than reviewing markup.
+          curl -sS -f \
+            -H "Authorization: token $GH_TOKEN" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}.diff" \
+            -o /tmp/pr.diff
+          echo "the diff: $(wc -l < /tmp/pr.diff) lines for #${{ github.event.pull_request.number }}"
+          # An empty diff is not a review, so this fails instead of passing unreviewed.
+          test -s /tmp/pr.diff || {
+            echo "::error::the PR diff is empty - there is nothing to review, and this check does not pass unreviewed"
+            exit 1
+          }
 
       - name: Run 8gent review
         env:
+          # Each hosted provider names the variable that configures it:
+          # EIGHT_REVIEW_MODEL_MINIMAX for minimax, EIGHT_REVIEW_MODEL for groq. Both are
+          # optional - with them unset, discovery decides.
+          MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          EIGHT_REVIEW_MODEL_MINIMAX: ${{ vars.EIGHT_REVIEW_MODEL_MINIMAX }}
+          EIGHT_REVIEW_MODEL: ${{ vars.EIGHT_REVIEW_MODEL }}
+        # THIS STEP HAD NO `run:` AT ALL. Its env block was the whole step, so the review
+        # never executed - the same empty-step defect that made 66 steps across 21
+        # workflows unloadable. It runs now.
         run: |
-          # stdout only. Folding stderr in (2>&1) corrupted the JSON with any
-          # warning the harness printed, which then broke the parse below.
-          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err || true
+          # stdout only. Folding stderr in (2>&1) corrupted the JSON with any warning the
+          # harness printed, which then broke the parse below.
+          #
+          # The exit code is KEPT, not swallowed. This step used to end in "|| true", so a
+          # reviewer that could not review still left the review check green: the gate
+          # looked enforced and enforced nothing.
+          set +e
+          bun run bin/8gent.ts review --diff=/tmp/pr.diff --json > /tmp/review.json 2>/tmp/review.err
+          echo "review exit: $?"
+          set -e
+
           echo "--- review stderr ---"
           cat /tmp/review.err || true
 
-      - name: Post review comment
+      - name: Post review comment and decide the verdict
         env:
+          # No provider key here on purpose: this step only reads /tmp/review.json. The
+          # step above is the one that reviews.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # The reviewer needs a model. There is no OPENROUTER_API_KEY secret on
-          # this repo and no local model on the runner, so a non-JSON body is the
-          # NORMAL case, not an anomaly. Report that plainly instead of dying on
-          # JSON.parse and painting the PR red for a reason unrelated to the code.
-          BODY=$(bun -e "
+          # Post whatever the reviewer said, so the reason is visible on the PR.
+          BODY=$(bun -e '
             const raw = (await Bun.stdin.text()).trim();
             let out;
             try {
               const j = JSON.parse(raw);
-              out = j.review || j.error || 'No output';
+              out = j.review || j.error || "No output";
             } catch {
               out = raw
-                ? '_The reviewer did not return JSON. Raw output:_\n\n\`\`\`\n' + raw.slice(0, 4000) + '\n\`\`\`'
-                : '_The reviewer produced no output (no model configured for CI)._';
+                ? "_The reviewer did not return JSON. Raw output:_\n\n```\n" + raw.slice(0, 4000) + "\n```"
+                : "_The reviewer produced no output._";
             }
-            console.log('## 8gent Review\n\n' + out);
-          " < /tmp/review.json)
-          gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments \
-            -f body="$BODY"
+            console.log("## 8gent Review\n\n" + out);
+          ' < /tmp/review.json)
+          # curl, not gh: the runner image has no gh (measured: gh=[none],
+          # curl=/usr/bin/curl). This only posts the reason; if the token is absent the
+          # comment is lost and the VERDICT below still decides - the gate does not
+          # depend on a courtesy.
+          if [ -n "${GH_TOKEN:-}" ]; then
+            BODY_JSON=$(printf '%s' "$BODY" | bun -e 'console.log(JSON.stringify({body: await Bun.stdin.text()}))')
+            curl -sS -X POST \
+              -H "Authorization: token $GH_TOKEN" \
+              -H "Content-Type: application/json" \
+              -d "$BODY_JSON" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+              > /dev/null || echo "the comment could not be posted (this does not change the verdict)"
+          else
+            echo "no token for the comment - the reason is in this log instead"
+            printf '%s\n' "$BODY"
+          fi
+
+          # The comment explains; the CHECK still has to decide. An unenforced review is
+          # worse than no review, because it reads as green. The decision lives in a
+          # script, where it can be tested, rather than in a shell one-liner - and it
+          # reads the MARKER, not the exit code: a runtime that swallows an exit status
+          # would turn this gate green when it should be red.
+          bun scripts/require-review-verdict.ts < /tmp/review.json > /tmp/verdict.out 2>/tmp/verdict.err || true
+          cat /tmp/verdict.err || true
+          if ! grep -q "^VERDICT OK$" /tmp/verdict.out; then
+            echo "::error::the reviewer produced no verdict - the review check fails rather than passes"
+            exit 1
+          fi

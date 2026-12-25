@@ -16,11 +16,19 @@
  * window IDs. It just calls term_spawn / term_send / term_read.
  */
 
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { newModelId } from "../core/model-id";
 import { commandSegments } from "../permissions/command-policy.js";
+import { lookNow } from "../permissions/held-files";
 import { getPermissionManager } from "../permissions/index.js";
+import { currentPermissionMode, systemOneEnvFor } from "../permissions/permission-mode";
+import { preSpawnRefusal } from "../permissions/pre-spawn-backstops";
+import { osReadNotice } from "../permissions/run-command-sandbox";
+import { sandboxedCommand } from "../permissions/sandboxed-command";
 import { sanitizeShellCommand } from "../permissions/shell-sanitizer";
+import { commandSendStop } from "../permissions/send-gate";
+import { shellPolicyRefusal } from "../permissions/shell-start-gate";
+import { defaultAskHuman, systemOneGate } from "../permissions/system-one-gate";
 import {
 	type TmuxRun,
 	type TmuxSyncRunner,
@@ -38,6 +46,7 @@ import {
 	removeSessionLog,
 	saveSession,
 	sendTmuxKeys,
+	sessionEnv,
 	spawnTmuxSession,
 	stopServer,
 	sweepDeadRuns,
@@ -45,6 +54,14 @@ import {
 	thisTmuxRun,
 	tmuxArgv,
 } from "../terminal-tab/index.js";
+import { withShellEnv } from "./harness/child-env";
+import {
+	forgetFolders,
+	isAnswer,
+	outsidePathRefusal,
+	runsShell,
+	typedCommandRefusal,
+} from "./typed-lines";
 
 // ---------------- Sessions this run started (#146) ----------------
 //
@@ -69,9 +86,9 @@ const owned = new Map<string, OwnedSession>();
 /** Fixed prefix of every session name term_spawn makes. */
 export const OWNED_PREFIX = "8gent-term-";
 
-/** A fresh, app-made tmux session name: the prefix plus 12 random hex digits. */
+/** A fresh, app-made tmux session name: the prefix plus 12 random hex characters (see newModelId). */
 export function newOwnedTarget(): string {
-	return `${OWNED_PREFIX}${randomBytes(6).toString("hex")}`;
+	return newModelId(OWNED_PREFIX, 12);
 }
 
 /** Sessions this run started, oldest first. */
@@ -126,6 +143,7 @@ function forgetSession(s: OwnedSession): void {
 	}
 	readOffsets.delete(s.target);
 	pendingInput.delete(s.target);
+	forgetFolders(s.target);
 	owned.delete(s.target);
 }
 
@@ -335,10 +353,23 @@ export function altersPermissionEnvironment(text: string): boolean {
 	return ALTERS_PERMISSION_ENV.some((re) => re.test(text));
 }
 
-/** Null when the input may go ahead, else the refusal to hand back to the agent. */
-export async function gateInput(tool: string, text: string): Promise<string | null> {
+/** What a check beyond the command policy said: a refusal, or whether a person said yes on its card. */
+type Judged = { refusal: string } | { refusal?: undefined; approved: boolean };
+
+/**
+ * Null when the input may go ahead, else the refusal to hand back to the agent. `judge` runs once
+ * the always-blocked list has passed; a yes on its card is the one card for a plain command.
+ */
+export async function gateInput(
+	tool: string,
+	text: string,
+	judge?: () => Promise<Judged>,
+	/** The part a shell will run now. The rest is judged with the line it ends up in. */
+	submitted = text,
+): Promise<string | null> {
 	const pm = getPermissionManager();
-	const lines = text.split(/[\r\n]+/).filter((l) => l.trim() !== "");
+	const linesOf = (t: string) => t.split(/[\r\n]+/).filter((l) => l.trim() !== "");
+	const lines = linesOf(text);
 	const refuse = (why: string) => `[PERMISSION DENIED] ${tool}: ${why}. Nothing was sent.`;
 
 	// The whole text as the shell may read it: line breaks as separators, and
@@ -362,6 +393,12 @@ export async function gateInput(tool: string, text: string): Promise<string | nu
 		}
 	}
 
+	const stopped = submitted && commandSendStop(submitted);
+	if (stopped) return stopped;
+
+	const judged = await judge?.();
+	if (judged?.refusal !== undefined) return judged.refusal;
+
 	if (altersPermissionEnvironment(text)) {
 		const ok = await pm.askPerson(
 			"Change Permission Settings In Terminal Session",
@@ -370,6 +407,9 @@ export async function gateInput(tool: string, text: string): Promise<string | nu
 		);
 		return ok ? null : refuse(`a person declined a line that changes permission settings: ${text}`);
 	}
+
+	// The card they said yes to named the whole line.
+	if (judged?.approved) return null;
 
 	if (unreadable(text)) {
 		const ok = await pm.askPerson(
@@ -382,7 +422,7 @@ export async function gateInput(tool: string, text: string): Promise<string | nu
 			: refuse(`a person declined input that could not be read as a command: ${text}`);
 	}
 
-	for (const line of lines) {
+	for (const line of linesOf(submitted)) {
 		if (pm.checkPermission(line) === "ask") {
 			const ok = await pm.requestPermission(
 				"Execute Shell Command",
@@ -407,7 +447,9 @@ export async function gateTabInput(tabId: string, text: string): Promise<string 
 	const tabs = await import("../../apps/tui/src/hooks/useTerminal.js");
 	const label = tabs.describeTerminal(tabId);
 	if (label === null) return `No terminal open for tab ${tabId}. Nothing was sent.`;
-	const denied = await gateInput("write_terminal", text);
+	const denied = await gateInput("write_terminal", text, () =>
+		judgeTyped(`tab ${tabId}`, runsShell(label), text, text, process.cwd()),
+	);
 	if (denied) return denied;
 	if (tabs.isTerminalWriteApproved(tabId)) return null;
 	const ok = await getPermissionManager().askPerson(
@@ -573,6 +615,46 @@ export async function executeTermTool(
 	}
 }
 
+/**
+ * run_command's System One check and read card, for the command a session starts with. `$VAR` is
+ * expanded from the short environment the session gets.
+ */
+function judgeSpawn(command: string, cwd: string): Promise<Judged> {
+	return withShellEnv(sessionEnv() as NodeJS.ProcessEnv, async () => {
+		const judged = await systemOneGate(command, systemOneEnvFor(currentPermissionMode()), cwd);
+		if (!judged.run) return { refusal: judged.message as string };
+		return { approved: judged.humanApproved === true };
+	});
+}
+
+/**
+ * Text for an open session. `submitted` is the part that runs now: in a shell it is a command and
+ * meets what term_spawn's command meets; in another program it may be an answer, so it is held to
+ * the project's paths and the read card (typed-lines.ts). An 8gent started from there refuses to
+ * run (nested-guard.ts); a line that would remove that mark asks a person (gateInput).
+ */
+function judgeTyped(
+	session: string,
+	shell: boolean,
+	text: string,
+	submitted: string,
+	cwd: string,
+): Promise<Judged> {
+	return withShellEnv(sessionEnv() as NodeJS.ProcessEnv, async () => {
+		if (submitted.trim()) {
+			const ruled = shell
+				? await typedCommandRefusal(session, submitted, cwd)
+				: outsidePathRefusal(submitted, cwd);
+			if (ruled) return { refusal: ruled };
+			if (shell && !isAnswer(submitted)) return judgeSpawn(submitted, cwd);
+		}
+		const { readBoundaryGate } = await import("../permissions/read-boundary");
+		const read = await readBoundaryGate(text, { cwd, ask: defaultAskHuman });
+		if (read && !read.run) return { refusal: read.message as string };
+		return { approved: read?.humanApproved === true };
+	});
+}
+
 async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	const command = String(args.command ?? "").trim();
 	if (!command) return "ERR: term_spawn needs a command.";
@@ -582,8 +664,25 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	const cmdArgs = Array.isArray(args.args) ? (args.args as string[]).map(String) : [];
 	const label = (args.label as string | undefined) ?? command;
 
-	const denied = await gateInput("term_spawn", composeShellCommand(command, cmdArgs));
+	const composed = composeShellCommand(command, cmdArgs);
+	const cwd = process.cwd();
+	const backstop = preSpawnRefusal(composed, cwd);
+	if (backstop) return backstop;
+	let approved = false;
+	const denied = await gateInput("term_spawn", composed, async () => {
+		const ruled = await shellPolicyRefusal(composed, cwd);
+		if (ruled) return { refusal: ruled };
+		const judged = await judgeSpawn(composed, cwd);
+		approved = judged.refusal === undefined && judged.approved;
+		return judged;
+	});
 	if (denied) return denied;
+	// What tmux starts is this line, so all that is typed into the session later runs inside the
+	// same sandbox (#160).
+	await lookNow();
+	const boxed = sandboxedCommand(composed, { cwd, approved });
+	if (boxed.refusal !== undefined) return boxed.refusal;
+	const notice = osReadNotice();
 
 	// The tmux target is app made; the label is shown, never used as a target.
 	const target = newOwnedTarget();
@@ -591,9 +690,9 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	let handle: Awaited<ReturnType<typeof spawnTmuxSession>>;
 	try {
 		handle = await spawnTmuxSession({
-			command,
-			args: cmdArgs,
-			cwd: process.cwd(),
+			command: boxed.command,
+			args: [],
+			cwd,
 			cols: 200,
 			rows: 50,
 			sessionId: target,
@@ -606,8 +705,8 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	owned.set(target, {
 		target,
 		label,
-		command: handle.command,
-		args: handle.args,
+		command,
+		args: cmdArgs,
 		pid: handle.pid,
 		logPath: handle.logPath,
 		createdAt: handle.startedAt,
@@ -623,8 +722,8 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	// Persist for cross-restart reconnection.
 	const session: WindowSession = {
 		sessionId: target,
-		command: handle.command,
-		args: handle.args,
+		command,
+		args: cmdArgs,
 		label,
 		pid: handle.pid,
 		cwd: handle.cwd,
@@ -639,7 +738,8 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 		pid: handle.pid,
 		logPath: handle.logPath,
 		label,
-		command: handle.command,
+		command,
+		...(notice ? { notice } : {}),
 	});
 }
 
@@ -660,7 +760,20 @@ async function termSend(args: Record<string, unknown>): Promise<string> {
 		// would let the next piece be judged alone. Only term_kill clears the hold.
 		return `[PERMISSION DENIED] term_send: the pending unsubmitted text is over the ${MAX_PENDING_INPUT} byte cap, so it cannot be checked as one command line. Nothing was sent and the pending text is kept. Use term_kill to end this session and start clean.`;
 	}
-	const denied = await gateInput("term_send", line);
+	const submitted = appendEnter ? line : line.slice(0, line.search(/[\r\n][^\r\n]*$/) + 1);
+	const denied = await gateInput(
+		"term_send",
+		line,
+		() =>
+			judgeTyped(
+				sessionId,
+				runsShell(composeShellCommand(found.session.command, found.session.args)),
+				line,
+				submitted,
+				process.cwd(),
+			),
+		submitted,
+	);
 	if (denied) return denied;
 	const rest = unsubmitted(line, appendEnter);
 	if (rest === "") pendingInput.delete(sessionId);

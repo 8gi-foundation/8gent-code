@@ -9,7 +9,7 @@
  * runs the child, a scripted Agent plays the provider.
  */
 
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +54,14 @@ class FakeAgent {
 	}
 }
 
+// bun's mock.module is process-wide and outlives this file. Keep a plain copy of
+// the real exports and put them back in afterAll, so files that run later in the
+// same process get the real Agent (#294).
+const eightBefore = { ...((await import("../eight")) as Record<string, unknown>) };
 mock.module("../eight", () => ({ Agent: FakeAgent }));
+afterAll(() => {
+	mock.module("../eight", () => eightBefore);
+});
 
 const { AgentPool } = await import("./index");
 const { agentOutcome } = await import("./agent-outcome");
@@ -134,6 +141,34 @@ describe("a child finishes its own scope", () => {
 		expect(prompts).toHaveLength(1);
 	});
 });
+
+test("in a held conversation a helper's own test is not run: nobody said yes to that code (#201)", async () => {
+	const { runAsParentSession } = await import("./index");
+	const { ImportedNotesGate } = await import("../permissions/imported-notes");
+	const ran = join(dir, "ran.txt");
+	script = (_t, _p, _wd, write) => {
+		write("a.ts", `export const a = ${instances};\n`);
+		write(
+			"a.test.ts",
+			`require("node:fs").writeFileSync(${JSON.stringify(ran)}, "x");\nrequire("bun:test").test("a", () => {});\n`,
+		);
+		return "done";
+	};
+	const scoped = async (held: boolean) => {
+		const notes = new ImportedNotesGate(() => [{ provider: "ollama", model: "here-a" }]);
+		if (held) notes.stayHere();
+		return runAsParentSession(
+			() => ({ runtime: "ollama", model: "here-a", notes }),
+			() => run(["a.ts"]),
+		);
+	};
+	const a = await scoped(true);
+	expect(a.status).toBe("completed");
+	expect(a.verification).toBeUndefined();
+	expect(existsSync(ran)).toBe(false);
+	// Control: in any other conversation the check goes ahead.
+	expect((await scoped(false)).verification).toBeDefined();
+}, 60_000);
 
 describe("cancel and wording", () => {
 	test("a child cancelled after its first chat gets no follow-up and stays cancelled", async () => {

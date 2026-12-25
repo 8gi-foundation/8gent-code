@@ -5,9 +5,11 @@
  * Evolution, not vibes.
  */
 
-import { execSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { planToolGit } from "../eight/harness/tool-git";
+import { runCommandSandboxStatus, wrapRunCommandArgv } from "../permissions/run-command-sandbox";
 
 // ============================================
 // Types
@@ -80,22 +82,40 @@ export class AutoGit {
 		}
 	}
 
-	private exec(command: string): string {
+	/**
+	 * One git call, as argv. It runs on a timer in a repository the model can write to, so it
+	 * gets what the git tools get (#93): the same plan, inside run_command's sandbox. Empty when
+	 * git failed or the plan refused.
+	 */
+	private exec(...args: string[]): string {
+		const plan = planToolGit(args, this.cwd);
+		if ("refusal" in plan) {
+			this.log(plan.refusal);
+			return "";
+		}
+		const sandbox = runCommandSandboxStatus();
+		if (!sandbox.applied && sandbox.required) return "";
+		// With no sandbox the plan alone decides. Not wrapped then: that writes an audit line, and
+		// this runs every few seconds.
+		const [file, ...rest] = (
+			sandbox.applied ? wrapRunCommandArgv("git", plan.args) : ["git", ...plan.args]
+		) as [string, ...string[]];
 		try {
-			return execSync(command, {
+			return execFileSync(file, rest, {
 				cwd: this.cwd,
 				encoding: "utf-8",
+				env: plan.env,
 				stdio: ["ignore", "pipe", "pipe"],
 			}).trim();
-		} catch (err) {
+		} catch {
 			return "";
 		}
 	}
 
 	getState(): GitState {
-		const branch = this.exec("git rev-parse --abbrev-ref HEAD");
-		const status = this.exec("git status --porcelain");
-		const lastCommit = this.exec("git log -1 --format=%H");
+		const branch = this.exec("rev-parse", "--abbrev-ref", "HEAD");
+		const status = this.exec("status", "--porcelain");
+		const lastCommit = this.exec("log", "-1", "--format=%H");
 		const uncommittedFiles = status
 			.split("\n")
 			.filter(Boolean)
@@ -110,7 +130,7 @@ export class AutoGit {
 	}
 
 	isGitRepo(): boolean {
-		return this.exec("git rev-parse --git-dir") !== "";
+		return this.exec("rev-parse", "--git-dir") !== "";
 	}
 
 	/**
@@ -123,12 +143,12 @@ export class AutoGit {
 		// Stash if dirty
 		const state = this.getState();
 		if (!state.isClean) {
-			this.exec(`git stash push -m "8gent-pre-branch-${timestamp}"`);
+			this.exec("stash", "push", "-m", `8gent-pre-branch-${timestamp}`);
 			this.log("Stashed uncommitted changes");
 		}
 
 		// Create and checkout branch
-		this.exec(`git checkout -b ${branchName}`);
+		this.exec("checkout", "-b", branchName);
 		this.log(`Created branch: ${branchName}`);
 
 		return branchName;
@@ -147,18 +167,18 @@ export class AutoGit {
 
 		// Add specific files
 		for (const file of files) {
-			this.exec(`git add "${file}"`);
+			this.exec("add", "--", file);
 		}
 
 		// Check if anything staged
-		const staged = this.exec("git diff --cached --name-only");
+		const staged = this.exec("diff", "--cached", "--name-only");
 		if (!staged) return null;
 
 		// Create conventional commit
 		const commitMessage = `${type}(${scope}): ${message}\n\n[8gent] Auto-commit`;
-		this.exec(`git commit -m "${commitMessage.replace(/"/g, '\\"')}"`);
+		this.exec("commit", "-m", commitMessage);
 
-		const commitHash = this.exec("git rev-parse HEAD");
+		const commitHash = this.exec("rev-parse", "HEAD");
 		this.log(`Committed: ${type}(${scope}): ${message}`);
 
 		return commitHash;
@@ -170,7 +190,7 @@ export class AutoGit {
 	createSnapshot(label: string): string {
 		const timestamp = Date.now();
 		const snapshotName = `8gent-snapshot-${label}-${timestamp}`;
-		this.exec(`git stash push -m "${snapshotName}"`);
+		this.exec("stash", "push", "-m", snapshotName);
 		this.log(`Snapshot: ${snapshotName}`);
 		return snapshotName;
 	}
@@ -179,12 +199,12 @@ export class AutoGit {
 	 * Restore from a snapshot
 	 */
 	restoreSnapshot(snapshotName: string): boolean {
-		const stashList = this.exec("git stash list");
+		const stashList = this.exec("stash", "list");
 		const lines = stashList.split("\n");
 
 		for (let i = 0; i < lines.length; i++) {
 			if (lines[i].includes(snapshotName)) {
-				this.exec(`git stash pop stash@{${i}}`);
+				this.exec("stash", "pop", `stash@{${i}}`);
 				this.log(`Restored: ${snapshotName}`);
 				return true;
 			}
@@ -200,21 +220,21 @@ export class AutoGit {
 		const currentBranch = this.getState().branch;
 
 		// Switch to main
-		this.exec("git checkout main");
+		this.exec("checkout", "main");
 
 		// Merge with no-ff
-		const result = this.exec(`git merge ${branchName} --no-ff -m "Merge ${branchName}"`);
+		const result = this.exec("merge", branchName, "--no-ff", "-m", `Merge ${branchName}`);
 
 		if (result.includes("CONFLICT")) {
 			// Abort merge on conflict
-			this.exec("git merge --abort");
-			this.exec(`git checkout ${currentBranch}`);
+			this.exec("merge", "--abort");
+			this.exec("checkout", currentBranch);
 			this.log(`Merge conflict in ${branchName}`);
 			return false;
 		}
 
 		if (deleteAfter) {
-			this.exec(`git branch -d ${branchName}`);
+			this.exec("branch", "-d", branchName);
 		}
 
 		this.log(`Merged ${branchName} to main`);
@@ -225,7 +245,7 @@ export class AutoGit {
 	 * Rollback last commit
 	 */
 	rollbackLastCommit(): void {
-		this.exec("git reset --soft HEAD~1");
+		this.exec("reset", "--soft", "HEAD~1");
 		this.log("Rolled back last commit");
 	}
 
@@ -236,8 +256,8 @@ export class AutoGit {
 		const state = this.getState();
 		if (state.branch !== "main" && state.branch.startsWith(this.branchPrefix)) {
 			const branch = state.branch;
-			this.exec("git checkout main");
-			this.exec(`git branch -D ${branch}`);
+			this.exec("checkout", "main");
+			this.exec("branch", "-D", branch);
 			this.log(`Aborted branch: ${branch}`);
 		}
 	}

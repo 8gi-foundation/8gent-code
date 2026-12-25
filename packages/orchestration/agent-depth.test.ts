@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createPermissionHolder, runWithPermissionHolder } from "../permissions/permission-mode";
 import { spawnAgentTool } from "./delegation-tools";
 import {
 	AGENT_DEPTH_EXIT_CODE,
@@ -203,8 +204,10 @@ describe("MAX_AGENT_DEPTH (#3331)", () => {
 			const saved = process.env.EIGHT_SYSTEM_ONE;
 			process.env.EIGHT_SYSTEM_ONE = "off";
 			const out = JSON.parse(
-				await runAtAgentDepth(2, () =>
-					spawnAgentTool(dir, 'printf "%s" "$EIGHT_AGENT_DEPTH"', "shell"),
+				await runWithPermissionHolder(createPermissionHolder("infinite"), () =>
+					runAtAgentDepth(2, () =>
+						spawnAgentTool(dir, 'printf "%s" "$EIGHT_AGENT_DEPTH"', "shell"),
+					),
 				),
 			) as { agentId: string };
 			if (saved === undefined) delete process.env.EIGHT_SYSTEM_ONE;

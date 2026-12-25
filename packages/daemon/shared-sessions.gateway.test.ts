@@ -42,7 +42,9 @@ class EchoPool {
 	get size() {
 		return this.live.size;
 	}
-	createSession(id: string, channel: string) {
+	notes = new Map<string, unknown>();
+	createSession(id: string, channel: string, overrides?: { syncedNotes?: boolean }) {
+		this.notes.set(id, overrides?.syncedNotes);
 		this.live.set(id, { channel, agent: new EchoAgent(), busy: false });
 	}
 	hasSession(id: string) {
@@ -380,5 +382,39 @@ describe("shared sessions over the gateway", () => {
 		await settle();
 		expect(existsSync(join(dataDir, "sessions", `${created.sessionId}.json`))).toBe(false);
 		c.close();
+	});
+});
+
+describe("which connections get a session that may read synced notes (#148)", () => {
+	const created = async (frames: Frame[]) => {
+		const c = new Client(server.port as number);
+		await c.ready;
+		for (const f of frames) c.send(f);
+		await settle();
+		const ids = c.frames.filter((f) => f.type === "session:created").map((f) => f.sessionId);
+		c.close();
+		expect(ids).toHaveLength(frames.length);
+		return pool.notes.get(ids.at(-1));
+	};
+	const create = (channel: string) => ({ type: "session:create", channel });
+
+	it("the terminal here does; one that named another channel first does not", async () => {
+		expect(await created([create("tui")])).toBe(true);
+		expect(await created([create("api"), create("tui")])).toBeUndefined();
+	});
+
+	it("resume and restore ask the same question", async () => {
+		const c = new Client(server.port as number);
+		await c.ready;
+		c.send({ type: "session:resume", sessionId: "s_r1", channel: "tui" });
+		c.send({ type: "session:resume", sessionId: "s_r2", channel: "os" });
+		c.send({ type: "session:resume", sessionId: "s_r3", channel: "tui" });
+		await settle();
+		c.close();
+		expect(["s_r1", "s_r2", "s_r3"].map((id) => pool.notes.get(id))).toEqual([
+			true,
+			undefined,
+			undefined,
+		]);
 	});
 });

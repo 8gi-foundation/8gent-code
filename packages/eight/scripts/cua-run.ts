@@ -7,7 +7,8 @@
  *   bun run packages/eight/scripts/cua-run.ts "your goal here"
  *
  * Each step is printed to stdout. NemoClaw policy calls that require approval
- * are routed to an inline y/N prompt — the agent never acts without consent.
+ * are routed to an inline y/N prompt — the agent never acts without consent. A picture of the screen
+ * that goes to a model somewhere else is said on that prompt before it is taken.
  *
  * Requires cua:setup to have been run first (writes ~/.8gent/cua-configured).
  */
@@ -15,33 +16,13 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { askOneYes } from "../../core/one-yes";
 import { ModelFailover } from "../../providers/failover";
-import { type CuaLoopConfig, type HandsAdapter, runComputerUseLoop } from "../loops/computer-use";
+import { type CuaLoopConfig, runComputerUseLoop } from "../loops/computer-use";
+import { taskHands } from "../loops/run-computer-task";
 import { loadVisionConfig, resolveComputerUseModel } from "../vision-router";
 
 const MARKER_PATH = join(homedir(), ".8gent", "cua-configured");
 const DEFAULT_MAX_STEPS = 20;
-
-// ── Approval prompt ───────────────────────────────────────────────────────────
-
-async function approveInteractive(req: {
-	tool: string;
-	input: unknown;
-	reason: string;
-}): Promise<boolean> {
-	const preview =
-		typeof req.input === "object"
-			? JSON.stringify(req.input).slice(0, 120)
-			: String(req.input).slice(0, 120);
-
-	console.log(`\n  [APPROVAL NEEDED]`);
-	console.log(`  Tool:   ${req.tool}`);
-	console.log(`  Reason: ${req.reason}`);
-	console.log(`  Input:  ${preview}`);
-
-	return askOneYes("  Allow? [y/N]", { label: "cua-run" });
-}
 
 // ── Step printer ──────────────────────────────────────────────────────────────
 
@@ -134,36 +115,16 @@ async function main(): Promise<void> {
 	console.log("  └─────────────────────────────────────────────────────┘");
 	console.log("");
 
-	// Hands adapter: returns an instant placeholder for desktop_accessibility_tree
-	// (no osascript enumeration in the perception phase - that call can hang on
-	// unresponsive apps). The model sees "use desktop_windows to list windows"
-	// and calls that tool on its own. All other tools pass through normally.
-	const { executeHandsTool } = await import("../../daemon/tools/hands");
-	const handsAdapter: HandsAdapter = async (toolName, args, ctx) => {
-		if (toolName === "desktop_accessibility_tree") {
-			return {
-				ok: true,
-				result: {
-					pid: 0,
-					appName: "desktop",
-					windowTitle: "AX tree unavailable - call desktop_windows to list open windows",
-					root: {
-						role: "AXDesktop",
-						title:
-							"Native accessibility tree not available. Call desktop_windows tool to enumerate open windows, then proceed with your goal.",
-						children: [],
-					},
-				},
-			};
-		}
-		return executeHandsTool(toolName, args, ctx);
-	};
+	// The answer is printed here, so only this task's own model can take anything elsewhere.
+	const handsAdapter = taskHands(failover, pinnedModel, {
+		cwd: process.cwd(),
+		chatGoesTo: () => null,
+	});
 
 	const config: CuaLoopConfig = {
 		goal,
 		maxSteps,
 		sessionId,
-		approve: approveInteractive,
 		hostInfo: `macOS, Apple Silicon, Ghostty terminal`,
 		pinnedModel,
 		failover,

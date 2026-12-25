@@ -2,7 +2,7 @@
 
 8gent talks to a model through a provider. Pick one with `--provider=<name>` on launch (and `--model=<id>`), or switch inside a session with `/provider <name>` and `/model`. `8gent run` takes the same two flags. Setup per machine: [macOS](macos.md), [Windows](windows.md), [Linux](linux.md).
 
-Nothing leaves your machine unless you choose a hosted provider and give it a key. Hosted providers also need `EIGHT_ALLOW_HOSTED=1` before the hosted failover step or child sessions will use them.
+Your prompts stay on your machine unless you choose a hosted provider and give it a key. Hosted providers also need `EIGHT_ALLOW_HOSTED=1` before the hosted failover step or child sessions will use them.
 
 ## Local providers
 

@@ -303,7 +303,7 @@ export function SessionPickerView({
 								{fit(label, 28)}
 							</Text>
 							<Text color={t.textSecondary}> {fit(`${s.messageCount} msgs`, 9)}</Text>
-							<Text color={t.textTertiary}> {fit(ago(s.lastActiveAt, now), 4)}</Text>
+							<Text color={t.textTertiary}> {fit(ago(s.lastActiveAt, now), 5)}</Text>
 							{state.scope === "all" ? (
 								<Text color={t.textTertiary} wrap="truncate-start">
 									{" "}

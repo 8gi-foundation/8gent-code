@@ -25,9 +25,14 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { isEmptyReplyNote } from "../ai/text-tool-loop";
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
-import { resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
+import { DEFAULT_OLLAMA_BASE_URL, resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
+import { NAMED_SENDS, type NamedSend } from "../permissions/send-acts";
+import { nameSends, parseNamedSends } from "../permissions/send-gate";
+import { modelOnDevice } from "../providers/local-providers";
 import { readableModelName } from "../providers/model-reroute";
 import { autoSwitchLine, soleRunnableProvider } from "../providers/only-runnable";
+import { chooseRouting } from "../decide/routing";
+import type { Decider } from "../decide/index";
 import type { TurnStop } from "./agent";
 import type { RunEvent, RunStopInfo } from "./run-events";
 import { type RunSessionStore, defaultRunSessionStore } from "./run-session";
@@ -44,6 +49,10 @@ export interface RunOptions {
 	model?: string;
 	cwd?: string;
 	maxTurns?: number;
+	/** `--lead`: the run may hand parts of the job to helpers (spawn_agent), as an orchestrator tab does. */
+	lead?: boolean;
+	/** User-supplied completion gates (copied from prime's --autonomous-gate). */
+	gates?: string[];
 	/** An image file to attach to the prompt (#3641); one per run. */
 	image?: string;
 	/**
@@ -72,6 +81,8 @@ export interface RunOptions {
 	durableSkip?: boolean;
 	/** `--allow-read <dir>` (repeatable): folders the run may read outside its working directory (#4715). */
 	allowRead?: string[];
+	/** `--allow-send push,pr`: what this run may send with nobody there to ask (send-gate.ts). */
+	allowSend?: NamedSend[];
 }
 
 /**
@@ -85,10 +96,16 @@ export interface RunOptions {
  *   --model <name>               or --model=<name>
  *   --cwd <dir>                  or --cwd=<dir>
  *   --max-turns <n>              or --max-turns=<n>
+ *   --lead                       the run may split the job and hand parts to helpers of its own
  *   --image <path>               or --image=<path>   (png, jpg, gif, webp; max 20 MB;
  *                                downscaled to fit 2560x2560; inside the working directory)
  *   --allow-read <dir>           (repeatable) let the run read files under <dir>; writes stay in the
  *                                working directory. Paths written in the prompt are allowed already.
+ *                                Helpers started with --lead do not get these folders.
+ *   --allow-send <acts>          what the run may send out with nobody there to say yes, by name:
+ *                                push, pr, issue, deploy, setting, rented, vercel-read. This project
+ *                                and its own remotes only; never a push to main or a forced push.
+ *                                --yes does not cover any of these.
  *   --no-workspace-boundary      no workspace root and no read boundary for this run
  *                                (by default run mode sets it to the working directory; native
  *                                write_file and edit_file stay confined to the working directory either way)
@@ -103,6 +120,9 @@ export interface RunOptions {
  * only; files over 20 MB are refused and the image is downscaled to fit
  * 2560x2560 before it leaves the process.
  */
+/** A usage error from the command line: the run must not start. */
+export class UsageError extends Error {}
+
 export function parseRunArgs(argv: string[]): RunOptions {
 	let yes = false;
 	let outputFormat: "text" | "stream-json" = "text";
@@ -110,6 +130,8 @@ export function parseRunArgs(argv: string[]): RunOptions {
 	let model: string | undefined;
 	let cwd: string | undefined;
 	let maxTurns: number | undefined;
+	let lead = false;
+	let gates: string[] | undefined;
 	let image: string | undefined;
 	let workspaceBoundary = true;
 	let print = false;
@@ -122,6 +144,7 @@ export function parseRunArgs(argv: string[]): RunOptions {
 	let durableRetry = false;
 	let durableSkip = false;
 	const allowRead: string[] = [];
+	const allowSend: NamedSend[] = [];
 	const positional: string[] = [];
 
 	for (let i = 0; i < argv.length; i++) {
@@ -180,6 +203,10 @@ export function parseRunArgs(argv: string[]): RunOptions {
 			cwd = a.slice("--cwd=".length);
 			continue;
 		}
+		if (a === "--lead") {
+			lead = true;
+			continue;
+		}
 		if (a === "--max-turns") {
 			const next = argv[i + 1];
 			if (next && !next.startsWith("-")) {
@@ -190,6 +217,21 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		}
 		if (a.startsWith("--max-turns=")) {
 			maxTurns = Number.parseInt(a.slice("--max-turns=".length), 10);
+		}
+		// --gate <cmd> or --gate=<cmd>, repeatable: every gate must exit clean for
+		// the run to be done (copied from prime's --autonomous-gate).
+		if (a === "--gate") {
+			const next = argv[++i];
+			if (next === undefined) {
+				// A usage error, thrown rather than returned: this function returns
+				// RunOptions, and a gate that silently vanished would be a run that
+				// looked gated and was not. The entry point turns it into exit 2.
+				throw new UsageError("--gate needs a command");
+			}
+			gates = [...(gates ?? []), next];
+		}
+		if (a.startsWith("--gate=")) {
+			gates = [...(gates ?? []), a.slice("--gate=".length)];
 			continue;
 		}
 		if (a === "--image") {
@@ -207,6 +249,15 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		if (a === "--allow-read" || a.startsWith("--allow-read=")) {
 			const v = a === "--allow-read" ? argv[++i] : a.slice("--allow-read=".length);
 			if (v) allowRead.push(v);
+			continue;
+		}
+		if (a === "--allow-send" || a.startsWith("--allow-send=")) {
+			const named = parseNamedSends(
+				(a === "--allow-send" ? argv[++i] : a.slice("--allow-send=".length)) ?? "",
+			);
+			if (named.unknown.length > 0 || named.acts.length === 0)
+				throw new UsageError(`--allow-send takes any of: ${NAMED_SENDS.join(", ")}`);
+			allowSend.push(...named.acts);
 			continue;
 		}
 		if (a === "--no-workspace-boundary") {
@@ -283,6 +334,8 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		model,
 		cwd,
 		maxTurns,
+		...(lead ? { lead } : {}),
+		gates,
 		image,
 		workspaceBoundary,
 		print,
@@ -295,6 +348,7 @@ export function parseRunArgs(argv: string[]): RunOptions {
 		...(durableRetry ? { durableRetry } : {}),
 		...(durableSkip ? { durableSkip } : {}),
 		...(allowRead.length ? { allowRead } : {}),
+		...(allowSend.length ? { allowSend } : {}),
 	};
 }
 
@@ -771,7 +825,14 @@ export function shouldShowRouteNotice(shown: Set<string>, key: string): boolean 
 export interface ProviderChoice {
 	provider: string;
 	model?: string;
-	source: "flag" | "saved" | "router";
+	/**
+	 * Where the choice came from.
+	 *
+	 * `judge` means System One chose the model. It is a fourth value because
+	 * "the judge chose this" and "the router chose this" are different facts,
+	 * and a reader of the record needs to tell them apart.
+	 */
+	source: "flag" | "saved" | "router" | "judge";
 	/** Set when a saved choice was unreachable and another provider was used. */
 	notice?: string;
 	/** The local provider that was not answering when the only keyed one was chosen (#4720). */
@@ -822,13 +883,100 @@ export async function resolveProviderChoice(
 			};
 	}
 	const provider = ollamaUp ? "ollama" : (req.routerFallback ?? "openrouter");
-	const model = await modelFor(provider);
+	let model = await modelFor(provider);
+	let source: ProviderChoice["source"] = "router";
+	// M6: the route is a typed decision too.
+	//
+	// The *provider* is a constraint - a flag, a saved choice, a reachable
+	// endpoint, a keyed key - and the router already applies all of them, so
+	// the judge is not asked about it. What is left is which of the installed
+	// local models answers, and that is a judgement: the biggest installed
+	// model is not always the one the request needs.
+	//
+	// It is advisory and it is bounded: the judge chooses among the models
+	// that are installed, or it chooses nothing, and without a measured
+	// threshold the router's model stands exactly as before.
+	if (provider === "ollama") {
+		const judged = await judgeTheRoute(model, provider);
+		if (judged.model) {
+			model = judged.model;
+			source = "judge";
+		}
+	}
 	const notice = saved
 		? `${providerLabel(saved.provider)} not reachable, using ${providerLabel(provider)} ${
 				model ?? defaultModelFor(provider)
 			}`
 		: undefined;
-	return { provider, model, source: "router", notice };
+	return { provider, model, source, notice };
+}
+
+/**
+ * The judge for the route, built once per process and only when it is first
+ * needed.
+ *
+ * `createDecider()` probes the machine for a backend, so a box with no local
+ * model would pay for a probe it will not use.
+ */
+let _routeJudge: Decider | null = null;
+let _routeJudgeTried = false;
+
+async function routeJudge(): Promise<Decider | null> {
+	if (_routeJudgeTried) return _routeJudge;
+	_routeJudgeTried = true;
+	try {
+		const { createDecider } = await import("../decide/index");
+		_routeJudge = createDecider();
+	} catch {
+		_routeJudge = null;
+	}
+	return _routeJudge;
+}
+
+/**
+ * The measured confidence above which the judge's route is used.
+ *
+ * There is no default: without one the judge is not asked and the router's
+ * model stands.
+ */
+function routeThreshold(): number | undefined {
+	const raw = process.env.EIGHT_DECIDE_ROUTE_THRESHOLD;
+	if (raw === undefined) return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Which of the installed local models should answer.
+ *
+ * The installed models are read lazily and through a dynamic import, because
+ * `packages/orchestration` imports `packages/providers` and a static import
+ * here would close that loop.
+ */
+async function judgeTheRoute(
+	current: string | undefined,
+	provider: string,
+): Promise<{ model: string | null }> {
+	const threshold = routeThreshold();
+	if (threshold === undefined) return { model: null };
+	const judge = await routeJudge();
+	if (!judge) return { model: null };
+	let installed: string[] = [];
+	try {
+		const { detectLocalModels } = await import("../orchestration/local-model-detect");
+		installed = (await detectLocalModels()).map((m) => m.model);
+	} catch {
+		return { model: null };
+	}
+	if (installed.length < 2) return { model: null };
+	const verdict = await chooseRouting({
+		candidates: installed,
+		state: `the request is going to ${provider}; the models installed are ${installed.join(", ")}`,
+		fallback: current ?? "",
+		decider: judge,
+		threshold,
+	});
+	return { model: verdict.model };
 }
 
 export const CHAT_RUNTIMES: ReadonlySet<string> = new Set([
@@ -901,7 +1049,16 @@ export async function runRunCommand(
 	argv: string[],
 	deps: { sessions?: RunSessionStore; stdin?: () => Promise<string> } = {},
 ): Promise<number> {
-	const opts = parseRunArgs(argv);
+	let opts: RunOptions;
+	try {
+		opts = parseRunArgs(argv);
+	} catch (err) {
+		if (err instanceof UsageError) {
+			process.stderr.write(`${err.message}\n`);
+			return 2;
+		}
+		throw err;
+	}
 	if (opts.print || !opts.prompt) {
 		try {
 			const piped = await (deps.stdin ?? (() => readPipedStdin(Boolean(opts.prompt))))();
@@ -985,6 +1142,9 @@ export async function runRunCommand(
 		}
 	}
 
+	// --allow-send: read before any turn, from the command line only.
+	nameSends(opts.allowSend ?? [], opts.cwd ? resolvePath(opts.cwd) : process.cwd());
+
 	// --tools: only these tools for the run (F5). Applies to the whole process.
 	if (opts.tools) {
 		const unknown = await unknownToolNames(opts.tools);
@@ -1013,11 +1173,8 @@ export async function runRunCommand(
 	// before it runs, and is refused with no terminal (#3748).
 	if (opts.provider) {
 		try {
-			const [perms, policy] = await Promise.all([
-				import("../permissions"),
-				import("../permissions/command-policy"),
-			]);
-			perms.getPermissionManager().setPinnedLocalProvider(policy.LOCAL_PROVIDERS.has(provider));
+			const perms = await import("../permissions");
+			perms.getPermissionManager().setPinnedLocalProvider(modelOnDevice(provider, choice.model));
 		} catch (err) {
 			process.stderr.write(
 				`[run] warn: could not apply the pinned provider to permissions: ${String(err)}\n`,
@@ -1059,7 +1216,11 @@ export async function runRunCommand(
 	const store: RunSessionStore | null = !persist
 		? null
 		: (deps.sessions ?? defaultRunSessionStore(opts.sessionDir));
-	let resumeFrom: { id: string; messages: Array<{ role: string; content: string }> } | null = null;
+	let resumeFrom: {
+		id: string;
+		messages: Array<{ role: string; content: string }>;
+		readSyncedNotes?: boolean;
+	} | null = null;
 	if (store && (opts.session || opts.continueLatest)) {
 		const found = opts.session
 			? store.load(opts.session)
@@ -1068,7 +1229,7 @@ export async function runRunCommand(
 					return latest ? store.load(latest.id) : null;
 				})();
 		if (found) {
-			resumeFrom = { id: found.id, messages: found.messages };
+			resumeFrom = found;
 		} else if (opts.session && !(await hasDurableLedger(opts.session))) {
 			const err = `Error: no session "${opts.session}" to continue.`;
 			if (opts.outputFormat === "stream-json")
@@ -1113,6 +1274,12 @@ export async function runRunCommand(
 	}
 
 	const isStreamJson = opts.outputFormat === "stream-json";
+	// The cost line (copied from omp's spend): the tokens the run spent, and how
+	// long it took - reported after the answer in text mode, where nothing else
+	// carries them.
+	let tokensIn = 0;
+	let tokensOut = 0;
+	const runStartedAt = Date.now();
 	const events: AgentEventCallbacks = isStreamJson
 		? {
 				onToolStart: (e) => {
@@ -1138,6 +1305,10 @@ export async function runRunCommand(
 					});
 				},
 				onStepFinish: (e) => {
+					if (e.usage) {
+						tokensIn += e.usage.promptTokens ?? 0;
+						tokensOut += e.usage.completionTokens ?? 0;
+					}
 					if (e.text) {
 						emit({
 							type: "assistant",
@@ -1231,12 +1402,42 @@ export async function runRunCommand(
 		// URL" before any request (#4283). Built-ins keep their own resolution.
 		const { getProviderManager } = await import("../providers");
 		const declared = getProviderManager().getProvider(provider);
+		// The wire shape comes from the provider's declared `compat`, not from its name. Casting the
+		// name to a runtime sent "minimax" to the OpenAI-compatible client, which appended
+		// /chat/completions to its /anthropic/v1 base URL and got a 404 (MINIMAX-404.md). The name is
+		// still the fallback for a provider that declares nothing.
+		const { runtimeForCompat } = await import("./clients/index");
+		const runtime = declared?.compat
+			? runtimeForCompat(declared.compat)
+			: (provider as "ollama" | "lmstudio" | "openrouter" | "apple-foundation");
+		// The client reads its OWN provider's key env var (the Anthropic client reads
+		// ANTHROPIC_API_KEY), so a provider that speaks the Anthropic wire shape under its own name
+		// would otherwise fail with "No API key for anthropic" while its key sits right there. The
+		// registry already resolves the right key for the name that was asked for.
+		const providerKey = (() => {
+			try {
+				return getProviderManager().getApiKey(provider) ?? undefined;
+			} catch {
+				return undefined;
+			}
+		})();
+		// The registry's resolved endpoint applies to built-ins too: a declared provider already
+		// carries its own, and dropping it here is how the client fell back to a different host.
+		// Ollama's compiled default is not a resolved endpoint: where Ollama lives is
+		// OLLAMA_BASE_URL, then OLLAMA_HOST, then localhost:11434 (#3076). Passing the literal
+		// sent every `8gent run --provider ollama` to localhost:11434 whatever the env named.
+		const baseUrl =
+			provider === "ollama" && declared?.baseUrl === DEFAULT_OLLAMA_BASE_URL
+				? resolveOllamaBaseUrl()
+				: declared?.baseUrl;
 		const agent = new Agent({
 			model,
-			runtime: provider as "ollama" | "lmstudio" | "openrouter" | "apple-foundation",
-			baseUrl: declared?.declared ? declared.baseUrl : undefined,
+			runtime,
+			baseUrl,
+			...(providerKey ? { apiKey: providerKey } : {}),
 			workingDirectory: opts.cwd || process.cwd(),
 			maxTurns: opts.maxTurns ?? 30,
+			...(opts.lead ? { role: "orchestrator" as const } : {}),
 			events,
 			// --provider names the provider: a provider error ends the run
 			// instead of moving to another one (#3746).
@@ -1255,7 +1456,7 @@ export async function runRunCommand(
 			const log = console.log;
 			console.log = (...a: unknown[]) => process.stderr.write(`${a.map(String).join(" ")}\n`);
 			try {
-				agent.restoreFromCheckpoint(resumeFrom.messages);
+				agent.restoreFromCheckpoint(resumeFrom.messages, resumeFrom.readSyncedNotes);
 			} finally {
 				console.log = log;
 			}
@@ -1269,7 +1470,12 @@ export async function runRunCommand(
 		// Done gate: the project's check before and after the run. A run that made
 		// it worse goes back to the model, then fails loud (packages/eight/done-gate.ts).
 		// The check runs repo code, so it needs --yes until run_command is sandboxed (#3612).
-		const baseline = await baselineCheck({ cwd: workDir, run, consent: opts.yes });
+		const baseline = await baselineCheck({
+			cwd: workDir,
+			run,
+			consent: opts.yes,
+			gateCommands: opts.gates,
+		});
 		const before = projectFingerprint(workDir);
 		// Reads outside the working directory: --allow-read folders, and the paths this prompt names (#4715).
 		for (const d of opts.allowRead ?? []) agent.allowReadDir(d);
@@ -1283,6 +1489,7 @@ export async function runRunCommand(
 			finalText: answer,
 			run,
 			chat: (message) => agent.chat(message),
+			gateCommands: opts.gates,
 		});
 		if (store) {
 			try {
@@ -1296,7 +1503,12 @@ export async function runRunCommand(
 							// A secret in piped input or tool output is not written to disk.
 							content: typeof m.content === "string" ? scrub(m.content).scrubbed : m.content,
 						})),
-					{ model, provider, cwd: workDirForSession },
+					{
+						model,
+						provider,
+						cwd: workDirForSession,
+						readSyncedNotes: agent.hasReadSyncedNotes(),
+					},
 				);
 			} catch (err) {
 				process.stderr.write(`[run] warn: could not save the session: ${String(err)}\n`);
@@ -1370,9 +1582,12 @@ export async function runRunCommand(
 			});
 		} else {
 			process.stdout.write(`${finalText}\n`);
+			// The cost line (copied from omp's spend): tokens in/out and elapsed.
+			if (tokensIn > 0 || tokensOut > 0)
+				process.stdout.write(
+					`[run] tokens in ${tokensIn}, out ${tokensOut}, ${Math.round((Date.now() - runStartedAt) / 1000)}s\n`,
+				);
 		}
-
-		await agent.cleanup();
 	} catch (err) {
 		exitCode = 1;
 		const stop = stopOf();

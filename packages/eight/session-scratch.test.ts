@@ -28,6 +28,8 @@ describe("session scratch dir (#4711)", () => {
 		const note = sessionScratchNote("/tmp/x/8gent-s");
 		expect(note).toContain("/tmp/x/8gent-s/");
 		expect(note).toContain("Never create scratch files");
+		// Four of four failed runs of one job kept tests that wrote to this folder (24 Dec 2026).
+		expect(note).toContain("no file you keep may name it");
 		expect(sessionScratchNote(null)).toBe("");
 	});
 
