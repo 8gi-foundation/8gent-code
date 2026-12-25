@@ -284,8 +284,12 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents with no running agent returns no rows, never a stand-in main", () => {
+		// A stand-in row reads as a live 8gent named "main". No agent, no row.
+		expect(deriveAgents([])).toEqual([]);
+	});
+
+	test("deriveAgents collapses statuses", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
