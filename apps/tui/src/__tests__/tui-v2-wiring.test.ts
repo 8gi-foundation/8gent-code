@@ -27,6 +27,9 @@ import {
 	queuedToolCount,
 } from "../lib/activity-rail-derivation";
 import { turnEndedInError } from "../lib/turn-outcome";
+import { renderToString } from "ink";
+import React from "react";
+import { ActivityRail } from "../components/ActivityRail";
 
 function msg(partial: {
 	role: string;
@@ -284,8 +287,8 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents collapses statuses and never invents a stand-in row", () => {
+		expect(deriveAgents([])).toEqual([]);
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
@@ -487,5 +490,30 @@ describe("readiness wiring in app.tsx (#3290)", () => {
 		expect(app).not.toMatch(/<NoProviderNotice/);
 		expect(app).toContain("guidanceText(undefined, ready.reason, inkStdout?.columns)");
 		expect(app).toContain('route={readiness.model || "-"}');
+	});
+});
+
+describe("8GENTS rail with no sub-8gent running", () => {
+	const railWith = (agents: Parameters<typeof deriveAgents>[0]) =>
+		renderToString(
+			React.createElement(ActivityRail, {
+				tasks: [],
+				tools: [],
+				providers: [],
+				agents: deriveAgents(agents),
+			}),
+			{ columns: 34 },
+		);
+
+	test("no agents: the 8GENTS heading and the stand-in main row are both gone", () => {
+		const out = railWith([]);
+		expect(out).not.toContain("8GENTS");
+		expect(out).not.toContain("main");
+	});
+
+	test("a running sub-8gent brings the 8GENTS section back with its row", () => {
+		const out = railWith([{ id: "1", name: "Core", status: "running" }]);
+		expect(out).toContain("8GENTS");
+		expect(out).toContain("Core");
 	});
 });
