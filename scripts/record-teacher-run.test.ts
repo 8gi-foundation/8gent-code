@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalise } from "/home/artale/wide/packages/decide/eval/judge-set/fit-8j";
+import { normalise } from "../packages/decide/eval/judge-set/fit-8j";
 import {
 	estateItems,
 	hashSplit,

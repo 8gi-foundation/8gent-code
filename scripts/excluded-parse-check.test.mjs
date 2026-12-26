@@ -151,7 +151,7 @@ describe("repoRootFrom does not depend on cwd", () => {
  *     one PATH pointed at.
  *   - under WSL, `homedir()` is the *Windows* home, so the candidate list
  *     reached a Windows bun.exe that has `check` and cannot open
- *     `/home/artale/wide/...`. Every file came back TS6053 "not found" and
+ *     `/home/user/wide/...`. Every file came back TS6053 "not found" and
  *     the gate failed on six files that were fine.
  *
  * The second one is the dangerous shape: the gate reported "the checker did

@@ -116,7 +116,7 @@ function walk(dir, acc = []) {
  * Every bun this machine might offer, best first.
  *
  * `bun check` did not exist before 1.4.3. This box has more than one bun -
- * a 1.4.3 under /home/artale/bun143 and a 1.4.2 npm shim on PATH - and a
+ * a 1.4.3 under /home/user/bun143 and a 1.4.2 npm shim on PATH - and a
  * package.json script is resolved through PATH, so which bun runs this gate
  * depends on the machine rather than on the bun you invoked. When the older one
  * wins, the gate dies with `Script not found "check"` and reports that as a
@@ -157,8 +157,8 @@ export function bunSupportsCheck(bin) {
  * is not a syntax error, but to a gate that parses diagnostics it looks like
  * "the checker did not run" - and it happened here: under WSL, `homedir()`
  * returns the *Windows* home, so the candidate list reached
- * `/mnt/c/Users/Artale/.bun/bin/bun.exe`, a Windows binary that has `check` and
- * cannot open `/home/artale/wide/...`. Every file came back "not found" and the
+ * `/mnt/c/Users/user/.bun/bin/bun.exe`, a Windows binary that has `check` and
+ * cannot open `/home/user/wide/...`. Every file came back "not found" and the
  * gate failed on six files that were perfectly fine.
  *
  * So a candidate must not merely have `check`; it must be able to reach the

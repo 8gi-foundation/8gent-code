@@ -5,7 +5,7 @@
  * WHAT IS UNDER TEST
  * ------------------
  * A gate that declares the foreign-runtime (Swift, Python) perimeter of
- * /home/artale/wide and fails when the tree and the declaration disagree.
+ * /home/user/wide and fails when the tree and the declaration disagree.
  * The failure mode this suite exists to catch is not "the checker returned the
  * wrong number". It is: THE CHECKER REPORTS SUCCESS WHILE MEASURING NOTHING.
  * An instrument that cannot tell "45 files checked, all present" apart from
@@ -21,7 +21,7 @@
  * HOW THE FIXTURES ARE BUILT
  * --------------------------
  * Fixture repositories and mutated manifests live in a scratch directory in
- * the OS temp directory. NOTHING is written into /home/artale/wide:
+ * the OS temp directory. NOTHING is written into /home/user/wide:
  * the checker is read-only by construction (ls-tree/grep/rev-parse/show/
  * cat-file only), and these tests add no checkout, branch, commit or worktree
  * to that clone. The real manifest is only ever READ; every mutation is written
@@ -59,7 +59,7 @@ const REAL_MANIFEST = join(BASE_DIR, "..", "config", "foreign-runtimes.json");
 //
 // It used to be the absolute path of the machine the suite was written on. That
 // made every real-repository case pass in exactly one place: in CI the suite
-// errored on `git -C /home/artale/wide rev-parse HEAD` while evaluating the
+// errored on `git -C /home/user/wide rev-parse HEAD` while evaluating the
 // module-level PINNED_SHA, so the whole file was reported as a single error and
 // its 30 assertions never ran. A suite that cannot run anywhere but its author's
 // laptop does not test the shipped check - it tests the laptop.

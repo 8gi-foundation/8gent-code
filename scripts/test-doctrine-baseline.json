@@ -1461,12 +1461,6 @@
 			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
 		},
 		{
-			"file": "scripts/lib/release-version.test.ts",
-			"assert": "expect(wf).toContain(\"release/next\");",
-			"count": 1,
-			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
-		},
-		{
 			"file": "scripts/lib/release.test.ts",
 			"assert": "expect(readFileSync(join(out, \"stable\"), \"utf8\").trim()).toBe(VERSION);",
 			"count": 1,
@@ -1516,7 +1510,7 @@
 		},
 		{
 			"file": "scripts/restore-local-services.test.mjs",
-			"assert": "expect(text).not.toContain(\"/home/artale/runner-ship\");",
+			"assert": "expect(text).not.toContain(\"$HOME/runner-ship\");",
 			"count": 1,
 			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
 		},

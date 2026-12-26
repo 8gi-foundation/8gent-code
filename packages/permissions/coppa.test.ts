@@ -76,7 +76,7 @@ describe("Inter-agent messaging policies", () => {
 		const decision = evaluatePolicy("agent_mail_send", {
 			cross_user: true,
 			from_user: "james",
-			to_user: "charles",
+			to_user: "someone",
 			account_age_verified_13_plus: true,
 		});
 		expect(decision.allowed).toBe(false);

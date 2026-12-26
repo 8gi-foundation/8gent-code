@@ -63,7 +63,7 @@ function auditCopy({ runnerCount = null, sessions = true } = {}) {
 	let text = readFileSync(SCRIPT, "utf8");
 	text = text.replace(/RUNNER_DIRS=\(\n(?:[^\n]*\n)*?\)/, `RUNNER_DIRS=(\n\t${runnerDir}\n)`);
 	text = text.replace(/have_docker_socket\(\) \{[^}]*\}/, "have_docker_socket() { return 0; }");
-	text = text.replaceAll("/home/artale/wide", REPO);
+	text = text.replaceAll("$HOME/wide", REPO);
 	text = text.replace(
 		"runner_count=$(pgrep -x forgejo-runner | wc -l)",
 		runnerCount === null ? "runner_count=${#RUNNER_DIRS[@]}" : `runner_count=${runnerCount}`,
@@ -201,8 +201,8 @@ describe("the runner-boundary audit", () => {
 		// matching, the audit would install configs on the live runners.
 		const { script } = auditCopy();
 		const text = readFileSync(script, "utf8");
-		expect(text).not.toContain("/home/artale/runner-ship");
-		expect(text).not.toContain("/home/artale/forgejo/runner");
+		expect(text).not.toContain("$HOME/runner-ship");
+		expect(text).not.toContain("$HOME/forgejo/runner");
 		expect(existsSync(join(CONFIG_DIR, "runner-ship.yml"))).toBe(true);
 	});
 

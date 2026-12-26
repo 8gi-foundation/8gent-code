@@ -30,7 +30,7 @@ The judge answers too, through the local llama.cpp path: a model in `~/.8gent/mo
 
 **The threshold cannot be fitted this way, and now it is known why.** The 8B teacher grades where the 1B could not: its probability spans 0.2552-0.3974 over the histories that fill the window, and 0.2505-0.3590 over the ones that do not - the two overlap. The fitter's label is the length; the judge's question is whether the work is worth summarising; and those are not the same question. A history that does not fill the window is still real work, so the judge says it is worth summarising, and a history that does fill it may be all recent work, so the judge says the same. The corpus now holds both kinds - 52 histories under the threshold, joined at 60% of the window, against 40 over - and it still cannot be fitted, because the label is a proxy for the question rather than the question's own answer. That is a finding about the fitter's premise, not a number to write.
 
-**And the proxy is now refused rather than fitted** (measured 24 November 2026, `artale/8gent-code` PR #92). The corpus records the label's provenance - a judgement about the work, `worthSummarising`, and who made it, or the harness's own rule, `overThreshold`, which stays as the population's marker. The fitter refuses a corpus whose label is not a judgement and writes no line, and a CI check refuses a published threshold that names no judgement. What remains is the judgement itself, and it is the Chair's to make: the histories are built, the judge scores them, the labels are written by whoever reads the work, and the fit runs on those labels. Only the labels are missing now, not the place they go.
+**And the proxy is now refused rather than fitted** (measured 24 November 2026, `example-owner/8gent-code` PR #92). The corpus records the label's provenance - a judgement about the work, `worthSummarising`, and who made it, or the harness's own rule, `overThreshold`, which stays as the population's marker. The fitter refuses a corpus whose label is not a judgement and writes no line, and a CI check refuses a published threshold that names no judgement. What remains is the judgement itself, and it is the Chair's to make: the histories are built, the judge scores them, the labels are written by whoever reads the work, and the fit runs on those labels. Only the labels are missing now, not the place they go.
 
 **M4's state, measured 24 November 2026** (PR #95). The distilled micro model ships as an ONNX file - `sigmoid(MatMul(x, W) + b)`, 1,192 bytes - beside a manifest carrying the file's sha256 and byte size, the format, the pinned backend and execution provider, the prompt template and the answer token. The export refuses to write a file that does not reproduce the artefact's own measurement (0.6813616071428571 against 0.6813616071428571), and a CI check recomputes the sha256 of the file each manifest names.
 
@@ -64,7 +64,7 @@ The student M4 asks for is not there yet, and the measurement says why: a neural
 > Correction already posted on #13 and #16 - both were filed wrong first and
 > corrected in place rather than quietly swapped.
 > 
-> Branches on artale/8gent-code, all authored by the reporter, none merged:
+> Branches on example-owner/8gent-code, all authored by the reporter, none merged:
 > 
 >   fix/grader-child-env             9ed6781c   #11
 >   fix/grader-fail-closed           8fdd980a   #11

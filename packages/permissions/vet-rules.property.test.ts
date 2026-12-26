@@ -110,7 +110,7 @@ describe("the vet rules (copied from agy): the property", () => {
 		try {
 			const file = join(dir, "vet-rules.json");
 			writeFileSync(file, JSON.stringify([{ id: "vet_no_grep", reason: "never grep the whole home", pattern: "grep\\s+-r\\s+/" }]));
-			const blocked = vetCommand({ command: "grep -r /home/artale", ...ctxBase, rulesPath: file });
+			const blocked = vetCommand({ command: "grep -r /home/user", ...ctxBase, rulesPath: file });
 			expect(blocked.blocked).toBe(true);
 			if (!blocked.blocked) throw new Error("the custom rule did not block");
 			expect(blocked.ruleId).toBe("vet_no_grep");

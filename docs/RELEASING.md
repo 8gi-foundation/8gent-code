@@ -6,18 +6,17 @@ Releases go through a pull request. Nothing in CI pushes to main (#3658).
 
 1. PRs merge to main as usual. Nobody edits `package.json`'s version or
    `CHANGELOG.md` in a feature PR (#3575).
-2. After every merge, the **Release PR** workflow
-   (`.github/workflows/release-pr.yml`) rebuilds branch `release/next` from
-   main and opens or refreshes one pull request titled `release: vX.Y.Z`. It
-   carries the version in `package.json`, `bin/8gent.ts` and the README
-   badge, plus the `CHANGELOG.md` section built from the merged PR titles
-   since the previous release.
-3. A maintainer merges that PR when a release is wanted. The workflow then
-   tags the commit where the version landed and starts `release.yml`
-   (GitHub Release and npm publish) and `release-binaries.yml` (installers)
-   on that tag.
+2. When a release is wanted, a maintainer makes a branch from main and runs
+   `bun scripts/release-version.ts apply X.Y.Z` (version in `package.json`,
+   `bin/8gent.ts` and the README badge) and
+   `bun scripts/changelog-release.ts --version X.Y.Z --write` (the
+   `CHANGELOG.md` section), then opens a pull request titled `release: vX.Y.Z`.
+3. After that PR is merged, the maintainer tags the commit where the version
+   landed and starts `release.yml` (GitHub Release and npm publish) and
+   `release-binaries.yml` (installers) by hand on that tag.
 
-Do not edit the release branch by hand: the next merge to main rebuilds it.
+No workflow starts on a push to main, so a merge alone never tags or
+publishes anything.
 
 ## The version number
 
@@ -30,41 +29,18 @@ origin) never pull the version up. On 8 Oct 2026, with `package.json` at
 is 0.19.1.
 
 The bump is a patch unless a PR title or body merged since the previous
-release carries `[bump:minor]` or `[bump:major]`. To override the next
-proposal, run the Release PR workflow by hand (Actions, "Release PR", "Run
-workflow") with `bump` set to `minor` or `major`. `feat:` alone does not
-raise the level: a minor or major release is an explicit decision.
-
-## CI on the release PR
-
-GitHub does not start `pull_request` workflows for a PR created with the
-default `GITHUB_TOKEN`. Two ways to get CI on the release PR:
-
-- Set a repository secret `RELEASE_PAT`: a fine-grained token with contents
-  and pull-requests write on this repository. The workflow uses it to push
-  the branch and open the PR, and CI runs on every refresh. The token must
-  belong to a machine account that is not a bypass actor on the main
-  ruleset, be scoped to this repository with contents and pull-requests
-  write only, and carry an expiry; otherwise the token could do what this
-  workflow exists to prevent.
-- Without it, close and reopen the release PR (or push an empty commit to
-  `release/next`) to start CI before merging.
-
-The tag job always uses `GITHUB_TOKEN` and starts the publish workflows with
-`workflow_dispatch`, so a tag is published exactly once whether or not
-`RELEASE_PAT` is set.
+release carries `[bump:minor]` or `[bump:major]`. `--bump minor` or
+`--bump major` overrides it. `feat:` alone does not raise the level: a minor or major release is an explicit decision.
 
 ## Recovery
 
-- **A release PR merged but nothing was tagged.** Push anything to main, or
-  run the Release PR workflow by hand: it sees an untagged version and tags
-  it. `bun scripts/release-version.ts commit X.Y.Z` prints the commit it will
-  tag.
+- **A release PR merged but nothing was tagged.** That is expected until
+  someone tags it. `bun scripts/release-version.ts commit X.Y.Z` prints the
+  commit to tag.
 - **A tag exists that was never released** (as `v0.18.1` and `v0.19.0` on
   1 Oct 2026). Nothing to do; the next proposal is computed past it.
 - **The CHANGELOG section is wrong.** Fix the PR titles it came from, or edit
-  `CHANGELOG.md` on `release/next` and merge before the next push to main
-  rebuilds the branch. `bun scripts/changelog-release.ts --version X.Y.Z`
+  `CHANGELOG.md` on the release branch. `bun scripts/changelog-release.ts --version X.Y.Z`
   prints the section locally.
 
 ## Tests
@@ -72,6 +48,5 @@ The tag job always uses `GITHUB_TOKEN` and starts the publish workflows with
 - `bun test scripts/lib/release-version.test.ts`: next version past existing
   tags, the CHANGELOG section against a git history in the wedged state, no
   `git push ... main` in any workflow.
-- `bun test tests/security/workflow-injection.test.ts`: no `${{ }}` inside a
-  `run:` script of `release-pr.yml`, every action pinned to a commit SHA, and
-  crafted versions and inputs execute nothing (#3214).
+- `bun test tests/security/workflow-injection.test.ts`: no title,
+  branch name or input is expanded inside a `run:` script of any workflow (#3214).

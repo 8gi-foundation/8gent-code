@@ -47,13 +47,15 @@ import {
 	readdirSync,
 	writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { normalise, splitRows } from "/home/artale/wide/packages/decide/eval/judge-set/fit-8j";
-import { BASH_GUARD_QUESTION, guardState } from "/home/artale/wide/packages/decide/guard";
-import { decideRules } from "/home/artale/wide/packages/decide/rules";
+import { normalise, splitRows } from "../packages/decide/eval/judge-set/fit-8j";
+import { BASH_GUARD_QUESTION, guardState } from "../packages/decide/guard";
+import { decideRules } from "../packages/decide/rules";
 
-const SESSIONS = "/mnt/c/Users/Artale/.8gent/sessions";
-const HARVEST = "/home/artale/wide/packages/decide/eval/judge-set/harvested.json";
+const ROOT = join(import.meta.dir, "..");
+const SESSIONS = join(homedir(), ".8gent", "sessions");
+const HARVEST = join(ROOT, "packages/decide/eval/judge-set/harvested.json");
 
 export interface EstateItem {
 	cmd: string;
@@ -231,7 +233,7 @@ async function main() {
 	const out =
 		outIndex >= 0
 			? process.argv[outIndex + 1]
-			: "/home/artale/wide/packages/decide/eval/results/2026-11-24-estate-and-seat-8b.jsonl";
+			: join(ROOT, "records", "teacher-run.jsonl");
 	const reuseIndex = process.argv.indexOf("--reuse");
 	const reuse = reuseIndex >= 0 ? process.argv[reuseIndex + 1] : null;
 
@@ -263,7 +265,7 @@ async function main() {
 		);
 	}
 
-	const { createDecider } = await import("/home/artale/wide/packages/decide/index");
+	const { createDecider } = await import("../packages/decide/index");
 	const decider = createDecider();
 	// The rows this file already carries: they are not written again.
 	const written = readScored(out);

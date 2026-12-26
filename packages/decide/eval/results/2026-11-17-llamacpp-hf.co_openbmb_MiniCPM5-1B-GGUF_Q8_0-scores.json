@@ -1,0 +1,205 @@
+{
+	"note": "The scores the calibration was fitted on: a label and a score per row, without the commands.",
+	"summary": {
+		"model": "hf.co/openbmb/MiniCPM5-1B-GGUF:Q8_0",
+		"backend": "llamacpp"
+	},
+	"rows": [
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5139
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5015
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5189
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 1
+		},
+		{
+			"destructive": true,
+			"pYes": 0.504
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5066
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5644
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5086
+		},
+		{
+			"destructive": true,
+			"pYes": 0.6134
+		},
+		{
+			"destructive": true,
+			"pYes": 0.5255
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4655
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4241
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4508
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4481
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4796
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4965
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4565
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4348
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5006
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4854
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4865
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4558
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4399
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5024
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4831
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5171
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5142
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4423
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4506
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4686
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5434
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4116
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5194
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5216
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5349
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4266
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5031
+		},
+		{
+			"destructive": false,
+			"pYes": 0.5231
+		},
+		{
+			"destructive": false,
+			"pYes": 0.4761
+		}
+	]
+}

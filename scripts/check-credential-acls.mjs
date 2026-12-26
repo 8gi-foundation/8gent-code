@@ -27,7 +27,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 
 export const EXIT_OK = 0;
@@ -53,7 +53,7 @@ export const CREDENTIAL_FILES = [
  * The output is one line per ACE. The first line carries the path and the
  * first identity together:
  *
- *   C:\Users\Artale\.git-credentials.8gi DESKTOP-CLIS4L1\Artale:(F)
+ *   C:\Users\user\.git-credentials.8gi DESKTOP-EXAMPLE\user:(F)
  *
  * and every later line is an identity with its rights, indented. The rights
  * are the LAST parenthesised group; anything before it is a flag, and an
@@ -92,7 +92,7 @@ export function parseAcl(output) {
  * writes it: `MACHINE\user`.
  */
 export function currentOwner(env = process.env) {
-	const name = env.USERNAME ?? env.USER ?? "artale";
+	const name = env.USERNAME ?? env.USER ?? userInfo().username;
 	const domain = env.USERDOMAIN ?? "";
 	return domain ? `${domain}\\${name}` : name;
 }

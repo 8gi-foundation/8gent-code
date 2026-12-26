@@ -143,10 +143,10 @@ describe("parseRemote: the shapes a real workspace has", () => {
 	});
 
 	test("scp-style is probed over https on the same host", () => {
-		expect(parseRemote("git@git.8gi.org:o/r.git")).toMatchObject({
-			apiBase: "https://git.8gi.org",
+		expect(parseRemote("git@host:o/r.git")).toMatchObject({
+			apiBase: "https://host",
 			repoPath: "o/r",
-			webUrl: "https://git.8gi.org/o/r",
+			webUrl: "https://host/o/r",
 		});
 	});
 

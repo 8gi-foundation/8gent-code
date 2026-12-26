@@ -2,8 +2,8 @@
 # Run from /opt/8gent on the box: `docker compose up -d --build`.
 #
 # Token mapping (matches 8gi-governance webhook convention):
-#   TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID  -> [REDACTED-BOT]   (BOT_NAME=aijames, default)
-#   EIGHT_BOT_TOKEN    / EIGHT_CHAT_ID     -> @eightgentcodebot (BOT_NAME=eightgent)
+#   TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID  -> [REDACTED-BOT]   (BOT_NAME=primary, default)
+#   EIGHT_BOT_TOKEN    / EIGHT_CHAT_ID     -> @example_bot (BOT_NAME=eightgent)
 # A single shared env file (/etc/8gent/bots.env) holds both pairs; each bridge
 # picks its own via BOT_NAME. The bridge code does the selection.
 
@@ -34,9 +34,9 @@ services:
       start_period: 30s
     command: ["bun", "run", "packages/daemon/index.ts"]
 
-  bridge-aijames:
+  bridge-primary:
     image: eight-vessel:latest
-    container_name: eight-bridge-aijames
+    container_name: eight-bridge-primary
     restart: unless-stopped
     depends_on:
       daemon:
@@ -45,9 +45,9 @@ services:
       - /etc/8gent/daemon.env
       - /etc/8gent/bots.env
     environment:
-      BOT_NAME: aijames
+      BOT_NAME: primary
       DAEMON_URL: ws://daemon:18789
-      EIGHT_TG_SESSIONS: /var/lib/8gent/telegram-sessions-aijames.json
+      EIGHT_TG_SESSIONS: /var/lib/8gent/telegram-sessions-primary.json
     volumes:
       - eight-data:/var/lib/8gent
     networks:

@@ -39,11 +39,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { AgentPool } from "/Users/jamesspalding/8gent-code/packages/daemon/agent-pool.ts";
-import { createClient } from "/Users/jamesspalding/8gent-code/packages/eight/clients/index.ts";
-import { LOCAL_PROVIDERS } from "/Users/jamesspalding/8gent-code/packages/eight/registry.ts";
-import type { Message as LLMMessage } from "/Users/jamesspalding/8gent-code/packages/eight/types.ts";
-import { Ledger } from "/Users/jamesspalding/8gent-code/packages/goal/ledger.ts";
+import { AgentPool } from "../packages/daemon/agent-pool.ts";
+import { createClient } from "../packages/eight/clients/index.ts";
+import { LOCAL_PROVIDERS } from "../packages/eight/registry.ts";
+import type { Message as LLMMessage } from "../packages/eight/types.ts";
+import { Ledger } from "../packages/goal/ledger.ts";
 import {
 	OFFICERS,
 	type Officer,
@@ -53,7 +53,7 @@ import {
 	scanMentions,
 	signMessage,
 	verifyMessage,
-} from "/Users/jamesspalding/8gent-code/packages/table/index.ts";
+} from "../packages/table/index.ts";
 
 // ── The four officers, one per live local backend ──────────────────────────
 const SELECTED_CODES = ["8EO", "8TO", "8SO", "8CO"] as const;

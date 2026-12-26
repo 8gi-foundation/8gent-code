@@ -1,5 +1,5 @@
 [Unit]
-Description=Eight Telegram bridge (@eightgentcodebot)
+Description=Eight Telegram bridge (@example_bot)
 After=eight-daemon.service network-online.target
 Wants=eight-daemon.service network-online.target
 

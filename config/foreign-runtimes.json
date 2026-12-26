@@ -4,15 +4,15 @@
 	"generatedBy": "scripts/check-foreign-runtimes.mjs",
 	"note": "Declares the foreign-runtime perimeter (Swift, Python) at one measured tree so that a runtime cannot change here without the checker failing; a file present in the repo but absent from this manifest is a finding.",
 	"measurement": {
-		"repo": "/home/artale/wide (inside WSL Ubuntu-24.04)",
+		"repo": "/home/user/wide (inside WSL Ubuntu-24.04)",
 		"commands": [
-			"git -C /home/artale/wide rev-parse HEAD",
-			"git -C /home/artale/wide ls-tree -r --name-only <SHA> | grep -E '\\.(swift|py)$'",
-			"git -C /home/artale/wide show <SHA>:<path> | wc -l   (per file)",
-			"git -C /home/artale/wide grep -lI <basename> <SHA> -- .   (per file; BRE regex, self excluded)",
-			"git -C /home/artale/wide grep -lIE 'swift|xcodebuild|python3?' <SHA> -- .github/workflows/",
-			"git -C /home/artale/wide show <SHA>:.github/workflows/swift-nightly.yml | cat -n",
-			"git -C /home/artale/wide show <SHA>:package.json | grep -nEi 'python|swift|xcode'"
+			"git -C /home/user/wide rev-parse HEAD",
+			"git -C /home/user/wide ls-tree -r --name-only <SHA> | grep -E '\\.(swift|py)$'",
+			"git -C /home/user/wide show <SHA>:<path> | wc -l   (per file)",
+			"git -C /home/user/wide grep -lI <basename> <SHA> -- .   (per file; BRE regex, self excluded)",
+			"git -C /home/user/wide grep -lIE 'swift|xcodebuild|python3?' <SHA> -- .github/workflows/",
+			"git -C /home/user/wide show <SHA>:.github/workflows/swift-nightly.yml | cat -n",
+			"git -C /home/user/wide show <SHA>:package.json | grep -nEi 'python|swift|xcode'"
 		],
 		"method": "callSites are exactly the paths returned by the mandated command `git grep -lI <basename> <SHA> -- .`, minus the file itself, sorted. The pattern is a BRE regex, not a fixed string, so `.` matches any character; this is reproduced faithfully rather than corrected, and its known false positives are enumerated in falsePositiveCallSites below instead of being filtered out.",
 		"precedent": {
@@ -462,8 +462,6 @@
 					"path": "packages/eyes/marlin/marlin_sidecar/server.py",
 					"lines": 108,
 					"callSites": [
-						"packages/decide/distilled/micro-hf-co-atlaai-selene-1-mini-llama-3-1-8b-q4-k-m-gguf-latest-2026-11-24-estate-and-seat-8b-jsonl.json",
-						"packages/decide/eval/results/2026-11-24-estate-and-seat-8b.jsonl",
 						"packages/eyes/marlin/README.md",
 						"packages/table/message-audio.ts"
 					]
@@ -587,10 +585,10 @@
 		},
 		{
 			"field": "host.paths",
-			"briefedValue": "clone at /home/artale/wide; output at /mnt/c/Users/Artale/tmp/foreign-runtimes.json",
-			"measuredValue": "/home/artale/wide exists only inside WSL Ubuntu-24.04 (HEAD = 235c420c357e5bad4b0a905f7a1727e48de289c3, matching the brief). /mnt/c/... resolves on the Windows side to the same C: drive. A second, different clone at C:/Users/Artale/8gent-code also contains 235c420c but its HEAD is 8b50b1f8; all measurements were taken in the WSL clone per the brief.",
+			"briefedValue": "clone at /home/user/wide; output at /mnt/c/Users/user/tmp/foreign-runtimes.json",
+			"measuredValue": "/home/user/wide exists only inside WSL Ubuntu-24.04 (HEAD = 235c420c357e5bad4b0a905f7a1727e48de289c3, matching the brief). /mnt/c/... resolves on the Windows side to the same C: drive. A second, different clone at C:/Users/user/8gent-code also contains 235c420c but its HEAD is 8b50b1f8; all measurements were taken in the WSL clone per the brief.",
 			"resolution": "no data disagreement; recorded so the reader knows which clone was measured",
-			"evidence": "wsl -d Ubuntu-24.04 -- git -C /home/artale/wide rev-parse HEAD"
+			"evidence": "wsl -d Ubuntu-24.04 -- git -C /home/user/wide rev-parse HEAD"
 		},
 		{
 			"field": "runtimes[python].fileCount",

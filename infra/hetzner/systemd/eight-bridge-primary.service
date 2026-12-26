@@ -5,16 +5,16 @@ Wants=eight-daemon.service network-online.target
 
 [Service]
 Type=simple
-Environment=BOT_NAME=aijames
-Environment=EIGHT_TG_SESSIONS=/var/lib/8gent/telegram-sessions-aijames.json
+Environment=BOT_NAME=primary
+Environment=EIGHT_TG_SESSIONS=/var/lib/8gent/telegram-sessions-primary.json
 EnvironmentFile=/etc/8gent/daemon.env
 EnvironmentFile=/etc/8gent/bots.env
 WorkingDirectory=/opt/8gent
 ExecStart=/usr/local/bin/bun run packages/daemon/telegram-bridge.ts
 Restart=always
 RestartSec=5
-StandardOutput=append:/var/log/8gent/bridge-aijames.log
-StandardError=append:/var/log/8gent/bridge-aijames.log
+StandardOutput=append:/var/log/8gent/bridge-primary.log
+StandardError=append:/var/log/8gent/bridge-primary.log
 
 [Install]
 WantedBy=multi-user.target

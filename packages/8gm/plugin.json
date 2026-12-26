@@ -8,7 +8,7 @@
 		"name": "8GI Foundation"
 	},
 	"homepage": "https://8gi.org",
-	"repository": "https://git.8gi.org/artale/8gent-code-ship",
+	"repository": "https://github.com/8gi-foundation/8gent-code",
 	"license": "Apache-2.0",
 	"keywords": [
 		"spec-driven-development",

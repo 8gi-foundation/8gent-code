@@ -25,7 +25,7 @@ control.
 
 **1. An explicit, narrow exemption.** The payload of a host-side job must not
 be a path into the repository. A job whose payload is `bash
-/home/artale/wide/scripts/restore-local-services.sh --check` is the hole the
+/home/user/wide/scripts/restore-local-services.sh --check` is the hole the
 sandbox was built to close: the repository would decide what runs unsandboxed.
 The payload has to be a literal command, or a script outside the repository
 whose hash is recorded where the repository cannot reach it.

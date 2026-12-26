@@ -7,23 +7,24 @@
  * what the check has to be able to tell apart.
  */
 import { describe, expect, it } from "bun:test";
+import { userInfo } from "node:os";
 
-import { isOwnerOnly, parseAcl, readableBy } from "./check-credential-acls.mjs";
+import { currentOwner, isOwnerOnly, parseAcl, readableBy } from "./check-credential-acls.mjs";
 
 const OWNER_ONLY = `
-C:\\Users\\Artale\\.git-credentials.8gi DESKTOP-CLIS4L1\\Artale:(F)
+C:\\Users\\user\\.git-credentials.8gi DESKTOP-EXAMPLE\\user:(F)
 
 Successfully processed 1 files; Failed processing 0 files
 `;
 
 const EVERYONE_READS = `
-C:\\Users\\Artale\\.git-credentials.8gi BUILTIN\\BUILTIN:(R)
+C:\\Users\\user\\.git-credentials.8gi BUILTIN\\BUILTIN:(R)
 
 Successfully processed 1 files; Failed processing 0 files
 `;
 
 const INHERITED_FROM_USERS = `
-C:\\Users\\Artale\\.git-credentials.8gi DESKTOP-CLIS4L1\\Artale:(F)
+C:\\Users\\user\\.git-credentials.8gi DESKTOP-EXAMPLE\\user:(F)
                                        S-1-5-21-1865608650-3719592658-313187528-2813673908:(I)(RX,W)
                                        NT AUTHORITY\\SYSTEM:(I)(F)
                                        BUILTIN\\Administrators:(I)(F)
@@ -31,7 +32,13 @@ C:\\Users\\Artale\\.git-credentials.8gi DESKTOP-CLIS4L1\\Artale:(F)
 Successfully processed 1 files; Failed processing 0 files
 `;
 
-const OWNER = "DESKTOP-CLIS4L1\\Artale";
+const OWNER = "DESKTOP-EXAMPLE\\user";
+
+describe("the owner", () => {
+	it("is this machine's user when the environment does not name one", () => {
+		expect(currentOwner({})).toBe(userInfo().username);
+	});
+});
 
 describe("reading an icacls listing", () => {
 	it("reads the identities and their rights", () => {
@@ -87,7 +94,7 @@ describe("is the ACL owner-only?", () => {
 
 	it("rejects an owner entry that cannot write", () => {
 		// Read-only for the owner would stop the file being rotated.
-		const entries = parseAcl("C:\\x DESKTOP-CLIS4L1\\Artale:(R)\n");
+		const entries = parseAcl("C:\\x DESKTOP-EXAMPLE\\user:(R)\n");
 		expect(isOwnerOnly(entries, OWNER)).toBe(false);
 	});
 

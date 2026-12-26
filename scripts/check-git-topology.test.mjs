@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "bun:test";
  * path would pass against a check that reports nothing.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,16 +21,16 @@ import {
 	violationsFor,
 } from "./check-git-topology.mjs";
 
-const CANONICAL = "https://git.8gi.org/artale/8gent-code-ship.git";
+const CANONICAL = "https://git.8gi.org/example-owner/8gent-code-ship.git";
 
 const DECLARATION = {
 	canonicalPushUrl: CANONICAL,
 	repos: [
-		{ instance: "vps", path: "artale/8gent-code-ship", url: CANONICAL, canonical: true },
+		{ instance: "vps", path: "example-owner/8gent-code-ship", url: CANONICAL, canonical: true },
 		{
 			instance: "box",
-			path: "artale/8gent-code",
-			url: "http://localhost:3000/artale/8gent-code.git",
+			path: "example-owner/8gent-code",
+			url: "http://localhost:3000/example-owner/8gent-code.git",
 		},
 	],
 };
@@ -73,7 +73,7 @@ describe("the remotes git names", () => {
 	it("are read from the config output, names with dots included", () => {
 		const remotes = remotesFrom(
 			[
-				"remote.forge.url https://git.8gi.org/artale/8gent-code-ship.git",
+				"remote.forge.url https://git.8gi.org/example-owner/8gent-code-ship.git",
 				"remote.forge.pushurl DISABLED",
 				"remote.my.remote.url https://elsewhere/x.git",
 			].join("\n"),
@@ -86,9 +86,9 @@ describe("the remotes git names", () => {
 
 describe("a credential in a remote url", () => {
 	it("is recognised", () => {
-		expect(hasEmbeddedCredential("http://artale:secret@localhost:3000/a/b.git")).toBe(true);
+		expect(hasEmbeddedCredential("http://user:secret@localhost:3000/a/b.git")).toBe(true);
 		expect(hasEmbeddedCredential("https://git.8gi.org/a/b.git")).toBe(false);
-		expect(hasEmbeddedCredential("https://artale@git.8gi.org/a/b.git")).toBe(false);
+		expect(hasEmbeddedCredential("https://user@git.8gi.org/a/b.git")).toBe(false);
 	});
 });
 
@@ -123,7 +123,7 @@ describe("a clone that can push somewhere undeclared", () => {
 		const violations = violationsFor({
 			remotes: [
 				remote("forge", CANONICAL),
-				remote("local", "http://localhost:3000/artale/8gent-code.git"),
+				remote("local", "http://localhost:3000/example-owner/8gent-code.git"),
 			],
 			declaration: DECLARATION,
 		});
@@ -138,7 +138,7 @@ describe("a clone that carries a credential in a remote url", () => {
 		const violations = violationsFor({
 			remotes: [
 				remote("forge", CANONICAL),
-				remote("lf2", "http://artale:secret@localhost:3000/artale/8gent-code.git", DISABLED),
+				remote("lf2", "http://user:secret@localhost:3000/example-owner/8gent-code.git", DISABLED),
 			],
 			declaration: DECLARATION,
 		});
@@ -196,7 +196,7 @@ describe("the check, run the way it is run", () => {
 		const dir = tempRepo();
 		declare(dir, DECLARATION);
 		execFileSync("git", ["remote", "add", "forge", CANONICAL], { cwd: dir });
-		expect(main(["--json"], dir)).toBe(0);
+		expect(main(["--json"], dir, { EIGHT_DATA_DIR: dir })).toBe(0);
 	});
 
 	it("fails a clone that can push to a host nobody declared", () => {
@@ -210,17 +210,36 @@ describe("the check, run the way it is run", () => {
 				cwd: dir,
 			},
 		);
-		expect(main([], dir)).toBe(2);
+		expect(main([], dir, { EIGHT_DATA_DIR: dir })).toBe(2);
 	});
 
 	it("refuses a clone whose declaration is missing", () => {
 		const dir = tempRepo();
-		expect(main([], dir)).toBe(3);
+		expect(main([], dir, { EIGHT_DATA_DIR: dir })).toBe(3);
+	});
+
+	it("never passes on the repository's example, even where the remote agrees with it", () => {
+		const dir = tempRepo();
+		const example = JSON.parse(
+			readFileSync(new URL("../config/git-topology.json", import.meta.url), "utf8"),
+		);
+		declare(dir, example);
+		execFileSync("git", ["remote", "add", "forge", example.canonicalPushUrl], { cwd: dir });
+		expect(main([], dir, { EIGHT_DATA_DIR: dir })).toBe(3);
+	});
+
+	it("reads the machine's own declaration before the repository's", () => {
+		const dir = tempRepo();
+		declare(dir, { ...DECLARATION, example: true });
+		execFileSync("git", ["remote", "add", "forge", CANONICAL], { cwd: dir });
+		writeFileSync(join(dir, "git-topology.json"), JSON.stringify(DECLARATION));
+		expect(main([], dir, { EIGHT_DATA_DIR: dir })).toBe(0);
+		expect(main([], dir, { GIT_TOPOLOGY_FILE: join(dir, "not-there.json") })).toBe(3);
 	});
 
 	it("refuses a declaration that lists no repositories", () => {
 		const dir = tempRepo();
 		declare(dir, { canonicalPushUrl: CANONICAL, repos: [] });
-		expect(main([], dir)).toBe(4);
+		expect(main([], dir, { EIGHT_DATA_DIR: dir })).toBe(4);
 	});
 });

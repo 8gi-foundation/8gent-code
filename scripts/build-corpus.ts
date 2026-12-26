@@ -23,6 +23,7 @@
  * Usage: bun scripts/build-corpus.ts [sessionsDir] [outFile]
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
 /** The marker the compaction uses, read from the code rather than typed here. */
@@ -99,7 +100,7 @@ export function sliceThreads(history: Message[], target: number): Message[][] {
 }
 
 export async function main(): Promise<void> {
-	const sessionsDir = process.argv[2] ?? "/mnt/c/Users/Artale/.8gent/sessions";
+	const sessionsDir = process.argv[2] ?? join(homedir(), ".8gent", "sessions");
 	const outFile = process.argv[3] ?? join(process.cwd(), "records/conversations.jsonl");
 	const target = 24500; // 0.75 of the 32768-token window
 	const marker = readMarker();

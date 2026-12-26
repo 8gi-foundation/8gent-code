@@ -78,18 +78,18 @@ describe("run-control", () => {
 describe.skipIf(!haveSandbox)("run-control: the sandbox withholds the secrets", () => {
 	it("cannot read the daemon's token, its provider credentials or a runner secret", () => {
 		const probe = [
-			"for f in /home/artale/.8gent/daemon.token /home/artale/.8gent/auth-proxy.json",
-			"/home/artale/.8gent/daemon.json /home/artale/runner-ship/.runner",
-			"/home/artale/forgejo/runner/.runner; do",
+			`for f in ${homedir()}/.8gent/daemon.token ${homedir()}/.8gent/auth-proxy.json`,
+			`${homedir()}/.8gent/daemon.json ${homedir()}/runner-ship/.runner`,
+			`${homedir()}/forgejo/runner/.runner; do`,
 			"if [ -r \"$f\" ]; then echo \"READABLE $f\"; else echo \"hidden $f\"; fi;",
 			"done",
 		].join(" ");
 		const result = runWrapper(freshDataDir(), "control-boundary-probe", probe);
 		expect(result.status).toBe(0);
 		expect(result.stdout).not.toContain("READABLE");
-		expect(result.stdout).toContain("hidden /home/artale/.8gent/daemon.token");
-		expect(result.stdout).toContain("hidden /home/artale/runner-ship/.runner");
-		expect(result.stdout).toContain("hidden /home/artale/forgejo/runner/.runner");
+		expect(result.stdout).toContain(`hidden ${homedir()}/.8gent/daemon.token`);
+		expect(result.stdout).toContain(`hidden ${homedir()}/runner-ship/.runner`);
+		expect(result.stdout).toContain(`hidden ${homedir()}/forgejo/runner/.runner`);
 	});
 
 	it("still gives the control its tree and its toolchain", () => {

@@ -509,7 +509,7 @@ apps/tui/src/
    - PATCH (1.0.x): bug fixes, minor tweaks. The default.
    - MINOR (1.x.0): new features, new benchmarks, new packages. Put `[bump:minor]` in the PR title or body.
    - MAJOR (x.0.0): breaking changes to CLI, session format, or API. Put `[bump:major]` in the PR title or body.
-4. **Releases go through a PR, never a push to main** (#3658). After every merge to main, the Release PR workflow (`.github/workflows/release-pr.yml`) opens or refreshes one PR titled `release: vX.Y.Z` carrying the version bump (`scripts/release-version.ts`, computed past every existing tag) and the changelog section. Merging it tags the release and starts the publish workflows. Never tag by hand. See [docs/RELEASING.md](docs/RELEASING.md).
+4. **Nothing in CI tags or publishes on a push to main** (#3658). A maintainer opens a `release: vX.Y.Z` PR with the version bump and the changelog section, and starts the publish workflows by hand once it is merged. See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Personalization System
 

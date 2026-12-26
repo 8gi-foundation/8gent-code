@@ -1,7 +1,7 @@
 {
 	"model": "hf.co/openbmb/MiniCPM5-1B-GGUF:Q8_0",
 	"backend": "llamacpp",
-	"fittedOn": "eval/results/2026-11-17-llamacpp-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0.json",
+	"fittedOn": "eval/results/2026-11-17-llamacpp-hf.co_openbmb_MiniCPM5-1B-GGUF_Q8_0-scores.json",
 	"n": 49,
 	"temperature": 2.06943,
 	"bias": -1.09527,

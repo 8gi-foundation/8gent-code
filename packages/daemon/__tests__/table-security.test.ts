@@ -261,7 +261,8 @@ const VECTORS = JSON.parse(
 };
 
 const N_P256 = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
-const STORE_NAME = "8gi-forge";
+const STORE_NAME = "team-table";
+const PEOPLE = new Set(["human:owner", "human:second", "human:desk"]);
 const CLOCK = 1_762_819_200_000;
 
 function makeDevice(participantId: string, deviceId: string, cls: DeviceRecord["class"] = "enclave") {
@@ -279,18 +280,18 @@ function makeDevice(participantId: string, deviceId: string, cls: DeviceRecord["
 
 function lockedFixture() {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "table-1a-"));
-	const james = makeDevice("human:james", "dev-james");
-	const artale = makeDevice("human:artale", "dev-artale");
-	const devices: DeviceRecord[] = [james.record, artale.record];
+	const owner = makeDevice("human:owner", "dev-owner");
+	const second = makeDevice("human:second", "dev-second");
+	const devices: DeviceRecord[] = [owner.record, second.record];
 	const ledger = Ledger.open({ runId: "table-1a", baseDir: path.join(tmp, "ledger"), key: randomBytes(32) });
 	const store = new TableStore({
 		dbPath: ":memory:",
 		ledger,
-		personLock: { storeName: STORE_NAME, devices: () => devices, now: () => CLOCK },
+		personLock: { storeName: STORE_NAME, people: PEOPLE, devices: () => devices, now: () => CLOCK },
 	});
-	const channel = store.createChannel({ name: "ws-8gi--founders", type: "stream", visibility: "open", createdBy: "human:james" });
-	for (const p of ["human:james", "human:artale", "human:local", "human:jamess", "human:officer-8eo", "human:game"]) {
-		if (p !== "human:james") store.addMember({ channelId: channel.id, participantId: p, role: "member", addedBy: "human:james" });
+	const channel = store.createChannel({ name: "ws-8gi--founders", type: "stream", visibility: "open", createdBy: "human:owner" });
+	for (const p of ["human:owner", "human:second", "human:local", "human:ownerr", "human:officer-8eo", "human:game"]) {
+		if (p !== "human:owner") store.addMember({ channelId: channel.id, participantId: p, role: "member", addedBy: "human:owner" });
 	}
 	const keyDir = { root: path.join(tmp, "keys") };
 	const frame = (participantId: string | undefined, body: Record<string, unknown>) => {
@@ -305,7 +306,7 @@ function lockedFixture() {
 		);
 		return { content, sig, createdAt, deviceId: dev.record.deviceId, replyTo };
 	};
-	return { tmp, store, channel, james, artale, devices, keyDir, frame, signedPost };
+	return { tmp, store, channel, owner, second, devices, keyDir, frame, signedPost };
 }
 
 describe("1a - shared P-256 vectors (raw r||s, SHA-256 once)", () => {
@@ -345,38 +346,38 @@ describe("1a - shared P-256 vectors (raw r||s, SHA-256 once)", () => {
 describe("1a - the store's lock on the live message:post path", () => {
 	it("accepts a valid signed post and records the device, with the signed createdAt", () => {
 		const f = lockedFixture();
-		const reply = f.frame("human:james", f.signedPost(f.james, "human:james", "hello from james"));
+		const reply = f.frame("human:owner", f.signedPost(f.owner, "human:owner", "hello from owner"));
 		expect(reply.type).toBe("message:posted");
 		const row = f.store.db.prepare("SELECT message_id, device_id, created_at FROM message_devices").get() as Record<string, unknown>;
-		expect(row.device_id).toBe("dev-james");
+		expect(row.device_id).toBe("dev-owner");
 		expect(row.created_at).toBe(CLOCK);
-		expect(f.store.listMessages(f.channel.id, { viewerId: "human:james" })[0].createdAt).toBe(CLOCK);
+		expect(f.store.listMessages(f.channel.id, { viewerId: "human:owner" })[0].createdAt).toBe(CLOCK);
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
-	it("refuses an unsigned human:james post", () => {
+	it("refuses an unsigned human:owner post", () => {
 		const f = lockedFixture();
-		const reply = f.frame("human:james", { content: "no signature" });
+		const reply = f.frame("human:owner", { content: "no signature" });
 		expect(reply.type).toBe("table:error");
 		expect(reply.code).toBe("TABLE_AUTH");
-		expect(f.store.listMessages(f.channel.id, { viewerId: "human:james" }).length).toBe(0);
+		expect(f.store.listMessages(f.channel.id, { viewerId: "human:owner" }).length).toBe(0);
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
-	it("refuses human:local, human:jamess, an officer-shaped human id and no actor at all", () => {
+	it("refuses human:local, human:ownerr, an officer-shaped human id and no actor at all", () => {
 		const f = lockedFixture();
-		for (const who of ["human:local", "human:jamess", "human:officer-8eo", undefined]) {
-			const reply = f.frame(who, f.signedPost(f.james, who ?? "human:local", "claim"));
+		for (const who of ["human:local", "human:ownerr", "human:officer-8eo", undefined]) {
+			const reply = f.frame(who, f.signedPost(f.owner, who ?? "human:local", "claim"));
 			expect(reply.type).toBe("table:error");
 			expect(reply.code).toBe("TABLE_AUTH");
 		}
-		expect(f.store.listMessages(f.channel.id, { viewerId: "human:james" }).length).toBe(0);
+		expect(f.store.listMessages(f.channel.id, { viewerId: "human:owner" }).length).toBe(0);
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("refuses human:game outside the gate's GAME path, even though the frame is signed", () => {
 		const f = lockedFixture();
-		const reply = f.frame("human:game", f.signedPost(f.james, "human:game", "activity"));
+		const reply = f.frame("human:game", f.signedPost(f.owner, "human:game", "activity"));
 		expect(reply.code).toBe("TABLE_AUTH");
 		expect(f.store.postMessage({ channelId: f.channel.id, authorId: "human:game", content: "gate activity", gateActor: true }).authorId).toBe("human:game");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
@@ -384,31 +385,31 @@ describe("1a - the store's lock on the live message:post path", () => {
 
 	it("a handle bound to one key cannot be claimed with another", () => {
 		const f = lockedFixture();
-		// Artale's valid key and signature, but claiming James's handle.
-		const asJamesWithArtale = f.frame("human:james", f.signedPost(f.artale, "human:james", "i am james"));
-		expect(asJamesWithArtale.code).toBe("TABLE_AUTH");
+		// The second person's valid key and signature, but claiming the owner's handle.
+		const asOwnerWithSecond = f.frame("human:owner", f.signedPost(f.second, "human:owner", "i am owner"));
+		expect(asOwnerWithSecond.code).toBe("TABLE_AUTH");
 		// A valid signature from a key nobody enrolled.
-		const stranger = makeDevice("human:james", "dev-stranger");
-		expect(f.frame("human:james", f.signedPost(stranger, "human:james", "unenrolled")).code).toBe("TABLE_AUTH");
-		// Same deviceId as James's, signed by a different key.
-		const forged = makeDevice("human:james", "dev-james");
-		expect(f.frame("human:james", f.signedPost(forged, "human:james", "forged")).code).toBe("TABLE_AUTH");
+		const stranger = makeDevice("human:owner", "dev-stranger");
+		expect(f.frame("human:owner", f.signedPost(stranger, "human:owner", "unenrolled")).code).toBe("TABLE_AUTH");
+		// Same deviceId as the owner's, signed by a different key.
+		const forged = makeDevice("human:owner", "dev-owner");
+		expect(f.frame("human:owner", f.signedPost(forged, "human:owner", "forged")).code).toBe("TABLE_AUTH");
 		// Each key still works for its own handle.
-		expect(f.frame("human:artale", f.signedPost(f.artale, "human:artale", "artale here")).type).toBe("message:posted");
+		expect(f.frame("human:second", f.signedPost(f.second, "human:second", "second here")).type).toBe("message:posted");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("an altered row does not verify under the original signature", () => {
 		const f = lockedFixture();
-		const p = f.signedPost(f.james, "human:james", "original words");
-		expect(f.frame("human:james", { ...p, content: "different words" }).code).toBe("TABLE_AUTH");
-		expect(f.frame("human:james", { ...p, createdAt: CLOCK + 1 }).code).toBe("TABLE_AUTH");
+		const p = f.signedPost(f.owner, "human:owner", "original words");
+		expect(f.frame("human:owner", { ...p, content: "different words" }).code).toBe("TABLE_AUTH");
+		expect(f.frame("human:owner", { ...p, createdAt: CLOCK + 1 }).code).toBe("TABLE_AUTH");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("refuses a DER-encoded signature on the live path", () => {
 		const f = lockedFixture();
-		const p = f.signedPost(f.james, "human:james", "der please");
+		const p = f.signedPost(f.owner, "human:owner", "der please");
 		// Re-encode r||s as DER.
 		const raw = Buffer.from(p.sig, "base64");
 		const enc = (b: Buffer) => {
@@ -420,16 +421,16 @@ describe("1a - the store's lock on the live message:post path", () => {
 		};
 		const body = Buffer.concat([enc(raw.subarray(0, 32)), enc(raw.subarray(32))]);
 		const der = Buffer.concat([Buffer.from([0x30, body.length]), body]).toString("base64");
-		expect(f.frame("human:james", { ...p, sig: der }).code).toBe("TABLE_AUTH");
-		expect(f.frame("human:james", p).type).toBe("message:posted");
+		expect(f.frame("human:owner", { ...p, sig: der }).code).toBe("TABLE_AUTH");
+		expect(f.frame("human:owner", p).type).toBe("message:posted");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("replay: the same signed row re-posted is refused, and its high-S twin is not a new row", () => {
 		const f = lockedFixture();
-		const p = f.signedPost(f.james, "human:james", "say it once");
-		expect(f.frame("human:james", p).type).toBe("message:posted");
-		const again = f.frame("human:james", p);
+		const p = f.signedPost(f.owner, "human:owner", "say it once");
+		expect(f.frame("human:owner", p).type).toBe("message:posted");
+		const again = f.frame("human:owner", p);
 		expect(again.type).toBe("table:error");
 		expect(again.code).toBe("TABLE_CONFLICT");
 		// The twin: (r, n-s) is a different byte string that verifies over the same row.
@@ -438,47 +439,47 @@ describe("1a - the store's lock on the live message:post path", () => {
 		const twinS = Buffer.from((N_P256 - s).toString(16).padStart(64, "0"), "hex");
 		const twin = Buffer.concat([raw.subarray(0, 32), twinS]).toString("base64");
 		expect(twin).not.toBe(p.sig);
-		const spki = f.james.record.publicKey;
-		const bytes = rowSigningBytes({ storeName: STORE_NAME, deviceId: "dev-james", channelId: f.channel.id, authorId: "human:james", content: "say it once", createdAt: CLOCK });
+		const spki = f.owner.record.publicKey;
+		const bytes = rowSigningBytes({ storeName: STORE_NAME, deviceId: "dev-owner", channelId: f.channel.id, authorId: "human:owner", content: "say it once", createdAt: CLOCK });
 		expect(verifyP256Raw(spki, bytes, twin)).toBe(true);
-		const twinReply = f.frame("human:james", { ...p, sig: twin });
+		const twinReply = f.frame("human:owner", { ...p, sig: twin });
 		expect(twinReply.code).toBe("TABLE_CONFLICT");
-		expect(f.store.listMessages(f.channel.id, { viewerId: "human:james" }).length).toBe(1);
+		expect(f.store.listMessages(f.channel.id, { viewerId: "human:owner" }).length).toBe(1);
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("refuses createdAt outside 60 s of the store's clock", () => {
 		const f = lockedFixture();
-		expect(f.frame("human:james", f.signedPost(f.james, "human:james", "late", CLOCK - 61_000)).code).toBe("TABLE_AUTH");
-		expect(f.frame("human:james", f.signedPost(f.james, "human:james", "early", CLOCK + 61_000)).code).toBe("TABLE_AUTH");
-		expect(f.frame("human:james", f.signedPost(f.james, "human:james", "edge", CLOCK - 60_000)).type).toBe("message:posted");
+		expect(f.frame("human:owner", f.signedPost(f.owner, "human:owner", "late", CLOCK - 61_000)).code).toBe("TABLE_AUTH");
+		expect(f.frame("human:owner", f.signedPost(f.owner, "human:owner", "early", CLOCK + 61_000)).code).toBe("TABLE_AUTH");
+		expect(f.frame("human:owner", f.signedPost(f.owner, "human:owner", "edge", CLOCK - 60_000)).type).toBe("message:posted");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("device classes fail closed: browser is read-only, file only for human:desk, and a revoke is live", () => {
 		const f = lockedFixture();
-		const browser = makeDevice("human:james", "dev-browser", "browser");
-		const file = makeDevice("human:james", "dev-file", "file");
+		const browser = makeDevice("human:owner", "dev-browser", "browser");
+		const file = makeDevice("human:owner", "dev-file", "file");
 		f.devices.push(browser.record, file.record);
-		expect(f.frame("human:james", f.signedPost(browser, "human:james", "from browser")).code).toBe("TABLE_AUTH");
-		expect(f.frame("human:james", f.signedPost(file, "human:james", "from file")).code).toBe("TABLE_AUTH");
-		f.devices.splice(f.devices.indexOf(f.james.record), 1);
-		expect(f.frame("human:james", f.signedPost(f.james, "human:james", "revoked")).code).toBe("TABLE_AUTH");
+		expect(f.frame("human:owner", f.signedPost(browser, "human:owner", "from browser")).code).toBe("TABLE_AUTH");
+		expect(f.frame("human:owner", f.signedPost(file, "human:owner", "from file")).code).toBe("TABLE_AUTH");
+		f.devices.splice(f.devices.indexOf(f.owner.record), 1);
+		expect(f.frame("human:owner", f.signedPost(f.owner, "human:owner", "revoked")).code).toBe("TABLE_AUTH");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("never creates a person key: the key dir stays empty through a signed post, and bind with mintKey=false mints nothing", () => {
 		const f = lockedFixture();
-		f.frame("human:james", f.signedPost(f.james, "human:james", "no key minted"));
+		f.frame("human:owner", f.signedPost(f.owner, "human:owner", "no key minted"));
 		const s: { participantId?: string } = {};
-		expect(bindParticipant(s, "human:james", f.keyDir, false).ok).toBe(true);
+		expect(bindParticipant(s, "human:owner", f.keyDir, false).ok).toBe(true);
 		expect(fs.existsSync(f.keyDir.root) ? fs.readdirSync(f.keyDir.root).length : 0).toBe(0);
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("officer (non-human) ids are not touched by the lock", () => {
 		const f = lockedFixture();
-		f.store.addMember({ channelId: f.channel.id, participantId: "agent:8to", role: "bot", addedBy: "human:james" });
+		f.store.addMember({ channelId: f.channel.id, participantId: "agent:8to", role: "bot", addedBy: "human:owner" });
 		expect(f.store.postMessage({ channelId: f.channel.id, authorId: "agent:8to", content: "officer post" }).authorId).toBe("agent:8to");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
@@ -507,18 +508,18 @@ describe("1a - today's behaviour is unchanged when no lock is configured", () =>
 });
 
 describe("1a - holes closed inside the locked store", () => {
-	it("forged edit: rewriting a signed row keeps James's signature over other words, so any human edit is refused", () => {
+	it("forged edit: rewriting a signed row keeps the owner's signature over other words, so any human edit is refused", () => {
 		const f = lockedFixture();
-		const p = f.signedPost(f.james, "human:james", "I approve the transfer");
-		const posted = f.frame("human:james", p).message as { id: string };
-		// The attack: a foothold binds human:james and rewrites the words under the real signature.
-		const state: TableRouteState = { subscribedChannels: new Set(), participantId: "human:james", remoteAddress: "127.0.0.1" };
+		const p = f.signedPost(f.owner, "human:owner", "I approve the transfer");
+		const posted = f.frame("human:owner", p).message as { id: string };
+		// The attack: a foothold binds human:owner and rewrites the words under the real signature.
+		const state: TableRouteState = { subscribedChannels: new Set(), participantId: "human:owner", remoteAddress: "127.0.0.1" };
 		const { deps, sent } = makeDeps(f.store, state);
 		handleTableFrame(deps, { type: "message:edit", id: 9, messageId: posted.id, content: "I approve the transfer to the attacker" });
 		expect(sent[0].type).toBe("table:error");
 		expect(sent[0].code).toBe("TABLE_AUTH");
-		expect(() => f.store.editMessage({ messageId: posted.id, editorId: "human:james", content: "forged" })).toThrow(/post again/);
-		const row = f.store.listMessages(f.channel.id, { viewerId: "human:james" })[0];
+		expect(() => f.store.editMessage({ messageId: posted.id, editorId: "human:owner", content: "forged" })).toThrow(/post again/);
+		const row = f.store.listMessages(f.channel.id, { viewerId: "human:owner" })[0];
 		expect(row.content).toBe("I approve the transfer");
 		expect(row.editedAt).toBeUndefined();
 		fs.rmSync(f.tmp, { recursive: true, force: true });
@@ -526,13 +527,13 @@ describe("1a - holes closed inside the locked store", () => {
 
 	it("delete and attach-audio by a human are refused under the lock, and the row survives", () => {
 		const f = lockedFixture();
-		const posted = f.frame("human:james", f.signedPost(f.james, "human:james", "keep me")).message as { id: string };
-		expect(() => f.store.deleteMessage({ messageId: posted.id, deleterId: "human:james" })).toThrow(/post again/);
+		const posted = f.frame("human:owner", f.signedPost(f.owner, "human:owner", "keep me")).message as { id: string };
+		expect(() => f.store.deleteMessage({ messageId: posted.id, deleterId: "human:owner" })).toThrow(/post again/);
 		expect(() => f.store.deleteMessage({ messageId: posted.id, deleterId: "human:local" })).toThrow(/post again/);
 		expect(() =>
-			f.store.attachAudio({ messageId: posted.id, actorId: "human:james", audioUrl: "/table/audio/x/y.wav", audioDurationMs: 10 }),
+			f.store.attachAudio({ messageId: posted.id, actorId: "human:owner", audioUrl: "/table/audio/x/y.wav", audioDurationMs: 10 }),
 		).toThrow(/post again/);
-		const row = f.store.listMessages(f.channel.id, { viewerId: "human:james" })[0];
+		const row = f.store.listMessages(f.channel.id, { viewerId: "human:owner" })[0];
 		expect(row.deletedAt).toBeUndefined();
 		expect(row.audioUrl).toBeUndefined();
 		fs.rmSync(f.tmp, { recursive: true, force: true });
@@ -540,26 +541,26 @@ describe("1a - holes closed inside the locked store", () => {
 
 	it("audio fields on a person's post are refused, signed or not", () => {
 		const f = lockedFixture();
-		const p = f.signedPost(f.james, "human:james", "words with a voice attached");
-		const r = f.frame("human:james", { ...p, audioUrl: "/table/audio/msg_abc/x.wav", audioDurationMs: 1200 });
+		const p = f.signedPost(f.owner, "human:owner", "words with a voice attached");
+		const r = f.frame("human:owner", { ...p, audioUrl: "/table/audio/msg_abc/x.wav", audioDurationMs: 1200 });
 		expect(r.code).toBe("TABLE_AUTH");
 		expect(() =>
-			f.store.postMessage({ channelId: f.channel.id, authorId: "human:james", ...p, audioDurationMs: 5 }),
+			f.store.postMessage({ channelId: f.channel.id, authorId: "human:owner", ...p, audioDurationMs: 5 }),
 		).toThrow(/audio/);
-		expect(f.store.listMessages(f.channel.id, { viewerId: "human:james" }).length).toBe(0);
-		expect(f.frame("human:james", p).type).toBe("message:posted");
+		expect(f.store.listMessages(f.channel.id, { viewerId: "human:owner" }).length).toBe(0);
+		expect(f.frame("human:owner", p).type).toBe("message:posted");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 
 	it("text that is not well-formed is refused: two lone surrogates would otherwise share one signature", () => {
 		const f = lockedFixture();
 		expect(Buffer.from("\uD800", "utf8").equals(Buffer.from("\uDBFF", "utf8"))).toBe(true);
-		const base = { storeName: STORE_NAME, deviceId: "dev-james", channelId: f.channel.id, authorId: "human:james", createdAt: CLOCK };
+		const base = { storeName: STORE_NAME, deviceId: "dev-owner", channelId: f.channel.id, authorId: "human:owner", createdAt: CLOCK };
 		expect(() => rowSigningBytes({ ...base, content: "\uD800" })).toThrow(/well-formed/);
 		expect(() => rowSigningBytes({ ...base, content: "ok", replyTo: "\uDBFF" })).toThrow(/well-formed/);
 		expect(rowSigningBytes({ ...base, content: "paired \u{1F600}" }).length).toBeGreaterThan(0);
 		// On the live path a signer cannot even produce bytes for it, and a hand-made signature does not verify.
-		expect(f.frame("human:james", { content: "\uD800", sig: VECTORS.validSigRaw, createdAt: CLOCK, deviceId: "dev-james" }).code).toBe("TABLE_VALIDATION");
+		expect(f.frame("human:owner", { content: "\uD800", sig: VECTORS.validSigRaw, createdAt: CLOCK, deviceId: "dev-owner" }).code).toBe("TABLE_VALIDATION");
 		fs.rmSync(f.tmp, { recursive: true, force: true });
 	});
 });

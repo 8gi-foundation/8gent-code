@@ -38,11 +38,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { AgentPool } from "/Users/jamesspalding/8gent-code/packages/daemon/agent-pool.ts";
-import { createClient } from "/Users/jamesspalding/8gent-code/packages/eight/clients/index.ts";
-import { LOCAL_PROVIDERS } from "/Users/jamesspalding/8gent-code/packages/eight/registry.ts";
-import type { Message as LLMMessage } from "/Users/jamesspalding/8gent-code/packages/eight/types.ts";
-import { Ledger } from "/Users/jamesspalding/8gent-code/packages/goal/ledger.ts";
+import { AgentPool } from "../packages/daemon/agent-pool.ts";
+import { createClient } from "../packages/eight/clients/index.ts";
+import { LOCAL_PROVIDERS } from "../packages/eight/registry.ts";
+import type { Message as LLMMessage } from "../packages/eight/types.ts";
+import { Ledger } from "../packages/goal/ledger.ts";
 import {
 	OFFICERS,
 	type Officer,
@@ -53,12 +53,12 @@ import {
 	scanMentions,
 	signMessage,
 	verifyMessage,
-} from "/Users/jamesspalding/8gent-code/packages/table/index.ts";
+} from "../packages/table/index.ts";
 import {
 	DOMAIN_OFFICER,
 	NIGHT_TASKS,
 	type NightTask,
-} from "/Users/jamesspalding/8gent-code/scripts/night-tasks.ts";
+} from "./night-tasks.ts";
 
 // ── Persistent home (NOT a temp dir) so the corpus accrues across nights ────
 const NIGHT_HOME = path.join(os.homedir(), ".8gent", "table-night");

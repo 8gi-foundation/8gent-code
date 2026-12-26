@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "yaml";
 import {
 	bumpFromMarkers,
 	nextVersion,
@@ -319,16 +320,17 @@ describe("(c) no workflow pushes to main", () => {
 		);
 		expect(offenders).toEqual([]);
 	});
-	test("the two workflows that pushed to main are gone, replaced by release-pr.yml", () => {
+	test("the two workflows that pushed to main are gone, and nothing tags or publishes on a push to main", () => {
 		expect(existsSync(join(WORKFLOWS, "auto-release.yml"))).toBe(false);
 		expect(existsSync(join(WORKFLOWS, "version-bump-on-main.yml"))).toBe(false);
-		const wf = readFileSync(join(WORKFLOWS, "release-pr.yml"), "utf8");
-		expect(wf).toContain("release/next");
-		expect(wf).toContain("gh pr create");
-		expect(wf).toContain("scripts/release-version.ts next");
-		expect(wf).toContain("scripts/changelog-release.ts");
+		expect(existsSync(join(WORKFLOWS, "release-pr.yml"))).toBe(false);
+		const onPush = files.filter((f) => {
+			const on = parse(readFileSync(join(WORKFLOWS, f), "utf8")).on;
+			return on === "push" || (on && typeof on === "object" && "push" in on);
+		});
+		expect(onPush).toEqual([]);
 	});
-	test("the publish workflows can be started by the tag job (a GITHUB_TOKEN tag push does not trigger them)", () => {
+	test("the publish workflows can be started by hand", () => {
 		for (const f of ["release.yml", "release-binaries.yml"]) {
 			expect(readFileSync(join(WORKFLOWS, f), "utf8")).toMatch(/^\s*workflow_dispatch:/m);
 		}

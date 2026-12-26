@@ -1,7 +1,7 @@
 # Hetzner deployment: daemon + two Telegram bridges
 
 Runs the Eight daemon and two Telegram bridges (`[REDACTED-BOT]` and
-`@eightgentcodebot`) on the Hetzner cax21 box at `[REDACTED-IP]`. Each bridge
+`@example_bot`) on the Hetzner cax21 box at `[REDACTED-IP]`. Each bridge
 opens its own daemon session over `ws://daemon:18789`; sessions are isolated
 so the two bots don't collide.
 
@@ -13,7 +13,7 @@ so the two bots don't collide.
 /etc/8gent/bots.env                      # both bot tokens + chat IDs (mode 600)
 /var/lib/8gent/                          # docker volume / data dir
   memory.db
-  telegram-sessions-aijames.json
+  telegram-sessions-primary.json
   telegram-sessions-eightgent.json
 ```
 
@@ -24,8 +24,8 @@ The bridge picks credentials by `BOT_NAME`. This matches the
 
 | `BOT_NAME` | Token var | Chat var | Telegram bot |
 |------------|-----------|----------|--------------|
-| `aijames` (default) | `TELEGRAM_BOT_TOKEN` | `TELEGRAM_CHAT_ID` | `[REDACTED-BOT]` |
-| `eightgent` | `EIGHT_BOT_TOKEN` | `EIGHT_CHAT_ID` | `@eightgentcodebot` |
+| `primary` (default) | `TELEGRAM_BOT_TOKEN` | `TELEGRAM_CHAT_ID` | `[REDACTED-BOT]` |
+| `eightgent` | `EIGHT_BOT_TOKEN` | `EIGHT_CHAT_ID` | `@example_bot` |
 
 A single `bots.env` holds both pairs. Each compose service / systemd unit
 sets `BOT_NAME` to pick its own.
@@ -89,7 +89,7 @@ After `up`, both bots should respond to a ping in their own chat.
 ssh root@[REDACTED-IP] 'curl -fsS http://127.0.0.1:18789/health'
 
 # Bridge logs:
-ssh root@[REDACTED-IP] 'docker logs --tail=50 eight-bridge-aijames'
+ssh root@[REDACTED-IP] 'docker logs --tail=50 eight-bridge-primary'
 ssh root@[REDACTED-IP] 'docker logs --tail=50 eight-bridge-eightgent'
 ```
 
@@ -106,7 +106,7 @@ use the files in `systemd/`:
 cp infra/hetzner/systemd/*.service /etc/systemd/system/
 mkdir -p /var/log/8gent
 systemctl daemon-reload
-systemctl enable --now eight-daemon eight-bridge-aijames eight-bridge-eightgent
+systemctl enable --now eight-daemon eight-bridge-primary eight-bridge-eightgent
 ```
 
 Bun must be installed on the box at `/usr/local/bin/bun` for the units to
@@ -126,7 +126,7 @@ launch.
 
 ## Out of scope (intentional)
 
-- Per-bot system prompts. The governance webhook has `SYSTEM_AIJAMES` and
+- Per-bot system prompts. The governance webhook has `SYSTEM_PRIMARY` and
   `SYSTEM_EIGHT`; the daemon-bridge path currently shares one persona via
   `EIGHT_VESSEL_CONTEXT`. Adding per-bot persona injection is a follow-up.
 - Caddy / reverse proxy. The daemon is bound to `127.0.0.1:18789` — exposing

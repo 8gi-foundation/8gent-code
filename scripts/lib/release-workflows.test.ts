@@ -75,10 +75,8 @@ describe("all release workflows", () => {
 	}
 
 	// Not every workflow yet: 15 of the 20 do not set persist-credentials: false,
-	// so widening this would fail rather than enforce. The two the old loop
-	// excluded - release-pr.yml (1 of 4 set) and release-install-smoke.yml (0 of
-	// 4) - are two of those 15; their exclusion was an accommodation, not a
-	// policy. These two comply. Add to this list as others are fixed; do not
+	// so widening this would fail rather than enforce. release-install-smoke.yml
+	// (0 of 4) is one of those 15; its exclusion was an accommodation, not a policy. These two comply. Add to this list as others are fixed; do not
 	// delete the assertion to make room for a file.
 	for (const f of ["release.yml", "release-binaries.yml"]) {
 		const wf = load(f);

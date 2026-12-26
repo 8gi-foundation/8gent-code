@@ -53,7 +53,7 @@ const DEFAULT_INSTALL = join(HOME, ".8gent", "bin", "8gent-ax-bridge");
 // path on every platform. This bridge only ever runs on macOS, where both
 // forms agree, so the old line was harmless here - but it was an exception in
 // tests/windows/no-url-pathname.test.ts, and one exception fewer is better
-// than one more. Same fix as artale/self-compact-pi-agent#1, open since
+// than one more. Same fix as example-owner/self-compact-pi-agent#1, open since
 // 2026-09-24.
 function devBuildPath(): string {
 	const here = dirname(fileURLToPath(import.meta.url));

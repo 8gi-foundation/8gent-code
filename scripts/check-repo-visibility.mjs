@@ -18,6 +18,20 @@
  * for instance - and those are not the estate's leak: they are third-party
  * code that somebody fetched. The check names the ones it holds to the estate
  * and counts the others, so the exclusion is stated rather than silent.
+ *
+ * ## What the check has to be told
+ *
+ * Whose repositories they are, which account reads the local instance and
+ * where the system of record answers belong to the machine, not to this
+ * repository. They come from `~/.8gent/estate.json` (or the folder in
+ * EIGHT_DATA_DIR):
+ *
+ *   { "owners": ["..."], "forgeUser": "...", "recordForge": "http://...:3000" }
+ *
+ * or from VISIBILITY_OWNERS (comma separated), VISIBILITY_USER and
+ * VISIBILITY_RECORD_FORGE, which win. Without them the check stops with
+ * exit 3 and says what is missing: it never passes on a list it was not given.
+ * Exit 2 stays "a forge did not answer", which the audit tolerates.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,21 +40,53 @@ import { join } from "node:path";
 export const EXIT_OK = 0;
 export const EXIT_PUBLIC = 1;
 export const EXIT_UNREADABLE = 2;
+export const EXIT_NOT_SET = 3;
 
 export const DEFAULT_FORGE = "https://git.8gi.org";
 const CREDENTIAL_FILE = ".git-credentials.8gi";
 
-/**
- * The organisations whose repositories the estate holds to be private.
- *
- * A repository owned by one of these is unreleased work: the code, the
- * governance record, the operations repo. A repository owned by anyone else
- * is somebody else's project, fetched.
- */
-export const ESTATE_OWNERS = ["artale", "8gi-foundation", "8gi-ops"];
+/** The machine's own settings for this check. */
+export function settingsPath(env = process.env) {
+	return join(env.EIGHT_DATA_DIR || join(env.HOME || homedir(), ".8gent"), "estate.json");
+}
 
 /**
- * The WSL path of a Windows path: `C:\Users\Artale` -> `/mnt/c/Users/Artale`.
+ * The owners the estate holds to be private, the account of the local
+ * instance and the address of the system of record, with a sentence for each
+ * one that is missing.
+ *
+ * A repository owned by one of the owners is unreleased work. A repository
+ * owned by anyone else is somebody else's project, fetched.
+ */
+export function readSettings(env = process.env) {
+	const path = settingsPath(env);
+	const missing = [];
+	let file = {};
+	if (existsSync(path)) {
+		try {
+			file = JSON.parse(readFileSync(path, "utf8")) ?? {};
+		} catch (error) {
+			missing.push(`${path} cannot be read: ${error.message}`);
+		}
+	}
+	const text = (value) => (typeof value === "string" ? value.trim() : "");
+	const listed = env.VISIBILITY_OWNERS?.split(",") ?? file.owners;
+	const owners = (Array.isArray(listed) ? listed : []).map(text).filter(Boolean);
+	const user = text(env.VISIBILITY_USER) || text(file.forgeUser);
+	const recordForge = text(env.VISIBILITY_RECORD_FORGE) || text(file.recordForge);
+	const say = (what, key, name) => `${what}: set "${key}" in ${path}, or ${name}`;
+	if (!owners.length)
+		missing.push(say("whose repositories must be private", "owners", "VISIBILITY_OWNERS"));
+	if (!user) missing.push(say("the local instance's account", "forgeUser", "VISIBILITY_USER"));
+	if (!recordForge)
+		missing.push(
+			say("the address of the system of record", "recordForge", "VISIBILITY_RECORD_FORGE"),
+		);
+	return { owners, user, recordForge, missing };
+}
+
+/**
+ * The WSL path of a Windows path: `C:\Users\user` -> `/mnt/c/Users/user`.
  *
  * The forge credential is a Windows-side file, and this runs under WSL, where
  * the Windows home is not `$HOME` and `path.join` does not translate it.
@@ -107,7 +153,7 @@ export function readToken(home = homedir(), env = process.env, host = "") {
 }
 
 /** The local instance's admin password, held in its own mode-600 file. */
-export function readLocalPassword(path = "/home/artale/.forgejo-admin-password") {
+export function readLocalPassword(path = join(homedir(), ".forgejo-admin-password")) {
 	if (!existsSync(path)) return "";
 	try {
 		return readFileSync(path, "utf8").trim();
@@ -125,31 +171,32 @@ export function readLocalPassword(path = "/home/artale/.forgejo-admin-password")
  * - **the local instance** - a scratch mirror of the estate's forge taken on
  *   4 October, which carries about fifty repositories the estate's own forge
  *   does not have. This is the one that carried the public copy.
- * - **the estate's system of record** - the Mac, at 100.113.137.105, on a
+ * - **the estate's system of record** - the Mac, on a
  *   tailnet the estate's own boxes are not peers of. From those boxes it does
  *   not answer, and the check says so rather than calling it clean; from a
  *   machine on the Mac's tailnet it is the forge that matters most, and the
  *   check reads it there.
  */
-export function defaultForges(env = process.env) {
+export function defaultForges(settings, env = process.env) {
+	const { owners, user, recordForge } = settings;
 	return [
 		{
 			name: "git.8gi.org",
 			url: env.VISIBILITY_FORGE ?? DEFAULT_FORGE,
 			credential: { kind: "token", value: readToken(homedir(), env, "git.8gi.org") },
-			owners: ESTATE_OWNERS,
+			owners,
 		},
 		{
 			name: "the local instance",
 			url: env.VISIBILITY_LOCAL_FORGE ?? "http://localhost:3000",
-			credential: { kind: "basic", value: readLocalPassword() },
-			owners: ESTATE_OWNERS,
+			credential: { kind: "basic", user, value: readLocalPassword() },
+			owners,
 		},
 		{
 			name: "the estate's system of record",
-			url: env.VISIBILITY_RECORD_FORGE ?? "http://100.113.137.105:3000",
-			credential: { kind: "token", value: readToken(homedir(), env, "100.113.137.105") },
-			owners: ESTATE_OWNERS,
+			url: recordForge,
+			credential: { kind: "token", value: readToken(homedir(), env, recordForge) },
+			owners,
 		},
 	];
 }
@@ -167,7 +214,7 @@ export async function listRepos(
 ) {
 	const headers = {};
 	if (credential.kind === "basic" && credential.value) {
-		const encoded = Buffer.from(`artale:${credential.value}`).toString("base64");
+		const encoded = Buffer.from(`${credential.user}:${credential.value}`).toString("base64");
 		headers.Authorization = `Basic ${encoded}`;
 	} else if (credential.value) {
 		headers.Authorization = `token ${credential.value}`;
@@ -204,24 +251,16 @@ export function publicRepos(repos) {
  * fetched; it is not the estate's leak and the check does not hold it to the
  * estate's rule. It is counted, so the exclusion is visible.
  */
-export function estateRepos(repos, owners = ESTATE_OWNERS) {
-	const estate = repos.filter((r) => owners.includes(r.owner?.login));
+export function estateRepos(repos, owners) {
+	// The forge takes a name in any case, so the comparison does too.
+	const held = new Set(owners.map((o) => o.toLowerCase()));
+	const estate = repos.filter((r) => held.has(r.owner?.login?.toLowerCase()));
 	const open = estate.filter((r) => r.private === false);
 	return { estate, open, others: repos.length - estate.length };
 }
 
-/** The check, for one forge. */
-export async function checkVisibility(forge = DEFAULT_FORGE, token = readToken()) {
-	const repos = await listRepos(forge, { kind: "token", value: token });
-	if (repos === null) {
-		return { error: `the forge at ${forge} could not be read`, public: [], total: 0 };
-	}
-	const { estate, open, others } = estateRepos(repos);
-	return { error: null, public: open, total: repos.length, estate: estate.length, others };
-}
-
 /** The check, for every forge. */
-export async function checkAll(forges = defaultForges()) {
+export async function checkAll(forges) {
 	const results = [];
 	for (const forge of forges) {
 		const repos = await listRepos(forge.url, forge.credential);
@@ -253,6 +292,14 @@ export async function checkAll(forges = defaultForges()) {
 
 async function main() {
 	const forgeIndex = process.argv.indexOf("--forge");
+	const settings = readSettings();
+	// One named forge needs the owners only.
+	const missing = forgeIndex >= 0 && settings.owners.length ? [] : settings.missing;
+	if (missing.length) {
+		console.error("[repo-visibility] NOT CHECKED: this machine has not said what to check");
+		for (const line of missing) console.error(`[repo-visibility]   ${line}`);
+		return EXIT_NOT_SET;
+	}
 	const forges =
 		forgeIndex >= 0
 			? [
@@ -260,10 +307,10 @@ async function main() {
 						name: "the named forge",
 						url: process.argv[forgeIndex + 1],
 						credential: { kind: "token", value: readToken() },
-						owners: ESTATE_OWNERS,
+						owners: settings.owners,
 					},
 				]
-			: defaultForges();
+			: defaultForges(settings);
 	const results = await checkAll(forges);
 	let unreadable = 0;
 	let open = 0;
@@ -291,6 +338,15 @@ async function main() {
 				`Make them private: PATCH /api/v1/repos/<owner>/<repo> {"private": true}`,
 		);
 		return EXIT_PUBLIC;
+	}
+	// Forges that answered and hold nothing of these owners: the names are wrong, or the
+	// credential sees nothing. Either way nothing was checked.
+	const read = results.filter((r) => !r.error);
+	if (read.length && read.every((r) => r.estate === 0)) {
+		console.error(
+			`[repo-visibility] NOT CHECKED: no repository of the owners set for this machine was found. Check "owners" in ${settingsPath()} and the forge credential`,
+		);
+		return EXIT_NOT_SET;
 	}
 	if (unreadable) {
 		return EXIT_UNREADABLE;

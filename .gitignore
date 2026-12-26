@@ -145,3 +145,4 @@ benchmarks/autoresearch/failure-ledger.jsonl
 # The corpus of long histories is the seat's own session transcripts.
 # It is measured on this box and never committed.
 records/conversations.jsonl
+records/teacher-run.jsonl

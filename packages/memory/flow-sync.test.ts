@@ -142,7 +142,7 @@ describe("fromBrainEntity", () => {
 	});
 
 	it("rejects a foreign (non-kernel) brain node", () => {
-		const foreign = { label: "Charles", kind: "person", detail: "", props: {} };
+		const foreign = { label: "Someone", kind: "person", detail: "", props: {} };
 		expect(fromBrainEntity(foreign)).toBeNull();
 	});
 });

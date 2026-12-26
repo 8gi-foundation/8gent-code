@@ -22,19 +22,19 @@
 set -u
 
 DATA_DIR="${EIGHT_DATA_DIR:-$HOME/.8gent}"
-BUN143="${BUN143:-/home/artale/bun143/bin/bun}"
+BUN143="${BUN143:-$HOME/bun143/bin/bun}"
 RUNNER_DIRS=(
-	/home/artale/runner-ship
-	/home/artale/runner-artale
-	/home/artale/runner-mirror
-	/home/artale/forgejo/runner
+	"$HOME/runner-ship"
+	"$HOME/runner-personal"
+	"$HOME/runner-mirror"
+	"$HOME/forgejo/runner"
 )
 # The config that belongs to each runner directory, from ci/runner/configs.
 # The config decides what a job can reach, so it is in the repo and installed
 # from there; the registration secret is not.
 RUNNER_CONFIGS=(
 	runner-ship.yml
-	runner-artale.yml
+	runner-personal.yml
 	runner-mirror.yml
 	forgejo-runner.yml
 )
@@ -67,7 +67,7 @@ install_runner_configs() {
 	# container at all. That config used to exist only on this machine, so it
 	# was neither reviewed nor restorable: a rebuilt box could come back with a
 	# different boundary and nothing would say so.
-	local repo=/home/artale/wide
+	local repo="$HOME/wide"
 	local i dir cfg
 	for i in "${!RUNNER_DIRS[@]}"; do
 		dir="${RUNNER_DIRS[$i]}"
@@ -99,7 +99,7 @@ ensure_ci_image() {
 		return 0
 	fi
 	say "ci image: $CI_IMAGE missing, building it from ci/runner/Dockerfile"
-	if (cd /home/artale/wide && timeout 1800 /usr/bin/docker build -t "$CI_IMAGE" -f ci/runner/Dockerfile . >/tmp/ci-image-build.log 2>&1); then
+	if (cd "$HOME/wide" && timeout 1800 /usr/bin/docker build -t "$CI_IMAGE" -f ci/runner/Dockerfile . >/tmp/ci-image-build.log 2>&1); then
 		say "ci image: built"
 	else
 		say "ci image: BUILD FAILED (see /tmp/ci-image-build.log)"
@@ -154,7 +154,7 @@ register_controls() {
 		say "controls: the daemon is already running, leaving the job file alone"
 		return 0
 	fi
-	(cd /home/artale/wide && node scripts/register-control-crons.mjs >/dev/null 2>&1)
+	(cd "$HOME/wide" && node scripts/register-control-crons.mjs >/dev/null 2>&1)
 	case $? in
 		0) say "controls: registered" ;;
 		6) say "controls: a daemon is running, leaving the job file alone" ;;
@@ -188,7 +188,7 @@ start_daemon() {
 	# The daemon is started by the absolute path above, so the daemon itself
 	# runs the right bun. But its PATH is inherited, and on this box that
 	# inherited PATH resolves `bun` to the WINDOWS npm shim
-	# (/mnt/c/Users/Artale/AppData/Roaming/npm/bun). Every control runs inside
+	# (/mnt/c/Users/<you>/AppData/Roaming/npm/bun). Every control runs inside
 	# `run-control.sh`, which binds the bun it finds on PATH into the sandbox
 	# and sets PATH=/bun:... inside it - so the sandbox got the Windows shim,
 	# and every sandboxed control exited 127 with "bun: not found".
@@ -202,7 +202,7 @@ start_daemon() {
 	local bun_dir
 	bun_dir=$(dirname "$BUN143")
 	tmux new-session -d -s 8gent-daemon \
-		"cd /home/artale/wide && export PATH=$bun_dir:\$PATH && exec $BUN143 --config=bin/bunfig.empty.toml run packages/daemon/scripts/start-local.ts >> $DATA_DIR/daemon.out 2>&1"
+		"cd $HOME/wide && export PATH=$bun_dir:\$PATH && exec $BUN143 --config=bin/bunfig.empty.toml run packages/daemon/scripts/start-local.ts >> $DATA_DIR/daemon.out 2>&1"
 	# Starting is not the same as running. A start that reports success and
 	# leaves nothing running is a start that reports something it did not
 	# measure, so the check is the point, not the politeness.
@@ -301,7 +301,7 @@ report() {
 	say "runner configs (repo vs machine):"
 	local i
 	for i in "${!RUNNER_DIRS[@]}"; do
-		local dir="${RUNNER_DIRS[$i]}" cfg="/home/artale/wide/ci/runner/configs/${RUNNER_CONFIGS[$i]}"
+		local dir="${RUNNER_DIRS[$i]}" cfg="$HOME/wide/ci/runner/configs/${RUNNER_CONFIGS[$i]}"
 		if [ ! -d "$dir" ]; then
 			# A runner that is not there is not a runner that matches. The
 			# arrays above are the truth about which runners this host has,

@@ -1,4 +1,4 @@
-# artale's own repositories: ubuntu-latest jobs on the artale/* repos.
+# example-owner's own repositories: ubuntu-latest jobs on the example-owner/* repos.
 #
 # Same boundary as the ship runner - the same locally built image, the same
 # container options. The only difference is the log level, which is debug here

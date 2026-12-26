@@ -110,7 +110,7 @@ export function canonicalMessage(input: {
 }
 
 // ── Slice 1a: the person lock (OFF unless TableStoreOptions.personLock is set) ──
-// Spec: ~/.8gent/officers/8TO/specs/2026-11-10-table-shared-on-hetzner.md section 2.
+// For a store that several people share: each post by a person carries a signature from their device.
 // A store opened without personLock behaves exactly as before.
 
 export type DeviceClass = "enclave" | "tpm" | "browser" | "file";
@@ -125,8 +125,10 @@ export interface DeviceRecord {
 }
 
 export interface PersonLock {
-	/** Name of this store inside the signed bytes ("8gi-forge" on the box). */
+	/** Name of this store inside the signed bytes (for example "team-table"). */
 	storeName: string;
+	/** The only `human:` ids that may post, and only with a device signature. Empty: nobody. */
+	people: ReadonlySet<string>;
 	/** The approved device list. Read on every post so a revoke is live. */
 	devices: () => readonly DeviceRecord[];
 	/** Injected clock, ms. Default Date.now. */
@@ -135,8 +137,6 @@ export interface PersonLock {
 	skewMs?: number;
 }
 
-/** The only `human:` ids that may post, and only with a device signature. */
-export const PERSON_IDS: ReadonlySet<string> = new Set(["human:james", "human:artale", "human:desk"]);
 /** Accepted only when the caller is the gate's GAME actor (postMessage gateActor). */
 export const GATE_GAME_ID = "human:game";
 export const ROW_SIGNATURE_DOMAIN = "table-row/v1";
@@ -337,7 +337,7 @@ export class TableStore {
 			if (input.gateActor === true) return undefined;
 			throw new TableAuthError(`${GATE_GAME_ID} may post only as the gate's GAME actor`);
 		}
-		if (!PERSON_IDS.has(input.authorId)) {
+		if (!lock.people.has(input.authorId)) {
 			throw new TableAuthError(`${input.authorId} may not post to this store`);
 		}
 		// Audio rides outside the signed bytes, so a person's signed post may not carry any.

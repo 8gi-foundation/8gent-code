@@ -7,8 +7,8 @@
  *
  *   0  pass             the clone's remotes agree with the declaration
  *   2  violation        the clone can push somewhere the declaration does not name
- *   3  declaration-invalid   the declaration is missing, unparseable, or names
- *                             no canonical push target
+ *   3  declaration-invalid   the declaration is missing, unparseable, or still
+ *                             the repository's example
  *   4  nothing-declared the declaration lists no repositories at all
  *   5  no-clone         there is no git repository here to check
  *
@@ -16,9 +16,9 @@
  * ---------------
  * The same repository name lives on more than one forge, and one clone holds a
  * remote for each of them. Measured on 2026-11-27: the seat's lineage was
- * reachable at six different heads - `artale/8gent-code-ship` on the estate at
+ * reachable at six different heads - `example-owner/8gent-code-ship` on the estate at
  * 2ce16240, the same name on this box's development instance at d8f40712,
- * `artale/8gent-code` on the estate at d2d9897d, the same name on the
+ * `example-owner/8gent-code` on the estate at d2d9897d, the same name on the
  * development instance at 1cc566fb, and the GitHub mirror at 3d179b12 - and
  * the clone carried nine remotes, every one of them push-enabled, two of them
  * carrying a credential in the URL.
@@ -57,6 +57,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const EXIT_OK = 0;
@@ -69,6 +70,18 @@ export const EXIT_NO_CLONE = 5;
 export const DISABLED = "DISABLED";
 
 const DECLARATION = "config/git-topology.json";
+
+/**
+ * The machine's own declaration. The one in the repository is marked as an
+ * example, so the real hosts and accounts stay out of it; the check never
+ * passes on the example.
+ */
+function ownDeclaration(env) {
+	return (
+		env.GIT_TOPOLOGY_FILE ||
+		join(env.EIGHT_DATA_DIR || join(env.HOME || homedir(), ".8gent"), "git-topology.json")
+	);
+}
 
 /**
  * The push URL git would use for a remote: the explicit pushurl when there is
@@ -166,19 +179,27 @@ function git(args, cwd) {
 	return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
 
-function readDeclaration(root) {
-	const path = join(root, DECLARATION);
+function readDeclaration(root, env) {
+	const own = ownDeclaration(env);
+	// A file somebody named and that is not there is an error, not a reason to use another one.
+	const path = env.GIT_TOPOLOGY_FILE || existsSync(own) ? own : join(root, DECLARATION);
 	if (!existsSync(path)) {
-		return { error: `the declaration is missing: ${DECLARATION}` };
+		return { error: `the declaration is missing: ${path}` };
 	}
 	try {
-		return { declaration: JSON.parse(readFileSync(path, "utf8")) };
+		const declaration = JSON.parse(readFileSync(path, "utf8"));
+		if (declaration?.example === true) {
+			return {
+				error: `NOT CHECKED: ${path} is an example. Put this machine's own declaration in ${own}, without the "example" line`,
+			};
+		}
+		return { declaration };
 	} catch (error) {
 		return { error: `the declaration is not valid JSON: ${error.message}` };
 	}
 }
 
-export function main(argv = process.argv.slice(2), cwd = process.cwd()) {
+export function main(argv = process.argv.slice(2), cwd = process.cwd(), env = process.env) {
 	const asJson = argv.includes("--json");
 	let root;
 	try {
@@ -188,7 +209,7 @@ export function main(argv = process.argv.slice(2), cwd = process.cwd()) {
 		return EXIT_NO_CLONE;
 	}
 
-	const { declaration, error } = readDeclaration(root);
+	const { declaration, error } = readDeclaration(root, env);
 	if (error) {
 		process.stdout.write(`[git-topology] ${error}\n`);
 		return EXIT_DECLARATION_INVALID;

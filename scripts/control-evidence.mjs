@@ -31,7 +31,7 @@
  *     "ref":     "ship-controls",   <- what it was called
  *     "detached": false,            <- whether that name can move
  *     "at":      "2026-11-11T10:21:48.000Z",
- *     "cwd":     "/home/artale/wide"
+ *     "cwd":     "/home/user/wide"
  *   }
  *
  * The legacy empty sentinel is removed on the same pass, so there is exactly
