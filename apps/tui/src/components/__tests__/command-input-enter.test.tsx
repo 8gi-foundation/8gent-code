@@ -24,6 +24,7 @@ import { Writable } from "node:stream";
 import { type Instance, render } from "ink";
 import type React from "react";
 
+import { enterThenText } from "../buffered-text-input.js";
 import { CommandInput } from "../command-input.js";
 
 /**
@@ -217,6 +218,97 @@ describe("CommandInput Enter handling", () => {
 			() => {},
 		);
 		expect(calls.map((c) => c[0])).toEqual(["help"]);
+		expect(submitted).toEqual([]);
+	});
+});
+
+/** Keys that reach the app after Enter and before it has drawn the empty line (#329). */
+describe("keys typed right after Enter", () => {
+	const draft = async (props?: Partial<React.ComponentProps<typeof CommandInput>>) => {
+		const m = await mount(props);
+		await m.press("Plato", "Plato");
+		return m;
+	};
+
+	test("the next text is not joined to the one just sent", async () => {
+		const { submitted, press } = await draft();
+		await press(["\r", "Hera"], "Hera");
+		await press("\r");
+		expect(submitted).toEqual(["Plato", "Hera"]);
+	});
+
+	test("Enter twice sends the text once", async () => {
+		const { submitted, press } = await draft();
+		await press(["\r", "\r"]);
+		expect(submitted).toEqual(["Plato"]);
+	});
+
+	test("two answers and their Enters in one burst stay two answers", async () => {
+		const { submitted, press } = await mount();
+		await press(["Plato\r", "Hera", "\r"]);
+		expect(submitted).toEqual(["Plato", "Hera"]);
+	});
+
+	test("setup: Enter and the next text in one read, the first is sent, the second waits", async () => {
+		const { submitted, press } = await draft({ oneLineAnswer: true });
+		await press("\rHera", "Hera");
+		expect(submitted).toEqual(["Plato"]);
+		await press("\r");
+		expect(submitted).toEqual(["Plato", "Hera"]);
+	});
+
+	test("chat: a paste that begins with a line break never sends the draft", async () => {
+		for (const br of ["\n", "\r", "\r\n"]) {
+			const { submitted, press } = await draft();
+			await press(`${br}line`, "line");
+			expect(submitted).toEqual([]);
+			await press("\r");
+			expect(submitted).toEqual([`Plato${br}line`]);
+			instance?.unmount();
+		}
+	});
+
+	test("Ctrl+Q twice queues the text once", async () => {
+		const queued: string[] = [];
+		const { press } = await draft({ onFollowUp: (v) => queued.push(v) });
+		await press(["\x11", "\x11"]);
+		expect(queued).toEqual(["Plato"]);
+	});
+
+	test("setup: both answers in one read, the first is sent, the second waits", async () => {
+		const { submitted, press } = await mount({ oneLineAnswer: true });
+		await press("Plato\rHera", "Hera");
+		expect(submitted).toEqual(["Plato"]);
+		await press("\r");
+		expect(submitted).toEqual(["Plato", "Hera"]);
+	});
+
+	test("a pasted text with line breaks is not sent, and one Enter sends it whole", async () => {
+		for (const props of [{}, { oneLineAnswer: true }]) {
+			const { submitted, press } = await mount(props);
+			await press("one\rtwo\rthree", "three");
+			expect(submitted).toEqual([]);
+			await press("\r");
+			expect(submitted).toEqual(["one\rtwo\rthree"]);
+			instance?.unmount();
+		}
+	});
+
+	test("a two-line paste in the chat stays one text", async () => {
+		const { submitted, press } = await mount();
+		await press("one\rtwo", "two");
+		expect(submitted).toEqual([]);
+	});
+
+	test("a long paste the terminal splits at a line break is not sent", () => {
+		expect(enterThenText("x".repeat(1000), "\rlast line")).toBeNull();
+		expect(enterThenText("a draft", "\rone\rtwo")).toBeNull();
+		expect(enterThenText("", "\rone")).toBeNull();
+	});
+
+	test("a key being pasted is never split", async () => {
+		const { submitted, press } = await mount({ maskInput: true, oneLineAnswer: true });
+		await press("part1\rpart2");
 		expect(submitted).toEqual([]);
 	});
 });

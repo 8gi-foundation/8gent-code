@@ -39,6 +39,7 @@ import { MEMORY_COMMANDS, TelegramMemory } from "../memory/telegram-memory";
 import { withRedirectHint } from "../providers/redirect-hint";
 import {
 	DaemonClient,
+	NO_SESSION_LINE,
 	SessionStore,
 	TelegramBridgeAdapter,
 	type Where,
@@ -1276,6 +1277,8 @@ class TelegramDaemonBridge {
 				);
 				this.handleDaemonMessage(msg);
 
+				// A refused session must not keep the bot from starting; the next message asks again.
+				if (msg.type === "error" && !this.sessionId) resolve();
 				// Resolve on session creation or resume
 				if (msg.type === "session:created" || msg.type === "session:resumed") {
 					this.sessionId = msg.sessionId;
@@ -1330,6 +1333,15 @@ class TelegramDaemonBridge {
 	private handleDaemonMessage(msg: any): void {
 		if (msg.type === "session:where" || msg.type === "error") {
 			this.where.hear(msg, this.sessionId);
+			// The last create was refused, so this message went nowhere: say so, and ask again.
+			if (msg.type === "error" && msg.message === "no active session") {
+				this.agentBusy = false;
+				if (this._retryTimer) clearTimeout(this._retryTimer);
+				this._retryTimer = null;
+				tgSend(this.config.telegramToken, this.replyChat(), NO_SESSION_LINE);
+				this.endGroupVoiceTurn();
+				this.ws?.send(JSON.stringify({ type: "session:create", channel: "telegram" }));
+			}
 			return;
 		}
 		if (msg.type === "approval:resolved") {

@@ -265,3 +265,47 @@ describe("InlineApprovalPrompt label spacing", () => {
 		expect(f).not.toContain("ASKcd");
 	});
 });
+
+/** Keys that reach the app in one burst, before it can redraw (#329). */
+describe("a burst of keys at the approval card", () => {
+	const settledBy = async (feed: (stdin: FakeStdin) => void, drafted = "") => {
+		const { stdin, frame, ask } = await mount();
+		if (drafted) {
+			stdin.feed(drafted);
+			await waitFor(() => frame().includes(drafted), "draft");
+		}
+		const answers: Record<string, boolean | null> = {};
+		void ask("first").then((v) => {
+			answers.first = v;
+		});
+		void ask("second").then((v) => {
+			answers.second = v;
+		});
+		await waitFor(() => frame().includes("[Y] approve"), "card shown");
+		await tick(CARD_MIN_SHOW_MS + 60);
+		feed(stdin);
+		await tick(CARD_MIN_SHOW_MS + 200);
+		return answers;
+	};
+
+	test("one key, one card", async () => {
+		expect(await settledBy((s) => s.feed("y", "y"))).toEqual({ first: true });
+		instance?.unmount();
+		_resetTuiApprovalChannel();
+		_resetApprovalCard();
+		expect(
+			await settledBy((s) => {
+				s.feed("y");
+				s.feed("y");
+			}),
+		).toEqual({ first: true });
+	});
+
+	test("no and then yes in one burst stays no", async () => {
+		expect(await settledBy((s) => s.feed("n", "y"))).toEqual({ first: false });
+	});
+
+	test.each(["\ry", "yy", "y\r", "Hera y"])("%j in one read answers nothing", async (burst) => {
+		expect(await settledBy((s) => s.feed(burst), "Plato")).toEqual({});
+	});
+});

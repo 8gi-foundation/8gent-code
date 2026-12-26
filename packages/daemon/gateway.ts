@@ -710,11 +710,20 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 			const sessionId = generateSessionId();
 			state.sessionId = sessionId;
 			state.channel = msg.channel || "api";
+			// The session is ready before it is announced: what the client sends next waits on its
+			// own socket and reaches this session, in order. The first build takes about 0.1 s.
+			const notes = maySyncedNotes(state, state.channel) ? { syncedNotes: true } : undefined;
+			try {
+				pool.createSession(sessionId, state.channel, notes);
+			} catch (err) {
+				// A refused create leaves no session.
+				state.sessionId = null;
+				throw err;
+			}
 			// Opt-in save after every turn, so a panel-only chat can be resumed
 			// later, also after a daemon restart (#3929). Shareable channels only.
 			if (msg.persist === true && SHAREABLE_CHANNELS.has(state.channel)) persistable.add(sessionId);
 
-			// Respond to the client first, then emit events and create agent
 			send(ws, {
 				type: "session:created",
 				sessionId,
@@ -726,10 +735,6 @@ function dispatchMessage(ws: any, config: GatewayConfig, raw: string): void {
 					: {}),
 			});
 			bus.emit("session:start", { sessionId, channel: state.channel });
-
-			// Create Agent instance async (constructor does blocking AST indexing)
-			const notes = maySyncedNotes(state, state.channel) ? { syncedNotes: true } : undefined;
-			setTimeout(() => pool.createSession(sessionId, state.channel, notes), 0);
 			break;
 		}
 

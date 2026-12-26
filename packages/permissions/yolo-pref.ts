@@ -67,3 +67,7 @@ export function parseYoloArgs(args: readonly string[]): "on" | "off" | null {
 
 export const YOLO_QUESTION =
 	"Enable yolo mode? Tools run without asking each time. Blocked commands stay blocked.";
+
+/** Said once, when the answer is yes: what changed and the way back. */
+export const YOLO_ON_LINE =
+	"8gent will ask you far less from now on, also after a restart. To go back, type /mode yolo off.";

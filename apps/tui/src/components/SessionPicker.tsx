@@ -23,7 +23,7 @@
 
 import { Box, Text, useInput } from "ink";
 import type React from "react";
-import { useMemo, useReducer } from "react";
+import { useMemo, useReducer, useRef } from "react";
 import { cleanName, normalizeCwd } from "../../../../packages/eight/session-store.js";
 import type { SessionListItem } from "../../../../packages/eight/session-store.js";
 import { t } from "../theme.js";
@@ -206,11 +206,21 @@ export function SessionPicker(props: SessionPickerProps): React.ReactElement | n
 		[props.sessions, state, props.cwd],
 	);
 	const active = Math.min(state.active, Math.max(0, rows.length - 1));
+	// Keys can come faster than a redraw: each one reads the state the last one left,
+	// so a delete question that was answered takes no second answer.
+	const live = useRef(state);
+	live.current = state;
 
 	useInput(
 		(input, key) => {
-			const { action, effect } = keyToAction(input, key, { ...state, active }, rows);
-			if (action) dispatch(action);
+			const s = live.current;
+			const shown = visibleSessions(props.sessions, s, props.cwd);
+			const at = Math.min(s.active, Math.max(0, shown.length - 1));
+			const { action, effect } = keyToAction(input, key, { ...s, active: at }, shown);
+			if (action) {
+				live.current = pickerReducer(s, action);
+				dispatch(action);
+			}
 			if (!effect) return;
 			if (effect.type === "close") props.onClose();
 			else if (effect.type === "open") {

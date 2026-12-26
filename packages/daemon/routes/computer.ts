@@ -216,20 +216,18 @@ export function handleComputerOpen(
 	const sessionId = generateSessionId();
 	state.sessionId = sessionId;
 	state.channel = "computer";
+	resetIdleTimer(ws, state);
+	// Ready before it is announced, so an intent sent on the first frame finds it.
+	try {
+		pool.createSession(sessionId, "computer");
+	} catch (err) {
+		state.sessionId = null;
+		sendError(ws, `failed to create session: ${err instanceof Error ? err.message : String(err)}`);
+		return;
+	}
 	bus.emit("session:start", { sessionId, channel: "computer" });
-	setTimeout(() => {
-		try {
-			pool.createSession(sessionId, "computer");
-		} catch (err) {
-			sendError(
-				ws,
-				`failed to create session: ${err instanceof Error ? err.message : String(err)}`,
-			);
-		}
-	}, 0);
 	subscribeBus(ws, sessionId);
 	sendAck(ws, { type: "session:created", sessionId, channel: "computer" });
-	resetIdleTimer(ws, state);
 }
 
 /** Called from gateway.ws.message for /computer connections. */

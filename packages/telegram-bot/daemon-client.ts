@@ -131,6 +131,10 @@ export class WhereAsk {
 	}
 }
 
+/** What a person reads when the daemon could not start a session, so their message went nowhere. */
+export const NO_SESSION_LINE =
+	"I could not start a session just now. Please send that again in a minute.";
+
 export class DaemonClient {
 	private config: Required<
 		Pick<
@@ -303,6 +307,11 @@ export class DaemonClient {
 				// the limit then ends this connection. (An older daemon does not know every frame.)
 				if (this.connecting && msg.type === "error" && msg.message !== "unknown message type")
 					this.failConnect(new Error(`daemon-client: ${msg.message}`));
+				// The last create was refused, so this message went nowhere: say so, and ask again.
+				else if (msg.type === "error" && msg.message === "no active session") {
+					this.dispatch("agent:error", { sessionId: "", error: NO_SESSION_LINE });
+					this.send({ type: "session:create", channel: this.config.channel });
+				}
 				break;
 			case "pong":
 				break;

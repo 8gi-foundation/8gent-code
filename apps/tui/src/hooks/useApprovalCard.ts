@@ -303,6 +303,24 @@ const CARD_KEYS: Record<string, TuiApprovalDecision> = {
 
 let active: PendingApproval | null = null;
 
+/** Paste marks, on while a one-time question is up. */
+const PASTE_MARKS_ON = "\x1b[?2004h";
+const PASTE_MARKS_OFF = "\x1b[?2004l";
+/** The marks as Ink hands them over, without their Esc. */
+const PASTE_START = "[200~";
+const PASTE_END = "[201~";
+let pasting = false;
+
+/** Paste marks, on while a one-time question is up. */
+function pastedAtGate(input: string, key: KeyLike): boolean {
+	if (!active?.gate) return false;
+	if (input === PASTE_START || input === PASTE_END) {
+		pasting = input === PASTE_START;
+		return true;
+	}
+	return pasting && !key.ctrl;
+}
+
 /** The card decision a keypress maps to, or null if it is not a card key. */
 export function approvalDecisionForKey(input: string, key: KeyLike): TuiApprovalDecision | null {
 	if (key.ctrl || key.meta) return null;
@@ -313,6 +331,7 @@ export function approvalDecisionForKey(input: string, key: KeyLike): TuiApproval
 export function isApprovalKeyClaimed(input: string, key: KeyLike): boolean {
 	if (active === null) return false;
 	return (
+		pastedAtGate(input, key) ||
 		approvalDecisionForKey(input, key) !== null ||
 		(!!active.full && !!active.auto && isScrollKey(key))
 	);
@@ -331,7 +350,7 @@ export function isApprovalKeyClaimed(input: string, key: KeyLike): boolean {
  */
 export function settleApprovalKey(input: string, key: KeyLike, screen?: Sized): boolean {
 	const card = active;
-	if (!card) return false;
+	if (!card || pastedAtGate(input, key)) return false;
 	const decision = approvalDecisionForKey(input, key);
 	// Backstop: a yes never lands on a one-row card whose text is cut.
 	if (screen && upgradeIfCut(card, screen)) {
@@ -488,6 +507,7 @@ export function useApprovalCard(
 			answer: (yes: boolean) => void,
 		): Promise<void> =>
 			new Promise<void>((done) => {
+				let answered = false;
 				const card: PendingApproval = {
 					target,
 					reason,
@@ -496,6 +516,10 @@ export function useApprovalCard(
 					shownSince: Date.now(),
 					resolve: (decision) => {
 						if (decision !== "approve" && decision !== "deny") return;
+						// The card claims keys until the next microtask: the first answer stands.
+						if (answered) return;
+						answered = true;
+						if (stdout.isTTY) stdout.write(PASTE_MARKS_OFF);
 						answer(decision === "approve");
 						queueMicrotask(() => {
 							if (active === card) active = null;
@@ -504,6 +528,8 @@ export function useApprovalCard(
 						done();
 					},
 				};
+				pasting = false;
+				if (stdout.isTTY) stdout.write(PASTE_MARKS_ON);
 				active = card;
 				setPending(card);
 			});
@@ -562,6 +588,7 @@ export function useApprovalCard(
 		registerTuiApprovalHandler(handler);
 		return () => {
 			registerTuiApprovalHandler(null);
+			if (active?.gate && stdout.isTTY) stdout.write(PASTE_MARKS_OFF);
 			active = null;
 		};
 	}, []);

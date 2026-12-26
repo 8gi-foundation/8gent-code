@@ -483,6 +483,7 @@ import {
 } from "../../../packages/permissions/resume-safety.js";
 import {
 	parseYoloArgs,
+	YOLO_ON_LINE,
 	readYoloChoice,
 	writeYoloChoice,
 } from "../../../packages/permissions/yolo-pref.js";
@@ -2511,7 +2512,10 @@ export function App({
 			answer: (yes) => {
 				yoloRef.current = yes ? "yes" : "no";
 				writeYoloChoice(yoloRef.current);
-				if (yes) setTabPermMode(activeTabIdRef.current, "infinite", true);
+				if (yes) {
+					setTabPermMode(activeTabIdRef.current, "infinite", true);
+					addSystemMessage(YOLO_ON_LINE);
+				}
 			},
 		},
 		{
@@ -9583,6 +9587,7 @@ export function App({
 									injectedText={voiceTranscript}
 									transformInputValue={transformChatInput}
 									maskInput={showOnboarding && onboardingSecret}
+									oneLineAnswer={showOnboarding}
 									allowEmptySubmit={!!imageInput.currentImage || showOnboarding}
 									goalClient={goalClient}
 									sessionId="tui"

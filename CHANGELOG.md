@@ -9,6 +9,27 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.52]
+
+### Messages and sessions
+
+- A message sent right as a session starts now arrives. This mends the known limit named in v0.20.51.
+- On Telegram, when 8gent cannot start a session, it now says so: "I could not start a session just now. Please send that again in a minute."
+
+### Questions
+
+- In setup, keys typed right after Enter no longer join two answers into one.
+- A yes or no question takes one answer.
+- When you say yes to being asked less, 8gent tells you what that means: "8gent will ask you far less from now on, also after a restart. To go back, type /mode yolo off."
+
+### Known limit
+
+In the chat, letters typed in the same instant as Enter can still stay in one text with the line before. That text waits in the input line and is not sent. Look at it, then press Enter again.
+
+### After the update
+
+If you use the background service, for Telegram for example, restart it after the update: `8gent daemon stop`, then `8gent daemon start`. Until then it runs the old version.
+
 ## [0.20.51]
 
 ### Your settings stay as you set them

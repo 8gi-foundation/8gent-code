@@ -38,7 +38,13 @@ class FakeStdin extends EventEmitter {
 	}
 }
 
-type FakeStdout = Writable & { columns: number; rows: number; written: string; last: string };
+type FakeStdout = Writable & {
+	isTTY?: boolean;
+	columns: number;
+	rows: number;
+	written: string;
+	last: string;
+};
 
 function makeStdout(columns = 100): FakeStdout {
 	const out = new Writable({
@@ -105,9 +111,10 @@ function Harness() {
 	);
 }
 
-async function mount() {
+async function mount(columns = 100, tty = false) {
 	const stdin = new FakeStdin();
-	const stdout = makeStdout();
+	const stdout = makeStdout(columns);
+	if (tty) stdout.isTTY = true;
 	instance = render(<Harness />, {
 		stdin: stdin as unknown as NodeJS.ReadStream,
 		stdout: stdout as unknown as NodeJS.WriteStream,
@@ -124,7 +131,7 @@ async function mount() {
 			details: "",
 			command: "printf ok > a.txt",
 		});
-	return { stdin, frame, ask };
+	return { stdin, stdout, frame, ask };
 }
 
 describe("yolo gate", () => {
@@ -190,4 +197,71 @@ describe("yolo gate", () => {
 			expect(answers).toEqual([yes]);
 		},
 	);
+});
+
+describe("the one-time question takes one answer", () => {
+	/** The question up long enough to answer, and what its command got. */
+	const gate = async (columns = 100) => {
+		answers.length = 0;
+		asked = false;
+		const m = await mount(columns);
+		const got: { command?: boolean | null } = {};
+		void m.ask().then((v) => {
+			got.command = v;
+		});
+		await waitFor(() => m.frame().includes("Enable yolo mode?"), "question shown");
+		await tick(CARD_MIN_SHOW_MS + 100);
+		return { ...m, got };
+	};
+
+	const bursts: [string, string[], boolean][] = [
+		["N, Y", ["n", "y"], false],
+		["Y, N", ["y", "n"], true],
+		["Y, Y", ["y", "y"], true],
+		["N, N", ["n", "n"], false],
+		["N, arrow, Y in one read", ["n\x1b[Ay"], false],
+		["Y, arrow, N in one read", ["y\x1b[An"], true],
+	];
+	test.each(bursts)("%s before the next step", async (_name, keys, first) => {
+		const { stdin, frame, got } = await gate();
+		stdin.feed(...keys);
+		await waitFor(() => frame().includes("[Y] approve"), "the command's own card");
+		expect(answers).toEqual([first]);
+		expect(got).toEqual({}); // the command still waits for its own answer
+	});
+
+	test.each([
+		[100, "y"],
+		[200, "y"],
+		[200, "n"],
+		[200, "yes\ry"],
+	])("paste marks, %d columns, %j", async (columns, text) => {
+		const { stdin, frame } = await gate(columns);
+		stdin.feed(`\x1b[200~${text}\x1b[201~`);
+		await tick(CARD_MIN_SHOW_MS + 100);
+		expect(answers).toEqual([]);
+		expect(frame()).toContain("Enable yolo mode?");
+		stdin.feed("n");
+		await waitFor(() => frame().includes("[Y] approve"), "the command's own card");
+		expect(answers).toEqual([false]);
+	});
+
+	test("paste marks", async () => {
+		answers.length = 0;
+		asked = false;
+		const { stdin, stdout, ask } = await mount(200, true);
+		const marks = () =>
+			stdout.written
+				.split("\x1b[?2004")
+				.slice(1)
+				.map((s) => s[0]);
+		expect(marks()).toEqual([]);
+		void ask();
+		await waitFor(() => stripAnsi(stdout.written).includes("Enable yolo mode?"), "question");
+		expect(marks()).toEqual(["h"]);
+		await tick(CARD_MIN_SHOW_MS + 100);
+		stdin.feed("n");
+		await waitFor(() => answers.length === 1, "answer");
+		expect(marks()).toEqual(["h", "l"]);
+	});
 });

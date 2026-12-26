@@ -91,6 +91,8 @@ interface CommandInputProps {
 	transformInputValue?: (value: string) => string;
 	/** Show nothing of what is typed, only the placeholder (a key being pasted). */
 	maskInput?: boolean;
+	/** Setup is asking: the answer is one line, never a several-line text. */
+	oneLineAnswer?: boolean;
 	/** When true, Enter with an empty line still calls onSubmit (for empty send) */
 	allowEmptySubmit?: boolean;
 	/**
@@ -202,6 +204,7 @@ export function CommandInput({
 	isProcessing,
 	placeholder,
 	maskInput = false,
+	oneLineAnswer = false,
 	processingStage = "planning",
 	showAnimations = true,
 	activeTool = null,
@@ -231,6 +234,12 @@ export function CommandInput({
 	// react-doctor-disable-next-line react-doctor/prefer-useReducer
 }: CommandInputProps) {
 	const [value, setValue] = useState("");
+	// What is typed now, ahead of `value` until the next render.
+	const typedRef = useRef("");
+	const clearLine = useCallback(() => {
+		typedRef.current = "";
+		setValue("");
+	}, []);
 	// History navigation: -1 = at draft (bottom), 0..N-1 = index into recentCommands
 	const [historyIndex, setHistoryIndex] = useState(-1);
 	const draftRef = useRef("");
@@ -489,15 +498,16 @@ export function CommandInput({
 		(input, key) => {
 			const followUpKey = (key.return && key.meta) || (key.ctrl && input === "q");
 			if (!followUpKey) return;
-			if (!value.trim()) {
+			const typed = typedRef.current;
+			if (!typed.trim()) {
 				onSystemMessage?.(NOTHING_TO_QUEUE);
 				return;
 			}
 			setHistoryIndex(-1);
 			draftRef.current = "";
-			setValue("");
-			if (onFollowUp) onFollowUp(value);
-			else onSubmit(value);
+			clearLine();
+			if (onFollowUp) onFollowUp(typed);
+			else onSubmit(typed);
 		},
 		{ isActive: focused && !typingPaused },
 	);
@@ -539,7 +549,7 @@ export function CommandInput({
 						onSystemMessage,
 						goalReadiness?.() ?? null,
 					);
-					setValue("");
+					clearLine();
 					return;
 				}
 
@@ -550,16 +560,17 @@ export function CommandInput({
 					onSlashCommand
 				) {
 					onSlashCommand(resolved.entry.builtInName, resolved.args);
-					setValue("");
+					clearLine();
 					return;
 				}
 			}
 
 			// Regular command
 			onSubmit(input);
-			setValue("");
+			clearLine();
 		},
 		[
+			clearLine,
 			onSubmit,
 			onEmptyEnter,
 			onSlashCommand,
@@ -595,7 +606,7 @@ export function CommandInput({
 			if (!trimmed.startsWith("/")) return submitNow(input);
 			const registry = { entries: slashRegistryEntries, byToken: slashByToken, collisions: [] };
 			if (resolveSlashInput(input, registry)) return submitNow(input);
-			setValue("");
+			clearLine();
 			void unknownSlashAnswer(input, registry).then((unknown) => {
 				if (unknown === null) return submitNow(input);
 				emitSystem(onSystemMessage, unknown);
@@ -603,6 +614,7 @@ export function CommandInput({
 		},
 		[
 			submitNow,
+			clearLine,
 			slashRegistryEntries,
 			slashByToken,
 			onSystemMessage,
@@ -680,6 +692,8 @@ export function CommandInput({
 					<BufferedTextInput
 						focus={focused && !typingPaused}
 						mask={maskInput}
+						oneLine={oneLineAnswer}
+						valueRef={typedRef}
 						value={value}
 						onChange={(v) => {
 							// Any manual edit exits history navigation and updates the draft

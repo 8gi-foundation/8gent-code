@@ -206,6 +206,22 @@ export async function bootApp(
 }
 
 /**
+ * Skip setup questions until `step` is open, as saved in user.json. The screen can lag
+ * behind on a slow machine, and one skip too many answers another question (#329).
+ */
+export async function skipSetupTo(app: DrivenApp, step: string) {
+	const { OnboardingManager } = await import("../../../../packages/self-autonomy/onboarding.js");
+	const open = () => new OnboardingManager(process.cwd()).getNextQuestion();
+	await waitFor(() => open() !== null, "setup open");
+	for (let q = open(); q && q.step !== step; q = open()) {
+		const was = q.step;
+		await app.submit("/skip");
+		// The app answers a provider check by itself, so that step is not one to skip.
+		await waitFor(() => open()?.step !== was && open()?.kind !== "providerCheck", `after ${was}`);
+	}
+}
+
+/**
  * The child's environment: this process's, minus every *_API_KEY (a test
  * must never reach a hosted provider), pointed at the fake model. The decider
  * reads EIGHT_DECIDE_OLLAMA_HOST, not OLLAMA_HOST, so it is pointed too.

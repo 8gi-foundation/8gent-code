@@ -17,6 +17,8 @@ export function growth(run: (text: string) => void, make: (n: number) => string,
 			run(text);
 			best[at] = Math.min(best[at], performance.now() - t0);
 		}
+	// Linear, but far too slow, also fails. The best run counts, so a pause on the machine does not.
+	if (best[0] > 250) return Number.POSITIVE_INFINITY;
 	// Under half a millisecond the clock's own noise would decide.
 	return best[1] / Math.max(best[0], 0.5);
 }

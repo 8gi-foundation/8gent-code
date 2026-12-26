@@ -10,6 +10,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { DaemonClient } from "../telegram-bot/daemon-client";
+import { failureSentence } from "../telegram-bot/run-display";
 import type { AgentPool } from "./agent-pool";
 import { bridgeSecret } from "./channel-approvals";
 import { startGateway } from "./gateway";
@@ -20,7 +21,14 @@ class RecordingPool {
 	created: Array<{ id: string; channel: string }> = [];
 	destroyed: string[] = [];
 	size = 0;
+	refuse = false;
+	said: string[] = [];
+	async chat(id: string, text: string) {
+		if (this.live.has(id)) this.said.push(text);
+		return "ok";
+	}
 	createSession(id: string, channel: string) {
+		if (this.refuse) throw new Error("no model to run it on");
 		this.created.push({ id, channel });
 		this.live.set(id, channel);
 	}
@@ -80,6 +88,8 @@ function reset() {
 	pool.created.length = 0;
 	pool.destroyed.length = 0;
 	pool.hasSessionCalls = 0;
+	pool.refuse = false;
+	pool.said.length = 0;
 }
 
 /** As the bridge makes it: only the registered bridge gets a telegram session back (#3929). */
@@ -227,5 +237,80 @@ describe("TelegramDaemonBridge daemon socket against the real gateway", () => {
 		b._retryTimer = null;
 		if (b.ws) b.ws.onclose = null;
 		b.ws?.close();
+	});
+});
+
+describe("a message sent with a new session is never lost in silence", () => {
+	const LINE = "I could not start a session just now. Please send that again in a minute.";
+	const sent: string[] = [];
+	const realFetch = globalThis.fetch;
+	beforeAll(() => {
+		globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => {
+			sent.push(String(init?.body ?? ""));
+			return Response.json({ ok: true, result: {} });
+		}) as unknown as typeof fetch;
+	});
+	afterAll(() => {
+		globalThis.fetch = realFetch;
+	});
+
+	it("the bridge's retry reaches the session it has just asked for", async () => {
+		reset();
+		const bridge = new TelegramDaemonBridge({ telegramToken: "t", chatId: "1", daemonUrl: url });
+		const b = bridge as unknown as {
+			connectDaemon(): Promise<void>;
+			freshSession(): void;
+			retryPrompt(text: string, attempt: number, stayLocal: boolean): void;
+			ws: WebSocket;
+			_retryTimer: ReturnType<typeof setTimeout>;
+		};
+		await b.connectDaemon();
+		// What the retry timer does: a new session, and the question again, in one breath.
+		b.freshSession();
+		b.retryPrompt("what is the plan", 2, false);
+		clearTimeout(b._retryTimer);
+		await until(() => pool.said.length === 1);
+		expect(pool.said[0]).toContain("what is the plan");
+		b.ws.onclose = null;
+		b.ws.close();
+	});
+
+	it("a refused session: the bridge still starts, says the message failed, and asks again", async () => {
+		reset();
+		pool.refuse = true;
+		const bridge = new TelegramDaemonBridge({ telegramToken: "t", chatId: "1", daemonUrl: url });
+		const b = bridge as unknown as {
+			connectDaemon(): Promise<void>;
+			ws: WebSocket;
+			sessionId: string | null;
+		};
+		await b.connectDaemon();
+		expect(b.sessionId).toBeNull();
+		pool.refuse = false;
+		sent.length = 0;
+		b.ws.send(JSON.stringify({ type: "prompt", text: "hello" }));
+		await until(() => b.sessionId !== null);
+		expect(sent.join()).toContain(LINE);
+		expect(sent.join()).not.toContain("no active session");
+		b.ws.onclose = null;
+		b.ws.close();
+	});
+
+	it("a refused reset: the task client reports the message as failed and asks again", async () => {
+		reset();
+		const client = telegramClient();
+		await client.connect();
+		const errors: string[] = [];
+		client.on("agent:error", (p) => errors.push(p.error));
+		pool.refuse = true;
+		client.resetSession();
+		client.sendPrompt("hello");
+		await until(() => errors.length === 1);
+		expect(errors).toEqual([LINE]);
+		expect(failureSentence(errors[0])).toBe(LINE);
+		pool.refuse = false;
+		client.sendPrompt("hello again");
+		await until(() => client.getSessionId() !== null);
+		client.close();
 	});
 });

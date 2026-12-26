@@ -11,6 +11,7 @@
 
 import { redact } from "../memory/redact";
 import { redactKeys } from "../secrets/keys";
+import { NO_SESSION_LINE } from "./daemon-client";
 import { summarizeToolCall, summarizeToolResult } from "./mobile-formatter";
 
 export const STATUS_MAX_CHARS = 80;
@@ -129,6 +130,7 @@ const BLOCKED_RE = /permission|denied|not allowed|needs your ok|approval|refus|f
 
 /** One plain sentence for a run that ended in error. Never the raw error text. */
 export function failureSentence(error: string): string {
+	if (error === NO_SESSION_LINE) return error;
 	if (BLOCKED_RE.test(String(error ?? ""))) {
 		return "I could not finish because a step needs your OK. Reply yes to allow it.";
 	}

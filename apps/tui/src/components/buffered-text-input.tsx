@@ -25,6 +25,38 @@ export interface BufferedTextInputProps {
 	focus?: boolean;
 	/** Render nothing of the value, only the placeholder (a key being typed). */
 	mask?: boolean;
+	/**
+	 * What is typed now, shared with the parent. A parent that clears the line on
+	 * Enter empties this too: its cleared `value` comes only with the next render,
+	 * and a key read before that would be added to the text just sent.
+	 */
+	valueRef?: { current: string };
+	/** The answer is one line (a setup question), so a break after it is an Enter. */
+	oneLine?: boolean;
+}
+
+/** Draft and read together at least this long: a paste the terminal split, not keys. */
+const SPLIT_PASTE_CHARS = 1000;
+
+/**
+ * A busy app reads an Enter and the keys typed after it as one text, "\rHera".
+ * Returns what to add before that Enter, and what was typed after it.
+ *
+ * Only for a one-line answer (a setup question). In the chat the same text can be
+ * a paste that begins with a line break, and nothing marks it as one, so there it
+ * stays text and is never sent without an Enter. One read sends at most one line:
+ * `rest` stays in the field, so a paste never sends itself line by line.
+ */
+export function enterThenText(
+	draft: string,
+	chunk: string,
+): { before: string; rest: string } | null {
+	if (draft.length + chunk.length >= SPLIT_PASTE_CHARS) return null;
+	const m = /^([^\r\n]*)(?:\r\n|\r|\n)([^\r\n]+)[\r\n]*$/.exec(chunk);
+	if (!m) return null;
+	const [, before, rest] = m;
+	if (before === "" && draft === "") return null;
+	return { before, rest };
 }
 
 export function BufferedTextInput({
@@ -34,8 +66,11 @@ export function BufferedTextInput({
 	placeholder = "",
 	focus = true,
 	mask = false,
+	valueRef: shared,
+	oneLine = false,
 }: BufferedTextInputProps) {
-	const valueRef = useRef(value);
+	const own = useRef(value);
+	const valueRef = shared ?? own;
 	const cursorRef = useRef(value.length);
 	// Bumped to re-render when only the cursor moves.
 	const [, setTick] = useState(0);
@@ -55,13 +90,28 @@ export function BufferedTextInput({
 			// Y/N/E/S answer a pending approval card; they are not text (#3055).
 			if (isApprovalKeyClaimed(input, key)) return;
 
-			const current = valueRef.current;
-			const cursor = Math.min(cursorRef.current, current.length);
+			let current = valueRef.current;
+			let cursor = Math.min(cursorRef.current, current.length);
+			let text = input;
 
 			if (key.return) {
 				// Alt+Enter (meta) queues a follow-up; CommandInput owns it (#3918 D1).
 				if (!key.meta) onSubmit?.(current);
 				return;
+			}
+
+			const typedAhead =
+				oneLine && !mask && !key.ctrl && !key.meta ? enterThenText(current, input) : null;
+			if (typedAhead) {
+				const { before, rest } = typedAhead;
+				const answer = current.slice(0, cursor) + before + current.slice(cursor);
+				valueRef.current = answer;
+				cursorRef.current = answer.length;
+				if (before) onChange(answer);
+				onSubmit?.(answer);
+				current = valueRef.current;
+				cursor = Math.min(cursorRef.current, current.length);
+				text = rest;
 			}
 
 			let next = current;
@@ -75,12 +125,12 @@ export function BufferedTextInput({
 					next = current.slice(0, cursor - 1) + current.slice(cursor);
 					nextCursor = cursor - 1;
 				}
-			} else if (input && !key.ctrl && !key.meta) {
+			} else if (text && !key.ctrl && !key.meta) {
 				// Ink reports Ctrl+P as input "p" with key.ctrl, and hands it to
 				// every active handler. Ctrl+letter is a shortcut, never text,
 				// or the app's shortcut also types its letter here (#3166).
-				next = current.slice(0, cursor) + input + current.slice(cursor);
-				nextCursor = cursor + input.length;
+				next = current.slice(0, cursor) + text + current.slice(cursor);
+				nextCursor = cursor + text.length;
 			}
 
 			valueRef.current = next;
