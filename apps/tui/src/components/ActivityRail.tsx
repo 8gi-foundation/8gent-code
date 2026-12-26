@@ -184,7 +184,17 @@ export const RAIL_CHROME_ROWS = 9;
 /** Free rows left in the rail for the LOOPS block at a given terminal height. */
 export function railSpareRows(
 	height: number,
-	p: Pick<ActivityRailProps, "tasks" | "providers" | "agents" | "memory" | "bodyParts">,
+	p: Pick<
+		ActivityRailProps,
+		| "tasks"
+		| "tools"
+		| "providers"
+		| "agents"
+		| "memory"
+		| "bodyParts"
+		| "isProcessing"
+		| "toolsCompleted"
+	>,
 ): number {
 	const tasks =
 		p.tasks.length === 0
@@ -206,6 +216,7 @@ export function railSpareRows(
 		(2 + p.providers.length + asked) +
 		memory +
 		(2 + p.agents.length) +
+		(toolsHaveNews(p) ? 2 + 3 : 0) +
 		(bodyHasNews(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -315,6 +326,22 @@ export function bodyHasNews(bodyParts: BodyPartsRow | undefined): bodyParts is B
 	return BODY_PART_LABELS.some(({ key }) => bodyParts[key] !== "idle");
 }
 
+/**
+ * The TOOLS section is drawn only once a tool has something to say: a turn is
+ * running, or tools ran earlier in the session. At rest, `active none`,
+ * `done 0`, `queued 0` are three rows that tell a person nothing, so the
+ * section leaves the rail until a turn runs.
+ */
+export function toolsHaveNews(p: {
+	tools: ReadonlyArray<ToolStatus>;
+	isProcessing?: boolean;
+	toolsCompleted?: number;
+}): boolean {
+	if (p.isProcessing) return true;
+	const done = p.toolsCompleted ?? p.tools.filter((tl) => tl.state === "ok").length;
+	return done > 0;
+}
+
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
 	if (!memory) return false;
 	return (
@@ -416,34 +443,36 @@ export function ActivityRail({
 				)}
 			</RailSection>
 
-			<RailSection title="TOOLS">
-				{(() => {
-					// Live turn state (chat-truth) wins over the tools array: while
-					// a turn runs with no tool in flight the agent is reasoning,
-					// and once it ends nothing is active or queued.
-					const arrayActive = isProcessing
-						? (tools.find((tl) => tl.state === "running")?.name ?? null)
-						: null;
-					const active = isProcessing ? (activeTool ?? arrayActive ?? "reasoning") : null;
-					const done = toolsCompleted ?? tools.filter((tl) => tl.state === "ok").length;
-					const queued = queuedToolCount(tools, isProcessing);
-					return (
-						<>
-							<MetricRow
-								label="active"
-								value={active ?? "none"}
-								color={active ? t.teal : t.textTertiary}
-							/>
-							<MetricRow label="done" value={String(done)} color={t.textSecondary} />
-							<MetricRow
-								label="queued"
-								value={String(queued)}
-								color={queued > 0 ? t.textPrimary : t.textTertiary}
-							/>
-						</>
-					);
-				})()}
-			</RailSection>
+			{toolsHaveNews({ tools, isProcessing, toolsCompleted }) ? (
+				<RailSection title="TOOLS">
+					{(() => {
+						// Live turn state (chat-truth) wins over the tools array: while
+						// a turn runs with no tool in flight the agent is reasoning,
+						// and once it ends nothing is active or queued.
+						const arrayActive = isProcessing
+							? (tools.find((tl) => tl.state === "running")?.name ?? null)
+							: null;
+						const active = isProcessing ? (activeTool ?? arrayActive ?? "reasoning") : null;
+						const done = toolsCompleted ?? tools.filter((tl) => tl.state === "ok").length;
+						const queued = queuedToolCount(tools, isProcessing);
+						return (
+							<>
+								<MetricRow
+									label="active"
+									value={active ?? "none"}
+									color={active ? t.teal : t.textTertiary}
+								/>
+								<MetricRow label="done" value={String(done)} color={t.textSecondary} />
+								<MetricRow
+									label="queued"
+									value={String(queued)}
+									color={queued > 0 ? t.textPrimary : t.textTertiary}
+								/>
+							</>
+						);
+					})()}
+				</RailSection>
+			) : null}
 
 			<RailSection title="PROVIDERS">
 				{providers.map((provider) => (
@@ -501,7 +530,16 @@ export function ActivityRail({
 
 			{height !== undefined ? (
 				<LoopsBlock
-					spare={railSpareRows(height, { tasks, providers, agents, memory, bodyParts })}
+					spare={railSpareRows(height, {
+						tasks,
+						tools,
+						providers,
+						agents,
+						memory,
+						bodyParts,
+						isProcessing,
+						toolsCompleted,
+					})}
 					rows={loopRows}
 				/>
 			) : null}

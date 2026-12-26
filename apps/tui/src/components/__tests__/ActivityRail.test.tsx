@@ -244,6 +244,48 @@ describe("ActivityRail", () => {
 		});
 	});
 
+	describe("TOOLS section says something or is not drawn", () => {
+		const idleTools = [
+			{ name: "read", state: "idle" },
+			{ name: "patch", state: "idle" },
+		] as const;
+		const draw = (extra: Partial<ActivityRailProps>) =>
+			renderToString(<ActivityRail {...baseProps} tools={[...idleTools]} {...extra} />, {
+				columns: 34,
+			});
+
+		test("nothing ran yet: no TOOLS heading and no active/done/queued rows", () => {
+			const out = draw({ isProcessing: false, toolsCompleted: 0 });
+			expect(out).not.toContain("TOOLS");
+			expect(out).not.toContain("queued");
+			expect(out).not.toContain("active");
+			// The sections either side are still there.
+			expect(out).toContain("PROVIDERS");
+			expect(out).toContain("8GENTS");
+		});
+
+		test("a turn is running: the TOOLS section is drawn with its three rows", () => {
+			const out = draw({ isProcessing: true, toolsCompleted: 0 });
+			expect(out).toContain("TOOLS");
+			expect(out).toContain("active");
+			expect(out).toContain("queued");
+		});
+
+		test("tools ran earlier in the session: the section stays with its done count", () => {
+			const out = draw({ isProcessing: false, toolsCompleted: 7 });
+			expect(out).toContain("TOOLS");
+			expect(out).toContain("done");
+			expect(out).toContain("7");
+		});
+
+		test("the rows a hidden TOOLS section frees are counted as spare", () => {
+			const p = { ...baseProps, tools: [...idleTools] };
+			const shown = railSpareRows(40, { ...p, isProcessing: true, toolsCompleted: 0 });
+			const hidden = railSpareRows(40, { ...p, isProcessing: false, toolsCompleted: 0 });
+			expect(hidden).toBe(shown + 5);
+		});
+	});
+
 	test("section headings and data rows are separate blocks", () => {
 		const blocks = railColumn({ ...baseProps, tasks: [] });
 		const tasks = blocks[1] as AnyElement;
