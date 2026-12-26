@@ -27,6 +27,7 @@ import {
 	queuedToolCount,
 } from "../lib/activity-rail-derivation";
 import { turnEndedInError } from "../lib/turn-outcome";
+import { agentsHaveNews } from "../components/ActivityRail";
 
 function msg(partial: {
 	role: string;
@@ -284,8 +285,14 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("deriveAgents with no real agent returns no rows: never an invented 'main'", () => {
+		expect(deriveAgents([])).toEqual([]);
+		// The 8GENTS heading is drawn only when there is a real agent to list.
+		expect(agentsHaveNews([])).toBe(false);
+		expect(agentsHaveNews(deriveAgents([{ id: "1", name: "Core", status: "running" }]))).toBe(true);
+	});
+
+	test("deriveAgents collapses statuses to the real agents", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
