@@ -171,10 +171,7 @@ export interface OrchestrationAgentSnapshot {
 export function deriveAgents(
 	agents: ReadonlyArray<OrchestrationAgentSnapshot>,
 ): ActivityRailAgentRow[] {
-	if (agents.length === 0) {
-		// No real agents wired - return a quiet idle row instead of stub names.
-		return [{ name: "main", state: "idle" }];
-	}
+	// No agent running: no rows. A stand-in row would show an agent that does not exist.
 	return agents.map((a) => {
 		const s = (a.status || "").toLowerCase();
 		let state: ActivityRailAgentRow["state"] = "idle";

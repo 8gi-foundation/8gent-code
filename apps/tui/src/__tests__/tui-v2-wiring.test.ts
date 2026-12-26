@@ -6,6 +6,9 @@
  *   - tui-approval-channel + a simulated keypress-driven approval flow
  */
 import { beforeEach, describe, expect, test } from "bun:test";
+import { renderToString } from "ink";
+import { createElement } from "react";
+import { ActivityRail } from "../components/ActivityRail";
 
 import {
 	type TuiApprovalDecision,
@@ -284,8 +287,17 @@ describe("activity-rail-derivation", () => {
 		expect(rows.map((r) => r.state)).toEqual(["primary"]);
 	});
 
-	test("deriveAgents collapses statuses and falls back to main", () => {
-		expect(deriveAgents([])).toEqual([{ name: "main", state: "idle" }]);
+	test("no agent running: the 8GENTS section is not drawn, not even a stand-in main row", () => {
+		expect(deriveAgents([])).toEqual([]);
+		const out = renderToString(
+			createElement(ActivityRail, { tasks: [], tools: [], providers: [], agents: deriveAgents([]) }),
+			{ columns: 34 },
+		);
+		expect(out).not.toContain("8GENTS");
+		expect(out).not.toContain("main");
+	});
+
+	test("deriveAgents collapses statuses", () => {
 		const rows = deriveAgents([
 			{ id: "1", name: "Core", status: "running" },
 			{ id: "2", name: "Tester", status: "blocked" },
