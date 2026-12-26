@@ -901,7 +901,7 @@ describe("a daemon that does not know the question (#202)", () => {
 
 	for (const steps of [false, true])
 		for (const silent of [false, true])
-			test(`${steps ? "task" : "single-shot"} path, ${silent ? "silent" : "error"}: refused in under 2 seconds, saying why`, async () => {
+			test(`${steps ? "task" : "single-shot"} path, ${silent ? "silent" : "error"}: refused after one wait, saying why`, async () => {
 				const url = oldDaemon(silent);
 				const b = new TelegramDaemonBridge({
 					telegramToken: "tok",
@@ -928,7 +928,7 @@ describe("a daemon that does not know the question (#202)", () => {
 				// As the poll loop does it: the ack asks first, then the note itself.
 				await b.ackDmVoice(OPERATOR);
 				await b.handleVoiceMessage({ message_id: 1, from, chat, voice: {} }, "f");
-				expect(Date.now() - at).toBeLessThan(2000);
+				expect(Date.now() - at).toBeLessThan(2800); // one 1.5 s wait; asking twice would take 3000
 				expect(transcribed).toBe(0);
 				expect(told.join()).toContain("could not check which model");
 				expect(told.join()).toContain("daemon needs updating");

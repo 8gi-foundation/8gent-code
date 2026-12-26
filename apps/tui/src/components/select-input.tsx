@@ -16,7 +16,8 @@
  */
 
 import { Box, type TextProps, useInput, useStdout } from "ink";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useLive } from "../hooks/useLive.js";
 import { providerRowNote } from "../lib/provider-order.js";
 import { AppText, Heading, Label, MutedText } from "./primitives/AppText.js";
 import { Card } from "./primitives/Card.js";
@@ -110,19 +111,20 @@ export function SelectInput<T = string>({
 	const inkHighlight = highlightColor as NonNullable<TextProps["color"]>;
 	// useState here intentionally freezes a value at mount; recomputing per render would break stable references downstream.
 	// react-doctor-disable-next-line react-doctor/no-derived-useState
-	const [selectedIndex, setSelectedIndex] = useState(initialIndex);
-	const [search, setSearch] = useState("");
-	const filteredOptions = useMemo(
-		() =>
-			searchable && search
+	const [selectedIndex, setSelectedIndex, selectedNow] = useLive(initialIndex);
+	const [search, setSearch, searchNow] = useLive("");
+	const matching = useCallback(
+		(text: string) =>
+			searchable && text
 				? options.filter(
 						(opt) =>
-							opt.label.toLowerCase().includes(search.toLowerCase()) ||
-							opt.description?.toLowerCase().includes(search.toLowerCase()),
+							opt.label.toLowerCase().includes(text.toLowerCase()) ||
+							opt.description?.toLowerCase().includes(text.toLowerCase()),
 					)
 				: options,
-		[options, search, searchable],
+		[options, searchable],
 	);
+	const filteredOptions = useMemo(() => matching(search), [matching, search]);
 
 	const [scrollOffset, setScrollOffset] = useState(() =>
 		clampScrollOffset(initialIndex, options.length, maxVisible),
@@ -147,13 +149,15 @@ export function SelectInput<T = string>({
 
 	// Handle keyboard input
 	useInput((input, key) => {
+		// The list as it is at this key, which may come before the key before it is drawn.
+		const filteredOptions = matching(searchNow.current);
 		if (key.escape) {
 			onCancel?.();
 			return;
 		}
 
 		if (key.return) {
-			const selected = filteredOptions[selectedIndex];
+			const selected = filteredOptions[selectedNow.current];
 			if (selected && !selected.disabled) {
 				onSelect(selected.value);
 			}

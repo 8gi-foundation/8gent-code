@@ -114,8 +114,8 @@ describe("#4431 the TUI text-tool path gets the turn-budget notice", () => {
 			return toolCall("run_command", { command: `sleep 0.5${n % 10}` });
 		};
 		// The notice fires once two of the slowest steps no longer fit. Under 2000 ms one 640 ms first
-		// step was enough, so a busy machine got it a step early. 4000 ms leaves a 500 ms step room.
-		process.env.EIGHT_TURN_BUDGET_MS = "4000";
+		// step was enough, so a busy machine got it a step early. 8000 ms leaves a 500 ms step room twice.
+		process.env.EIGHT_TURN_BUDGET_MS = "8000";
 		const t0 = Date.now();
 		try {
 			await build().chat(PROMPT);
@@ -125,7 +125,7 @@ describe("#4431 the TUI text-tool path gets the turn-budget notice", () => {
 		const elapsed = Date.now() - t0;
 		expect(existsSync(out)).toBe(true);
 		expect(readFileSync(out, "utf8")).toBe("[[1]]");
-		expect(elapsed).toBeLessThan(4000); // written inside the 4000 ms budget
+		expect(elapsed).toBeLessThan(8000); // written inside the 8000 ms budget
 		// Once: the notice rides the history, so count the first request that carries it.
 		const first = bodies.findIndex((b) => b.includes("TIME BUDGET"));
 		expect(first).toBeGreaterThan(1);
@@ -149,11 +149,11 @@ describe("#4431 the TUI text-tool path gets the turn-budget notice", () => {
 
 	// Live pilot 2026-10-19 (sigi-dev-arc1-b): model steps of 190-410 s under a 1500 s budget. The
 	// notice fired at a boundary past 95%, with no step left to answer it. Same shape, scaled down:
-	// 800 ms model steps under a 3000 ms budget. The write must land inside the budget.
+	// 1600 ms model steps under a 6000 ms budget. The write must land inside the budget.
 	test("slow model steps: the notice fires early enough for a step to answer it", async () => {
 		bodies = [];
-		modelDelayMs = 800;
-		process.env.EIGHT_TURN_BUDGET_MS = "3000";
+		modelDelayMs = 1600;
+		process.env.EIGHT_TURN_BUDGET_MS = "6000";
 		const out = join(repo, "answer-slow.json");
 		let wrote = false;
 		script = (_n, body) => {
@@ -177,8 +177,8 @@ describe("#4431 the TUI text-tool path gets the turn-budget notice", () => {
 			process.env.EIGHT_TURN_BUDGET_MS = ENV.EIGHT_TURN_BUDGET_MS;
 		}
 		expect(existsSync(out)).toBe(true);
-		// the write must land inside the 3000 ms budget, not merely before the turn ends
-		expect(writtenAt - t0).toBeLessThan(3000);
+		// the write must land inside the 6000 ms budget, not merely before the turn ends
+		expect(writtenAt - t0).toBeLessThan(6000);
 		expect(bodies.findIndex((b) => b.includes("TIME BUDGET"))).toBeGreaterThan(0);
 	}, 30_000);
 

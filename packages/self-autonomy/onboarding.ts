@@ -22,6 +22,7 @@ import {
 	loadSettings,
 	looksLikeSecret,
 	saveSettings,
+	settingsNotSavedLine,
 } from "../settings/index.js";
 import { type CommunicationStyle, isCommunicationStyle } from "./communication-style";
 import {
@@ -379,16 +380,20 @@ export function ollamaCheckLine(check: OllamaCheck | "pending" | null): string {
 // Internal helpers
 // ============================================
 
+let nameNotSaved: string | null = null;
+
 /**
  * Persist a user-chosen agent display name to ~/.8gent/settings.json.
  * Reads + merges so concurrent settings writes (e.g. /settings view) stay
- * consistent. Best-effort: failures are swallowed by saveSettings.
+ * consistent. A name that could not be saved leaves a line for the screen in
+ * `nameNotSaved` (8gent-code#295); a name that is already the saved one writes nothing.
  */
 function persistAgentName(roleKey: "orchestrator" | "engineer" | "qa", name: string): void {
 	const trimmed = (name ?? "").trim();
 	if (!trimmed || looksLikeSecret(trimmed)) return;
 	try {
 		const current = loadSettings();
+		if (current.agents.names[roleKey] === trimmed) return;
 		const next = {
 			...current,
 			agents: {
@@ -399,7 +404,7 @@ function persistAgentName(roleKey: "orchestrator" | "engineer" | "qa", name: str
 				},
 			},
 		};
-		saveSettings(next);
+		if (!saveSettings(next)) nameNotSaved = settingsNotSavedLine();
 	} catch {
 		// Best-effort - settings layer is forgiving by design.
 	}
@@ -1039,6 +1044,13 @@ export class OnboardingManager {
 		const q = this.getNextQuestion();
 		if (!q || !OnboardingManager.NAME_STEPS.has(q.step)) return null;
 		return looksLikeSecret(answer) ? SECRET_NAME_REFUSAL : null;
+	}
+
+	/** Why the last chosen name was not saved, once. */
+	takeNameNotSaved(): string | null {
+		const line = nameNotSaved;
+		nameNotSaved = null;
+		return line;
 	}
 
 	/** Why the last pasted key was refused, once; the question is asked again. */

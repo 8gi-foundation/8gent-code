@@ -1,7 +1,8 @@
 /**
  * Startup scrub: a saved agent name that looks like a key is replaced with the
- * role default (the same fallback resolveRoleName uses). Returns true when
- * something was reset, so the caller shows SECRET_NAME_RESET_NOTICE once.
+ * role default (the same fallback resolveRoleName uses). Says "reset" when
+ * something was, so the caller shows SECRET_NAME_RESET_NOTICE once, and
+ * "not-saved" when such a name is still in the file.
  * Never throws, never returns or logs the value.
  */
 import { DEFAULT_SETTINGS } from "./defaults.js";
@@ -10,7 +11,7 @@ import { loadGlobalSettings, saveSettings } from "./store.js";
 
 const ROLES = ["orchestrator", "engineer", "qa"] as const;
 
-export function scrubSecretAgentNames(): boolean {
+export function scrubSecretAgentNames(): "reset" | "not-saved" | null {
 	try {
 		const current = loadGlobalSettings();
 		const names = { ...current.agents.names };
@@ -21,9 +22,10 @@ export function scrubSecretAgentNames(): boolean {
 				hit = true;
 			}
 		}
-		if (hit) saveSettings({ ...current, agents: { ...current.agents, names } });
-		return hit;
+		if (!hit) return null;
+		const saved = saveSettings({ ...current, agents: { ...current.agents, names } });
+		return saved ? "reset" : "not-saved";
 	} catch {
-		return false;
+		return null;
 	}
 }

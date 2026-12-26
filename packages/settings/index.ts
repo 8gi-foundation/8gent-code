@@ -34,7 +34,12 @@ export type {
 
 export { getVoiceForRole } from "./voice.js";
 export { resolveRoleName } from "./agents.js";
-export { looksLikeSecret, SECRET_NAME_REFUSAL, SECRET_NAME_RESET_NOTICE } from "./secret-guard.js";
+export {
+	looksLikeSecret,
+	SECRET_NAME_NOT_RESET_NOTICE,
+	SECRET_NAME_REFUSAL,
+	SECRET_NAME_RESET_NOTICE,
+} from "./secret-guard.js";
 export { scrubSecretAgentNames } from "./scrub-names.js";
 export type { AgentRoleKey } from "./agents.js";
 
@@ -52,5 +57,8 @@ export {
 	saveSettings,
 	getSetting,
 	setSetting,
+	setSettingAt,
 	getSettingsFilePath,
+	settingsFileIsReadable,
+	settingsNotSavedLine,
 } from "./store.js";

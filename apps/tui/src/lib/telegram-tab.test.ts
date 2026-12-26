@@ -186,7 +186,7 @@ function daemon(dir: string, port = 0) {
 	return { server, pool, url: `ws://127.0.0.1:${server.port}`, dir };
 }
 
-async function bridge(url: string) {
+async function bridge({ url, pool }: { url: string; pool: Pool }) {
 	const ws = new WebSocket(url);
 	sockets.push(ws);
 	const frames: Array<Record<string, unknown>> = [];
@@ -201,8 +201,11 @@ async function bridge(url: string) {
 		created = frames.find((f) => f.type === "session:created");
 		if (!created) await new Promise((r) => setTimeout(r, 10));
 	}
+	const sessionId = String(created?.sessionId);
+	// The daemon answers first and makes the session's agent a moment later.
+	await wait(() => pool.hasSession(sessionId));
 	ws.send(JSON.stringify({ type: "home:declare" }));
-	return { ws, frames, sessionId: String(created?.sessionId) };
+	return { ws, frames, sessionId };
 }
 
 const wait = async (ok: () => boolean, ms = 3000) => {
@@ -224,7 +227,7 @@ function controller(host: FakeTabs, d: { url: string; dir: string }, retry = [20
 describe("attach home opens a dedicated Telegram tab", () => {
 	it("opens one tab, labelled by state, and never touches another tab's messages", async () => {
 		const d = daemon(join(root, "d1"));
-		const br = await bridge(d.url);
+		const br = await bridge(d);
 		d.pool.getAgent(br.sessionId)?.history.push({ role: "user", content: "said on telegram" });
 		const host = new FakeTabs({ "tab-one": ["my work 1", "my work 2"], "tab-two": ["other work"] });
 		const before = host.snapshot();
@@ -242,7 +245,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 
 	it("reuses the tab when it is already open: no second tab, and still nothing else touched", async () => {
 		const d = daemon(join(root, "d2"));
-		await bridge(d.url);
+		await bridge(d);
 		const host = new FakeTabs({ "tab-one": ["keep me"] });
 		const c = controller(host, d);
 		await c.open();
@@ -270,7 +273,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 
 	it("the tab limit opens nothing, closes the link, and says so", async () => {
 		const d = daemon(join(root, "d4"));
-		await bridge(d.url);
+		await bridge(d);
 		const host = new FakeTabs({ "tab-one": ["keep me"] });
 		host.limit = 1;
 		const before = host.snapshot();
@@ -283,7 +286,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 
 	it("Telegram traffic lands in the Telegram tab only", async () => {
 		const d = daemon(join(root, "d5"));
-		const br = await bridge(d.url);
+		const br = await bridge(d);
 		const host = new FakeTabs({ "tab-one": ["mine"], "tab-two": ["also mine"] });
 		const c = controller(host, d);
 		await c.open();
@@ -300,7 +303,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 
 	it("what is typed in the tab reaches the daemon labelled as the terminal; a detached tab refuses sends", async () => {
 		const d = daemon(join(root, "d6"));
-		const br = await bridge(d.url);
+		const br = await bridge(d);
 		const host = new FakeTabs({ "tab-one": ["mine"] });
 		const c = controller(host, d);
 		await c.open();
@@ -326,7 +329,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 
 	it("attach again after a detach relinks the same tab and replaces only that tab's messages", async () => {
 		const d = daemon(join(root, "d7"));
-		const br = await bridge(d.url);
+		const br = await bridge(d);
 		d.pool.getAgent(br.sessionId)?.history.push({ role: "user", content: "fresh from telegram" });
 		const host = new FakeTabs({ "tab-one": ["mine"] });
 		const c = controller(host, d);
@@ -345,7 +348,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 
 	it("closing the tab detaches it, and a later attach opens a fresh tab", async () => {
 		const d = daemon(join(root, "d8"));
-		await bridge(d.url);
+		await bridge(d);
 		const host = new FakeTabs({ "tab-one": ["mine"] });
 		const c = controller(host, d);
 		await c.open();
@@ -364,7 +367,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 		const dir = join(root, "d9");
 		const first = daemon(dir);
 		const port = first.server.port as number;
-		const br1 = await bridge(first.url);
+		const br1 = await bridge(first);
 		first.pool.getAgent(br1.sessionId)?.history.push({ role: "user", content: "before" });
 		const host = new FakeTabs({ "tab-one": ["mine"] });
 		const c = controller(host, first);
@@ -376,7 +379,7 @@ describe("attach home opens a dedicated Telegram tab", () => {
 		first.server.stop(true);
 		await wait(() => host.tabs.get(id)?.title === "Telegram reconnecting");
 		const second = daemon(dir, port);
-		const br2 = await bridge(second.url);
+		const br2 = await bridge(second);
 		second.pool.getAgent(br2.sessionId)?.history.push({ role: "user", content: "after" });
 		await wait(() => host.tabs.get(id)?.title === "Telegram linked");
 		expect(host.tabs.get(id)?.messages[0]?.content).toBe("after");
@@ -427,7 +430,7 @@ describe("what Telegram sends is made safe for the terminal", () => {
 
 	it("every line the Telegram tab shows is clean: history, live text, replies, and the sender label", async () => {
 		const d = daemon(join(root, "d-clean"));
-		const br = await bridge(d.url);
+		const br = await bridge(d);
 		d.pool.getAgent(br.sessionId)?.history.push({ role: "user", content: `old ${NASTY}` });
 		const host = new FakeTabs({ "tab-one": ["mine"] });
 		const c = controller(host, d);

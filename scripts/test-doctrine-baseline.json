@@ -93,6 +93,12 @@
 			"reason": "read before the doctrine was enforced: re-earn it against a runtime observable when you touch it, or delete it"
 		},
 		{
+			"file": "apps/tui/src/screens/__tests__/SettingsQuickKeys.test.tsx",
+			"assert": "expect(readFileSync(file(), \"utf8\")).toBe(before);",
+			"count": 1,
+			"reason": "the settings file is what the person keeps: a key pressed together with the closing one must write nothing to it, and the screen is closed by then"
+		},
+		{
 			"file": "packages/8llm/plan.test.ts",
 			"assert": "expect(readFileSync(ledger, \"utf8\").trim().split(\"\\n\").length).toBe(1);",
 			"count": 1,

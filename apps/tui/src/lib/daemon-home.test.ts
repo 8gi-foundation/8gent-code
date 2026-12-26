@@ -124,7 +124,7 @@ function daemon(dir: string, port = 0) {
 }
 
 /** The Telegram bridge: registered, owns a telegram session, declares it home. */
-async function bridge(url: string, history: string[] = []) {
+async function bridge({ url, pool }: { url: string; pool: Pool }, history: string[] = []) {
 	const ws = new WebSocket(url);
 	sockets.push(ws);
 	const frames: Array<Record<string, any>> = [];
@@ -143,6 +143,8 @@ async function bridge(url: string, history: string[] = []) {
 		throw new Error("no frame");
 	};
 	const created = await until((f) => f.type === "session:created");
+	// The daemon answers first and makes the session's agent a moment later.
+	await wait(() => pool.hasSession(created.sessionId));
 	ws.send(JSON.stringify({ type: "home:declare" }));
 	return { ws, sessionId: created.sessionId as string, frames, history };
 }
@@ -188,7 +190,7 @@ describe("connectHome", () => {
 	it("skips a daemon with no home session and joins the one that has it, each with its own token", async () => {
 		const a = daemon(join(root, "a"));
 		const b = daemon(join(root, "b"));
-		const br = await bridge(b.url);
+		const br = await bridge(b);
 		b.pool.getAgent(br.sessionId)!.history.push({ role: "user", content: "said on telegram" });
 		const { client, attached } = await DaemonSessionClient.connectHome({ reconnect: false }, [
 			{ url: a.url, dir: a.dir },
@@ -235,7 +237,7 @@ describe("the link survives a daemon restart", () => {
 		const dir = join(root, "restart");
 		const first = daemon(dir);
 		const port = first.server.port as number;
-		const br1 = await bridge(first.url);
+		const br1 = await bridge(first);
 		first.pool.getAgent(br1.sessionId)!.history.push({ role: "user", content: "before" });
 		const { client } = await DaemonSessionClient.connectHome(retry, [{ url: first.url, dir }]);
 		const seen: DaemonChatEvent[] = [];
@@ -247,7 +249,7 @@ describe("the link survives a daemon restart", () => {
 			expect(() => client.prompt("hello?")).toThrow(/reconnecting/);
 			// The daemon comes back on the same port, with the same token file, and a bridge.
 			const second = daemon(dir, port);
-			const br2 = await bridge(second.url);
+			const br2 = await bridge(second);
 			second.pool.getAgent(br2.sessionId)!.history.push({ role: "user", content: "after" });
 			await wait(() => seen.some((e) => e.kind === "resynced"));
 			const re = seen.find((e) => e.kind === "resynced") as Extract<
@@ -267,7 +269,7 @@ describe("the link survives a daemon restart", () => {
 	it("detach during the outage stops the retry for good", async () => {
 		const dir = join(root, "detach");
 		const first = daemon(dir);
-		const br = await bridge(first.url);
+		const br = await bridge(first);
 		const { client } = await DaemonSessionClient.connectHome(retry, [{ url: first.url, dir }]);
 		const seen: DaemonChatEvent[] = [];
 		client.onEvent((e) => seen.push(e));
@@ -286,7 +288,7 @@ describe("the link survives a daemon restart", () => {
 		const dir = join(root, "impostor");
 		const first = daemon(dir);
 		const port = first.server.port as number;
-		const br = await bridge(first.url);
+		const br = await bridge(first);
 		const { client } = await DaemonSessionClient.connectHome(retry, [{ url: first.url, dir }]);
 		const seen: DaemonChatEvent[] = [];
 		client.onEvent((e) => seen.push(e));

@@ -9,6 +9,35 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.51]
+
+### Your settings stay as you set them
+
+- Settings, `/voice on`, `/voice off` and naming an 8gent now keep your other choices. In 0.20.50 and before, they could reset choices kept in `~/.8gent/settings.json`: keeping model calls on your computer, allowed chats and the update check among them.
+- Opening Settings saves nothing until you change something.
+- When the file cannot be read, these four do not write over it. 8gent tells you so, and your last change is not kept.
+
+### Check your choices once
+
+Choices that were already reset do not come back with this version. Please set them again:
+
+- Run `/privacy` to see where model calls may go. If you want them only on your own computer, run `/route local-only`, then `/privacy` once more.
+- If 8gent posts to chats for you, check the list of allowed chats: `/telegram setup <chat id>` adds one.
+- If you had switched the update check off, put `"updateCheck": false` back in `~/.8gent/settings.json`.
+
+### Fast typing
+
+- Settings: a key you typed could be lost, and a wrong value could be saved. That is mended. Please check the values you set there, the addresses of your model programs first.
+- Lists: quick key presses now choose the row the marker is on.
+
+### The background service
+
+If the background service would not start after you used /cron add, this version mends that. A job added with /cron add still does not run in this version, although the app says Added.
+
+### For the release itself
+
+- The check before a release goes public now asks for the signature like every other file.
+
 ## [0.20.50]
 
 ### 8gent asks before it acts in more places

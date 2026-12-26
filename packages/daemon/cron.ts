@@ -77,7 +77,9 @@ export async function loadJobs(): Promise<CronJob[]> {
 	try {
 		const file = Bun.file(cronPath());
 		if (!(await file.exists())) return [];
-		jobs = await file.json();
+		const rows = await file.json();
+		if (!Array.isArray(rows)) throw new Error("not a list");
+		jobs = rows;
 		return jobs;
 	} catch {
 		jobs = [];
@@ -88,6 +90,12 @@ export async function loadJobs(): Promise<CronJob[]> {
 async function saveJobs(): Promise<void> {
 	await Bun.write(cronPath(), JSON.stringify(jobs, null, 2));
 }
+
+/**
+ * A row with a time this scheduler can read. The chat's schedule list writes its rows to the same
+ * file in another shape, so any row can lack one. Such a row is never run and stays in the file.
+ */
+const canRead = (row: CronJob | null | undefined): boolean => typeof row?.expression === "string";
 
 /** Parse a simple cron expression and check if it matches the current minute */
 function matchesCron(expr: string, now: Date): boolean {
@@ -336,7 +344,7 @@ function tick(): void {
 	// Saved routines (scouts by default): RoutineManager.tick had no caller before #4926.
 	void tickRoutines({ now });
 	for (const job of jobs) {
-		if (!job.enabled) continue;
+		if (!canRead(job) || !job.enabled) continue;
 		if (matchesCron(job.expression, now)) {
 			executeJob(job).catch((err) => console.error("[cron] tick error:", err));
 		}
@@ -387,7 +395,7 @@ function periodMinutes(expression: string): number | null {
 async function catchup(): Promise<void> {
 	const now = new Date();
 	for (const job of jobs) {
-		if (!job.enabled) continue;
+		if (!canRead(job) || !job.enabled) continue;
 		const period = periodMinutes(job.expression);
 		if (period === null) continue;
 
@@ -409,6 +417,11 @@ async function catchup(): Promise<void> {
 
 export async function startCron(): Promise<void> {
 	await loadJobs();
+	const skipped = jobs.filter((j) => !canRead(j));
+	if (skipped.length > 0) {
+		const names = skipped.map((j) => JSON.stringify(j?.name ?? "no name")).join(", ");
+		console.log(`[cron] skipped ${skipped.length} in cron.json, cannot read the time: ${names}`);
+	}
 	await catchup();
 	// Tick every 60 seconds
 	tickTimer = setInterval(tick, 60_000);
@@ -427,7 +440,7 @@ export function addJob(job: CronJob): void {
 }
 
 export function removeJob(id: string): boolean {
-	const idx = jobs.findIndex((j) => j.id === id);
+	const idx = jobs.findIndex((j) => j?.id === id);
 	if (idx === -1) return false;
 	jobs.splice(idx, 1);
 	saveJobs().catch(console.error);
@@ -435,14 +448,14 @@ export function removeJob(id: string): boolean {
 }
 
 export function getJobs(): CronJob[] {
-	return [...jobs];
+	return jobs.filter((j) => j !== null && typeof j === "object");
 }
 
 /** Return the next job that is due (used by heartbeat) */
 export function getNextDueJob(): CronJob | null {
 	const now = new Date();
 	for (const job of jobs) {
-		if (!job.enabled) continue;
+		if (!canRead(job) || !job.enabled) continue;
 		if (matchesCron(job.expression, now)) return job;
 	}
 	return null;

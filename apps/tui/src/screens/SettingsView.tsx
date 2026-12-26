@@ -26,11 +26,14 @@ import {
 	loadSettings,
 	looksLikeSecret,
 	saveSettings,
+	settingsFileIsReadable,
+	settingsNotSavedLine,
 } from "../../../../packages/settings/index.js";
 import { isAndroidHost } from "../../../../packages/voice/termux.js";
 import { AppText, Heading, MutedText } from "../components/primitives/AppText.js";
 import { Divider } from "../components/primitives/Divider.js";
 import { Stack } from "../components/primitives/Stack.js";
+import { useLive } from "../hooks/useLive.js";
 import { fmtTokens } from "../lib/context-view.js";
 import { parseWindowInput } from "../lib/tab-context-window.js";
 import { KeyVaultScreen } from "./KeyVaultScreen.js";
@@ -483,7 +486,7 @@ export interface ContextRow {
 	active: boolean;
 }
 
-interface SettingsViewProps {
+export interface SettingsViewProps {
 	visible: boolean;
 	onClose: () => void;
 	contextRows?: ContextRow[];
@@ -503,47 +506,73 @@ export function SettingsView({
 	contextRows = [],
 	onContextOverride,
 }: SettingsViewProps) {
-	const [settings, setSettings] = useState<Settings>(() => loadSettings());
+	const [settings, setSettings, settingsNow] = useLive<Settings>(() => loadSettings());
+	// Why the person's file was not saved, shown until it is (8gent-code#295).
+	const [notSaved, setNotSaved] = useState<string | null>(() =>
+		settingsFileIsReadable() ? null : settingsNotSavedLine(),
+	);
+	const unreadable = useRef(notSaved !== null);
 	const { stdout } = useStdout();
 	// Under 60 columns a long label wraps whole instead of ending in an ellipsis.
 	const narrow = (stdout?.columns ?? 100) < 60;
 	// The rule never outruns the row: 60 wide, or the screen minus the side padding.
 	const rule = Math.min(60, (stdout?.columns ?? 100) - 2);
-	const [categoryIndex, setCategoryIndex] = useState(0);
-	const [fieldIndex, setFieldIndex] = useState(0);
-	const [ctxRowIndex, setCtxRowIndex] = useState(0);
-	const [mode, setMode] = useState<Mode>("browse");
-	const [editBuffer, setEditBuffer] = useState("");
+	const [categoryIndex, setCategoryIndex, categoryNow] = useLive(0);
+	const [fieldIndex, setFieldIndex, fieldNow] = useLive(0);
+	const [ctxRowIndex, setCtxRowIndex, ctxRowNow] = useLive(0);
+	const [mode, setMode, modeNow] = useLive<Mode>("browse");
+	const [editBuffer, setEditBuffer, editNow] = useLive("");
+	// The row whose text is being typed. It is saved there, wherever the marker is by then.
+	const opened = useRef<{ field?: Field; tabId?: string }>({});
 	// Set when a typed value looked like a key and was refused (#5098). Never holds the value.
 	const [refusal, setRefusal] = useState<string | null>(null);
 	// State value is read in render or feeds a derived value used in render — useRef would break visible output.
 	// react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers
-	const [showHelp, setShowHelp] = useState(false);
+	const [showHelp, setShowHelp, helpNow] = useLive(false);
 
 	const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const category = CATEGORIES[categoryIndex];
 	const field = category?.fields[fieldIndex];
 
-	// Debounced persistence on every settings change
-	const scheduleSave = useCallback((next: Settings) => {
-		if (saveTimeout.current) clearTimeout(saveTimeout.current);
-		saveTimeout.current = setTimeout(() => saveSettings(next), 500);
+	// Debounced persistence on every change the person makes, never for just opening the screen.
+	const shown = useRef(settings);
+	const atClose = useRef<Settings | null>(null);
+	const save = useCallback((next: Settings) => {
+		saveTimeout.current = null;
+		if (unreadable.current) return;
+		if (saveSettings(next)) return setNotSaved(null);
+		// From here on this screen holds defaults or old values: it saves no more until reopened.
+		unreadable.current = !settingsFileIsReadable();
+		setNotSaved(settingsNotSavedLine());
 	}, []);
 
 	useEffect(() => {
-		scheduleSave(settings);
-	}, [settings, scheduleSave]);
+		if (settings === shown.current) return;
+		shown.current = settings;
+		atClose.current = null;
+		if (saveTimeout.current) clearTimeout(saveTimeout.current);
+		saveTimeout.current = setTimeout(() => save(settings), 500);
+	}, [settings, save]);
 
 	// Flush on unmount
 	useEffect(() => {
 		return () => {
 			if (saveTimeout.current) {
 				clearTimeout(saveTimeout.current);
-				saveSettings(settings);
+				save(settings);
 			}
 		};
-	}, [settings]);
+	}, [settings, save]);
+
+	// Closed before the last change was drawn: it is saved all the same. A key after that is not.
+	useEffect(
+		() => () => {
+			const last = atClose.current ?? settingsNow.current;
+			if (last !== shown.current) save(last);
+		},
+		[save, settingsNow],
+	);
 
 	// Reset edit state if view becomes hidden
 	useEffect(() => {
@@ -565,61 +594,59 @@ export function SettingsView({
 		setSettings((prev) => f.set(prev, value));
 	}, []);
 
-	const beginEdit = useCallback((f: Field) => {
-		const current = formatValue(f, f.get(loadSettings()));
-		setEditBuffer(current);
+	const beginEdit = (f: Field) => {
+		opened.current = { field: f };
+		setEditBuffer(formatValue(f, f.get(settingsNow.current)));
 		setMode("edit");
-	}, []);
+	};
 
-	const commitEdit = useCallback(() => {
-		if (category?.id === "context") {
-			const row = contextRows[ctxRowIndex];
-			if (!row) {
-				setMode("browse");
-				return;
-			}
-			if (editBuffer.trim() === "") {
-				onContextOverride?.(row.tabId, null);
-			} else {
-				const tokens = parseWindowInput(editBuffer);
-				// Not a size (try 128k or 200000): keep editing, change nothing.
-				if (tokens === null) return;
-				onContextOverride?.(row.tabId, tokens);
-			}
-			setMode("browse");
-			setEditBuffer("");
-			return;
-		}
-		if (!field) {
-			setMode("browse");
-			return;
-		}
-		if (field.kind === "number") {
-			const nf = field as NumberField;
-			const parsed = Number.parseFloat(editBuffer);
-			const clamped = clampNumber(parsed, nf.min, nf.max);
-			updateField(field, clamped);
-		} else if (field.kind === "text" && looksLikeSecret(editBuffer)) {
+	const commitEdit = () => {
+		const { field: f, tabId } = opened.current;
+		const text = editNow.current;
+		if (tabId !== undefined) {
+			const tokens = text.trim() === "" ? null : parseWindowInput(text);
+			// Not a size (try 128k or 200000): keep editing, change nothing.
+			if (tokens === null && text.trim() !== "") return;
+			// The chat may have closed in the meantime.
+			if (contextRows.some((r) => r.tabId === tabId)) onContextOverride?.(tabId, tokens);
+		} else if (f?.kind === "number") {
+			const nf = f as NumberField;
+			updateField(nf, clampNumber(Number.parseFloat(text), nf.min, nf.max));
+		} else if (f?.kind === "text" && looksLikeSecret(text)) {
 			// A key is not a name or a voice: refuse, clear, never echo.
 			setRefusal(SECRET_NAME_REFUSAL);
-			setMode("browse");
-			setEditBuffer("");
-			return;
-		} else {
+		} else if (f) {
 			setRefusal(null);
-			updateField(field, editBuffer);
+			updateField(f, text);
 		}
 		setMode("browse");
 		setEditBuffer("");
-	}, [field, editBuffer, updateField, category, contextRows, ctxRowIndex, onContextOverride]);
+	};
 
-	const cancelEdit = useCallback(() => {
+	const cancelEdit = () => {
 		setMode("browse");
 		setEditBuffer("");
-	}, []);
+	};
 
 	useInput(
-		(input, key) => {
+		function onKey(input, key) {
+			// What is true at this key, which may come before the key before it is drawn.
+			const mode = modeNow.current;
+			const showHelp = helpNow.current;
+			const settings = settingsNow.current;
+			const fieldIndex = fieldNow.current;
+			const ctxRowIndex = ctxRowNow.current;
+			const category = CATEGORIES[categoryNow.current];
+			const field = category?.fields[fieldIndex];
+			// The key screen has just opened and takes the keyboard.
+			if (mode === "keys") return;
+			// Enter and the keys after it can arrive in one piece too: Enter first, then the rest.
+			if (mode === "browse" && !showHelp && !key.return && input.startsWith("\r")) {
+				onKey("\r", { ...key, return: true });
+				if (input.length > 1) onKey(input.slice(1), key);
+				return;
+			}
+
 			// Help overlay swallows all input except dismiss
 			if (showHelp) {
 				if (input === "?" || key.escape || input === "q") setShowHelp(false);
@@ -641,8 +668,10 @@ export function SettingsView({
 					return;
 				}
 				if (input && !key.ctrl && !key.meta) {
-					setEditBuffer((prev) => prev + input);
-					return;
+					// Letters and Enter can arrive in one piece.
+					const end = input.search(/[\r\n]/);
+					setEditBuffer((prev) => prev + (end < 0 ? input : input.slice(0, end)));
+					if (end >= 0) commitEdit();
 				}
 				return;
 			}
@@ -655,6 +684,7 @@ export function SettingsView({
 			}
 
 			if (key.escape || input === "q") {
+				atClose.current = settings;
 				onClose();
 				return;
 			}
@@ -681,6 +711,7 @@ export function SettingsView({
 					return;
 				}
 				if (row && (key.return || input === "e")) {
+					opened.current = { tabId: row.tabId };
 					setEditBuffer(row.override !== null ? String(row.override) : "");
 					setMode("edit");
 					return;
@@ -959,8 +990,8 @@ export function SettingsView({
 				<MutedText>
 					Editing {field?.label || ""} - type to change, Enter to save, Esc to cancel
 				</MutedText>
-			) : refusal ? (
-				<MutedText>{refusal}</MutedText>
+			) : (notSaved ?? refusal) ? (
+				<MutedText>{notSaved ?? refusal}</MutedText>
 			) : (
 				<MutedText>
 					arrows=navigate space=toggle/cycle e=edit ? =help q=close - current: {valueDisplay}

@@ -690,10 +690,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          # The signing step above refuses without a key, so the signature is always
-          # present by the time this runs.
-          SIG=('^SHA256SUMS\.minisig$')
-          bash scripts/release-guard.sh publish-complete "$TAG" "${SIG[@]}" \
+          # The signature is required like every other file; release-guard.sh knows that it
+          # does not stand in the list it signs.
+          bash scripts/release-guard.sh publish-complete "$TAG" \
+            '^SHA256SUMS\.minisig$' \
             '^8gent-windows-x64\.exe$' \
             '^8gent-windows-x64-baseline\.exe$' \
             '^8gent-setup-.*-x64\.exe$' \

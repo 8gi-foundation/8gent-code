@@ -140,6 +140,11 @@ async function authed(): Promise<Client> {
 	return c;
 }
 
+/** The daemon answers first and makes the session's agent a moment later. */
+async function made(id: string): Promise<void> {
+	for (let i = 0; i < 300 && !pool.hasSession(id); i++) await Bun.sleep(10);
+}
+
 describe("day8 channel", () => {
 	it("is in KNOWN_CHANNELS", () => {
 		expect((KNOWN_CHANNELS as readonly string[]).includes("day8")).toBe(true);
@@ -149,6 +154,7 @@ describe("day8 channel", () => {
 		const c = await authed();
 		c.send({ type: "session:create", channel: "day8" });
 		const created = await c.next((f) => f.type === "session:created");
+		await made(created.sessionId);
 		expect(pool.live.get(created.sessionId)).toBe("day8");
 		// Same frame as an api session: no classroom scope, no tool stripping.
 		expect(created.scope).toBeUndefined();
@@ -164,6 +170,8 @@ describe("day8 channel", () => {
 		const d = await c.next((f) => f.type === "session:created" && f.sessionId !== a.sessionId);
 		expect(Object.keys(d).sort()).toEqual(Object.keys(a).sort());
 		expect(d.capabilities).toEqual(a.capabilities);
+		await made(a.sessionId);
+		await made(d.sessionId);
 		c.close();
 	});
 

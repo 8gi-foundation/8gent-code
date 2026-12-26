@@ -1,6 +1,6 @@
 {
   "name": "@8gi-foundation/8gent-code",
-  "version": "0.20.50",
+  "version": "0.20.51",
   "private": false,
   "engines": {
     "node": ">=22.5"
@@ -186,6 +186,14 @@
   "homepage": "https://8gent.dev",
   "bugs": {
     "url": "https://github.com/8gi-foundation/8gent-code/issues"
+  },
+  "overrides": {
+    "@remotion/studio": {
+      "semver": "7.8.6"
+    },
+    "@remotion/studio-server": {
+      "semver": "7.8.6"
+    }
   },
   "patchedDependencies": {
     "ink@6.8.0": "patches/ink@6.8.0.patch"

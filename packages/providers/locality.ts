@@ -20,6 +20,7 @@ import {
 	chmodSync,
 	closeSync,
 	fstatSync,
+	lstatSync,
 	mkdirSync,
 	openSync,
 	readFileSync,
@@ -107,6 +108,10 @@ export interface PolicyState {
 
 const FORCED = (why: string): PolicyState => ({ policy: "local-only", why, localHosts: [] });
 
+/** Nothing at that path at all. A link whose file is away (a drive not connected) is there. */
+const isNotThere = (path: string, e: any): boolean =>
+	e?.code === "ENOENT" && !lstatSync(path, { throwIfNoEntry: false });
+
 /**
  * The routing policy, failing closed. Only a settings.json that does not exist, or
  * one that parses and has no routing.policy, gives the default (local-first).
@@ -122,7 +127,7 @@ export function readPolicyState(file?: string): PolicyState {
 	try {
 		raw = readFileSync(path, "utf8");
 	} catch (e: any) {
-		if (e?.code === "ENOENT") return { policy: DEFAULT_POLICY, localHosts: [] };
+		if (isNotThere(path, e)) return { policy: DEFAULT_POLICY, localHosts: [] };
 		return FORCED(
 			`settings.json exists but could not be read (${e?.code ?? "error"}), so model calls are held to this machine.`,
 		);
@@ -212,7 +217,7 @@ export function writePolicy(policy: RoutingPolicy, file: string = settingsPath()
 	try {
 		raw = readFileSync(file, "utf8");
 	} catch (e: any) {
-		if (e?.code !== "ENOENT")
+		if (!isNotThere(file, e))
 			throw new Error(`settings.json could not be read (${e?.code ?? "error"})`);
 	}
 	if (raw !== null) {
@@ -224,7 +229,7 @@ export function writePolicy(policy: RoutingPolicy, file: string = settingsPath()
 				s = v;
 			} catch {
 				throw new Error(
-					"settings.json could not be parsed, so it was left alone. Fix or remove it, then run /route again.",
+					"settings.json could not be parsed, so it was left alone. Fix the file, then run /route again.",
 				);
 			}
 		}

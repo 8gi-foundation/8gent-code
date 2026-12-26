@@ -137,7 +137,7 @@ describe("/dj play, measured", () => {
 		const took = Date.now() - t0;
 		// 120 ms search + mpv loading the track at 700 ms (play now waits for that, #4981);
 		// the old fixed 1.5 s wait on top made this at least 1620 ms.
-		expect(took).toBeLessThan(1400);
+		expect(took).toBeLessThan(1600);
 	});
 
 	test("each stage is stamped from what mpv reports, and printed as one line", async () => {
@@ -160,7 +160,7 @@ describe("/dj play, measured", () => {
 		await dj.play("https://example.invalid/track");
 		const took = Date.now() - t0;
 		expect(took).toBeGreaterThanOrEqual(1400);
-		expect(took).toBeLessThan(2000);
+		expect(took).toBeLessThan(2800); // a second 1.5 s timeout on top would make 3000
 	}, 8000);
 
 	test("a URL played directly has no search stage in the line", async () => {

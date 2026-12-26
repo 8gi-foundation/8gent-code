@@ -140,6 +140,9 @@ async function mount(cols: number, rows: number, plan: boolean): Promise<FakeStd
 	return stdout;
 }
 
+const pending = (p: Promise<unknown>) => Promise.race([p, tick(5).then(() => "pending")]);
+const onScreen = (stdout: FakeStdout) => strip(stdout.last).includes("[Y] approve");
+
 /** Each of `musts` and the key row on screen, or no card and a refusal. */
 async function wholeOrRefused(
 	stdout: FakeStdout,
@@ -147,6 +150,8 @@ async function wholeOrRefused(
 	musts: string[],
 	count?: [string, number],
 ): Promise<"shown" | "refused"> {
+	// The card drawn or the refusal, however slow the machine; then its last rows.
+	while (!onScreen(stdout) && (await pending(answer)) === "pending") await tick(10);
 	await tick(120);
 	const screen = strip(stdout.last);
 	const settled = await Promise.race([answer, tick(5).then(() => "pending" as const)]);
@@ -226,7 +231,9 @@ test("a card that fits is shown whole and Y approves it", async () => {
 	expect(await wholeOrRefused(stdout, answer, ["HIDDEN_LAST_SERVER_PAYLOAD", "s0:", "s1:"])).toBe(
 		"shown",
 	);
+	while (onScreen(stdout)) await tick(10); // the first card gone
 	const again = askMcpStartApproval(servers(3, (i) => `@scope/pkg-${i}`));
+	while (!onScreen(stdout)) await tick(10); // counted from the card on screen, as below
 	await tick(CARD_MIN_SHOW_MS + 20);
 	settleApprovalKey("y", {}, stdout);
 	expect(await again).toBeNull();
@@ -242,14 +249,12 @@ test("the pilot's single-server card at 160x48 is shown, and Y starts it", async
 	});
 	const answer = askMcpStartApproval([line]);
 	// The wait counts from the card on screen, not from the question: a late draw is not a key too early.
-	while (!strip(stdout.last).includes("[Y] approve")) await tick(10);
+	while (!onScreen(stdout)) await tick(10);
 	await tick(CARD_MIN_SHOW_MS + 20);
 	expect(strip(stdout.last)).toContain("mcp-fake/server.ts");
 	settleApprovalKey("y", {}, stdout);
 	expect(await answer).toBeNull();
 });
-
-const pending = (p: Promise<unknown>) => Promise.race([p, tick(5).then(() => "pending")]);
 
 test("a key before the card has been on screen CARD_MIN_SHOW_MS is claimed, ignored, and restarts the wait", async () => {
 	const stdout = await mount(120, 40, false);
@@ -320,6 +325,7 @@ test("resized after the card was drawn: keys wait again; a shrink that clips it 
 	const stdout = await mount(120, 40, false);
 	const lines = servers(3, (i) => `@scope/pkg-${i}`);
 	let answer = askMcpStartApproval(lines);
+	while (!onScreen(stdout)) await tick(10);
 	await tick(CARD_MIN_SHOW_MS + 20);
 	stdout.rows = 41; // no layout at this size yet
 	expect(settleApprovalKey("y", {}, stdout)).toBe(false);

@@ -54,5 +54,8 @@ export function looksLikeSecret(text: unknown): boolean {
 export const SECRET_NAME_REFUSAL =
 	"That looks like a key, so I did not save it as a name. Add keys with /apikeys, on a masked screen.";
 
+export const SECRET_NAME_NOT_RESET_NOTICE =
+	"A saved name looks like a key, and settings.json could not be saved to reset it. Remove that name from the file.";
+
 export const SECRET_NAME_RESET_NOTICE =
 	"A saved name looked like a key, so I reset it. If it was a real key, revoke it with your provider.";

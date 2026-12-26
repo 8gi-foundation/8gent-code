@@ -256,7 +256,8 @@ describe.if(runCommandSandboxStatus().applied)("live: a sandboxed command", () =
 			],
 			{
 				cwd: proj,
-				env: { ...env(), EIGHT_HOME: home, EIGHT_DATA_DIR: dot },
+				// Keys go to a file: this process never reaches the machine's own key store.
+				env: { ...env(), EIGHT_HOME: home, EIGHT_DATA_DIR: dot, EIGHT_KEY_BACKEND: "file" },
 				stdio: ["pipe", "pipe", "inherit"],
 			},
 		);
@@ -356,7 +357,8 @@ describe.if(runCommandSandboxStatus().applied)("live: a sandboxed command", () =
 		const s = spawnSync(process.execPath, ["-e", saver], {
 			cwd: proj,
 			encoding: "utf8",
-			env: { ...env(), EIGHT_HOME: home, EIGHT_DATA_DIR: dot },
+			// Keys go to a file: this process never reaches the machine's own key store.
+			env: { ...env(), EIGHT_HOME: home, EIGHT_DATA_DIR: dot, EIGHT_KEY_BACKEND: "file" },
 			timeout: 60_000,
 		});
 		expect([s.status, s.stdout.trim().split("\n").pop()]).toEqual([0, "mode Review"]);

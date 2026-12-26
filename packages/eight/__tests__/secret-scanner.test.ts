@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { GROWTH_LIMIT, growth } from "../../../tests/growth";
 import {
 	MAX_ATTACHMENT_BASE64_CHARS,
 	MAX_SCAN_CHARS,
@@ -338,27 +339,16 @@ describe("SecretScanner - mixed and edge", () => {
 });
 
 describe("SecretScanner - performance", () => {
-	it("scrubs 1MB of input in under 50ms", () => {
+	it("scrubs 1MB of input in linear time", () => {
 		// Build ~1MB of mixed content with secrets sprinkled throughout.
 		const filler = "lorem ipsum dolor sit amet ".repeat(40);
 		const aws = "AKIAIOSFODNN7EXAMPLE";
 		const gh = `ghp_${"X".repeat(36)}`;
 		const chunk = `${filler} ${aws} more text ${gh} end\n`;
-		const blocks: string[] = [];
-		let bytes = 0;
-		while (bytes < 1_048_576) {
-			blocks.push(chunk);
-			bytes += chunk.length;
-		}
-		const input = blocks.join("");
-		expect(input.length).toBeGreaterThanOrEqual(1_048_576);
+		const make = (n: number) => chunk.repeat(Math.ceil(n / chunk.length));
 
-		const start = performance.now();
-		const out = scrub(input);
-		const elapsed = performance.now() - start;
-
-		expect(out.redactedCount).toBeGreaterThan(0);
-		expect(elapsed).toBeLessThan(50);
+		expect(scrub(make(1_048_576)).redactedCount).toBeGreaterThan(0);
+		expect(growth(scrub, make, 262_144)).toBeLessThan(GROWTH_LIMIT);
 	});
 });
 

@@ -22,10 +22,13 @@ import { getRunnerConfig } from "../../../../packages/orchestration/role-registr
 // bypass each package's documented API. Suppressed by design.
 // react-doctor-disable-next-line react-doctor/no-barrel-import
 import {
+	SECRET_NAME_NOT_RESET_NOTICE,
 	SECRET_NAME_RESET_NOTICE,
 	looksLikeSecret,
 	resolveRoleName,
 	scrubSecretAgentNames,
+	settingsFileIsReadable,
+	settingsNotSavedLine,
 } from "../../../../packages/settings/index.js";
 import {
 	deleteSession as deleteWindowSession,
@@ -182,7 +185,7 @@ function pruneDeadWindowTabs(tabs: WorkspaceTab[]): WorkspaceTab[] {
 	});
 }
 
-let scrubNoticePending = false;
+let startNotice: string | null = null;
 
 /**
  * On start: a saved agent name or tab title that looks like a key (#5098) is
@@ -191,7 +194,8 @@ let scrubNoticePending = false;
  * Returns true when something was reset.
  */
 export function scrubSecretNames(stateFile: string = STATE_FILE): boolean {
-	let hit = scrubSecretAgentNames();
+	const names = scrubSecretAgentNames();
+	let hit = names === "reset";
 	try {
 		if (fs.existsSync(stateFile)) {
 			const data = JSON.parse(fs.readFileSync(stateFile, "utf-8"));
@@ -217,15 +221,18 @@ export function scrubSecretNames(stateFile: string = STATE_FILE): boolean {
 	} catch {
 		// Best-effort: a corrupt state file is reset elsewhere.
 	}
-	if (hit) scrubNoticePending = true;
+	// A file 8gent cannot read was not checked and will not be saved: the person hears it at once.
+	if (!settingsFileIsReadable()) startNotice = settingsNotSavedLine();
+	else if (names === "not-saved") startNotice = SECRET_NAME_NOT_RESET_NOTICE;
+	else if (hit) startNotice = SECRET_NAME_RESET_NOTICE;
 	return hit;
 }
 
-/** The one notice a scrub earns, once; null when nothing was reset. */
+/** The one notice the check at start earns, once; null when there is nothing to say. */
 export function takeNameScrubNotice(): string | null {
-	if (!scrubNoticePending) return null;
-	scrubNoticePending = false;
-	return SECRET_NAME_RESET_NOTICE;
+	const notice = startNotice;
+	startNotice = null;
+	return notice;
 }
 
 function loadState(): WorkspaceTab[] | null {

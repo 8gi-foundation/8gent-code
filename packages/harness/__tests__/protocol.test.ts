@@ -179,7 +179,7 @@ describe("conformance rubric", () => {
 		it(`catches ${defect} at ${id}`, async () => {
 			const results = await runConformance(new MemoryHarness(defect), memoryFixture);
 			expect(outcome(results, id)).toBe("fail");
-		});
+		}, 20_000); // a defect costs up to two of the fixture's own 2 s waits
 	}
 });
 

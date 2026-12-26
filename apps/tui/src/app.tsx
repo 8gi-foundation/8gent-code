@@ -7073,10 +7073,14 @@ export function App({
 							const mod = await import("../../../packages/settings/index.js");
 							const next = args[0] === "on";
 							const cur = mod.loadSettings();
-							mod.saveSettings({
+							const saved = mod.saveSettings({
 								...cur,
 								voice: { ...cur.voice, outputEnabled: next },
 							});
+							if (!saved) {
+								addSystemMessage(mod.settingsNotSavedLine());
+								return;
+							}
 							addSystemMessage(
 								next
 									? "TTS output enabled. 8gent replies will be spoken."
@@ -8066,6 +8070,8 @@ export function App({
 			const result = onboardingManager.processAnswer(answer.value);
 			const keyError = onboardingManager.takeKeyError();
 			if (keyError) addSystemMessage(keyError);
+			const nameNotSaved = onboardingManager.takeNameNotSaved();
+			if (nameNotSaved) addSystemMessage(nameNotSaved);
 			// A key was saved: carry on with that provider and its model in this
 			// session, no restart (the key is already in this process's env).
 			const picked = result.success ? await onboardingManager.pickModelAfterKey() : null;

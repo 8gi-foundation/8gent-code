@@ -31,7 +31,7 @@ describe("scrubSecretAgentNames", () => {
 			getSettingsFilePath(),
 			JSON.stringify({ agents: { names: { orchestrator: KEY, engineer: "Rishi" } } }),
 		);
-		expect(scrubSecretAgentNames()).toBe(true);
+		expect(scrubSecretAgentNames()).toBe("reset");
 		const names = loadSettings().agents.names;
 		expect(names.orchestrator).toBe(DEFAULT_SETTINGS.agents.names.orchestrator);
 		expect(names.engineer).toBe("Rishi");
@@ -43,7 +43,7 @@ describe("scrubSecretAgentNames", () => {
 			getSettingsFilePath(),
 			JSON.stringify({ agents: { names: { orchestrator: "Eight 🙂", qa: "Mary Jane" } } }),
 		);
-		expect(scrubSecretAgentNames()).toBe(false);
+		expect(scrubSecretAgentNames()).toBeNull();
 		expect(loadSettings().agents.names.orchestrator).toBe("Eight 🙂");
 	});
 });

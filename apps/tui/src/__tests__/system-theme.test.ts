@@ -163,15 +163,15 @@ describe("palette probe", () => {
 	test("a terminal or tmux that swallows the queries times out inside 150 ms and returns null", async () => {
 		const stdin = new FakeStdin();
 		const stdout = fakeStdout();
-		const t0 = performance.now();
-		const bg = await probeTerminalBackground({
+		const bg = probeTerminalBackground({
 			stdin: asStdin(stdin),
 			stdout,
 			env: {},
 			palette: true,
 		});
-		expect(bg).toBeNull();
-		expect(performance.now() - t0).toBeLessThan(150);
+		// Against a 150 ms timer of the same process: a busy machine makes both late, in the same order.
+		const late = new Promise((r) => setTimeout(() => r("late"), 150));
+		expect(await Promise.race([bg, late])).toBeNull();
 	});
 
 	test("no TTY, or EIGHT_OSC11=0, writes nothing", async () => {

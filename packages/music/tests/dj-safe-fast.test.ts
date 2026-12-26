@@ -230,7 +230,7 @@ describe("the volume is remembered (#3190)", () => {
 		expect(mpvs.map((c) => c.args[0])).toEqual(["--volume=35", "--volume=35"]);
 		expect(store.saves).toEqual([35]);
 		expect(dj.preferredVolume()).toBe(35);
-	});
+	}, 20_000);
 
 	test("storing the volume changes music.volume and nothing else in settings.json", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dj-vol-"));

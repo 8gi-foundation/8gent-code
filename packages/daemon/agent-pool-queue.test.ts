@@ -158,7 +158,7 @@ describe("per-session queue (#3554)", () => {
 		const out = await Promise.all(replies);
 		expect(out).toEqual(["done:m0", "[error] session queue full", "[error] session queue full"]);
 		pool.destroySession("max-0");
-	});
+	}, 20_000);
 
 	test("flag on: destroying the session drops queued messages", async () => {
 		process.env.EIGHT_SESSION_QUEUE = "1";

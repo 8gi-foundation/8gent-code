@@ -91,12 +91,13 @@ publish_complete() {
 	if [[ ${#missing[@]} -gt 0 ]]; then
 		die "release ${tag} is missing assets matching: ${missing[*]}; left as draft, not published"
 	fi
-	# SHA256SUMS must list every required asset (except itself) by exact name.
+	# SHA256SUMS must list every required asset by exact name, except itself and its own
+	# signature: that is made from the finished list, so it can never stand in it.
 	local sums name unlisted=()
 	sums="$("$GH" release download "$tag" --pattern SHA256SUMS --output -)" \
 		|| die "could not read SHA256SUMS on ${tag}"
 	while IFS= read -r name; do
-		[[ -n "$name" && "$name" != "SHA256SUMS" ]] || continue
+		[[ -n "$name" && "$name" != "SHA256SUMS" && "$name" != "SHA256SUMS.minisig" ]] || continue
 		for re in "$@"; do
 			if printf '%s\n' "$name" | grep -Eq -- "$re"; then
 				printf '%s\n' "$sums" | awk -v n="$name" '$2 == n { f = 1 } END { exit !f }' || unlisted+=("$name")
@@ -184,6 +185,14 @@ EOF
 	expect_fail "publish-complete: empty SHA256SUMS fails" env GH="$tmp/gh" FAKE_NAMES="$all" FAKE_SUMS="" bash "$self" publish-complete v9.9.9 "${req[@]}"
 	expect_fail "publish-complete: checksum for a prefix of the name does not count" env GH="$tmp/gh" FAKE_NAMES="$all" FAKE_SUMS=$'h1  8gent-windows-x64.exe.bak\nh2  8gent-setup-0.20.0-x64.exe\nh3  8gent-darwin-arm64\nh4  8gi-foundation-8gent-code-0.20.0.tgz' bash "$self" publish-complete v9.9.9 "${req[@]}"
 	if [[ -s "$FAKE_LOG" ]]; then bad "publish-complete: unchecksummed release never calls edit"; else ok "publish-complete: unchecksummed release never calls edit"; fi
+	# The signature is asked for, and is not in the list it signs.
+	local sig=('^SHA256SUMS\.minisig$' "${req[@]}")
+	expect_fail "publish-complete: a missing signature fails" env GH="$tmp/gh" FAKE_NAMES="$all" bash "$self" publish-complete v9.9.9 "${sig[@]}"
+	expect_fail "publish-complete: another file named .minisig still needs its line" env GH="$tmp/gh" FAKE_NAMES="$all"$'\nSHA256SUMS.minisig\nother.minisig' bash "$self" publish-complete v9.9.9 "${sig[@]}" '\.minisig$'
+	if [[ -s "$FAKE_LOG" ]]; then bad "publish-complete: an unsigned release never calls edit"; else ok "publish-complete: an unsigned release never calls edit"; fi
+	expect_pass "publish-complete: a signed full set passes" env GH="$tmp/gh" FAKE_NAMES="$all"$'\nSHA256SUMS.minisig' bash "$self" publish-complete v9.9.9 "${sig[@]}"
+	if grep -q -- 'release edit v9.9.9 --draft=false' "$FAKE_LOG"; then ok "publish-complete: a signed release goes public"; else bad "publish-complete: a signed release goes public"; fi
+	: > "$FAKE_LOG"
 	expect_pass "publish-complete: full set passes" env GH="$tmp/gh" FAKE_NAMES="$all" bash "$self" publish-complete v9.9.9 "${req[@]}"
 	if grep -q -- 'release edit v9.9.9 --draft=false' "$FAKE_LOG"; then ok "publish-complete: flips draft=false"; else bad "publish-complete: flips draft=false"; fi
 

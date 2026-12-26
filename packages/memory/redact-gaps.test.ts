@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { GROWTH_LIMIT, growth } from "../../tests/growth";
 import { validatePath } from "../permissions/path-guard";
 import { evaluatePolicy } from "../permissions/policy-engine";
 import { redact } from "./redact";
@@ -99,27 +100,23 @@ describe("#243 redact: new token shapes are removed", () => {
 			),
 		).toBe(`${bs}"password${bs}":${bs}"[REDACTED_SECRET]${bs}", ${bs}"user${bs}":${bs}"u${bs}"`);
 	});
-	test("the password rule stays linear on 400k characters", () => {
+	test("the password rule stays linear from 400k characters up", () => {
 		const bs = "\\";
-		const n = 400_000;
-		const inputs = [
-			`${bs}"password${bs}":${bs}"${"a".repeat(n)}`,
-			`${bs}"password${bs}":${bs}"${`a${bs}`.repeat(n / 2)}`,
-			`${bs}"password${bs}":${bs}"`.repeat(n / 14),
-			`${bs}"password${bs}":${bs}"${bs.repeat(n)}`,
-			`${bs}"password${bs}":${bs}"${`${bs}${bs}${bs}"`.repeat(n / 4)}`,
-			`"password":"${"a".repeat(n)}`,
-			`"password":"${bs.repeat(n)}`,
-			`"password":"${`${bs}"`.repeat(n / 2)}`,
-			"password:".repeat(n / 9),
-			bs.repeat(n),
+		const inputs: ((n: number) => string)[] = [
+			(n) => `${bs}"password${bs}":${bs}"${"a".repeat(n)}`,
+			(n) => `${bs}"password${bs}":${bs}"${`a${bs}`.repeat(n / 2)}`,
+			(n) => `${bs}"password${bs}":${bs}"`.repeat(n / 14),
+			(n) => `${bs}"password${bs}":${bs}"${bs.repeat(n)}`,
+			(n) => `${bs}"password${bs}":${bs}"${`${bs}${bs}${bs}"`.repeat(n / 4)}`,
+			(n) => `"password":"${"a".repeat(n)}`,
+			(n) => `"password":"${bs.repeat(n)}`,
+			(n) => `"password":"${`${bs}"`.repeat(n / 2)}`,
+			(n) => "password:".repeat(n / 9),
+			(n) => bs.repeat(n),
 		];
-		for (const s of inputs) {
-			const t0 = performance.now();
-			redact(s);
-			expect(performance.now() - t0).toBeLessThan(250);
-		}
-	});
+		// From 400k up: the regex engine changes gear near 150k (two inputs jump tenfold there, once).
+		for (const make of inputs) expect(growth(redact, make, 400_000)).toBeLessThan(GROWTH_LIMIT);
+	}, 30_000);
 	test("an upper case PASSWORD line is redacted once, not twice", () => {
 		expect(redact("DB_PASSWORD=p4ss")).toBe("DB_PASSWORD=[REDACTED_SECRET]");
 	});

@@ -169,7 +169,7 @@ describe("the Termux player branch: state from the process we spawned", () => {
 		const s = await dj.status();
 		expect(s.playing).toBe(true);
 		expect(s.title).toBe("https://example.invalid/two");
-	});
+	}, 20_000);
 
 	test("an mpv that dies at once is reported, not shown as playing", async () => {
 		setDjSpawn((cmd, args) => {

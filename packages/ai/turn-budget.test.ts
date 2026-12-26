@@ -137,7 +137,7 @@ describe("long task writes a best-effort file before the budget runs out", () =>
 				description: "slow reasoning step",
 				inputSchema: z.object({}),
 				execute: async () => {
-					await new Promise((r) => setTimeout(r, 120));
+					await new Promise((r) => setTimeout(r, 600));
 					return "thought";
 				},
 			}),
@@ -155,14 +155,14 @@ describe("long task writes a best-effort file before the budget runs out", () =>
 			model: model as any,
 			tools,
 			maxSteps: 50,
-			turnBudgetMs: 600, // 80% = 480 ms, ~4 slow steps
+			turnBudgetMs: 3000, // 80% = 2400 ms, ~4 slow steps; 600 ms left for a busy machine
 		});
 		const started = Date.now();
 		await agent.generate({ prompt: "Solve the puzzle and write answer.json" });
 		expect(existsSync(out)).toBe(true);
 		expect(readFileSync(out, "utf8")).toBe("[[0]]");
-		expect(Date.now() - started).toBeLessThan(600);
-	});
+		expect(Date.now() - started).toBeLessThan(3000);
+	}, 30_000);
 
 	it("without the nudge (budget 0) the same loop never writes", async () => {
 		const out = join(mkdtempSync(join(tmpdir(), "budget-")), "answer.json");

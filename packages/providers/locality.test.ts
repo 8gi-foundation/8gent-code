@@ -4,8 +4,10 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,6 +130,20 @@ describe("policy storage", () => {
 		expect(st.policy).toBe("local-only");
 		expect(st.why).toContain("could not be read");
 	});
+
+	test.skipIf(process.platform === "win32")(
+		"fails closed: a link to a file that is away, and /route leaves the link alone",
+		() => {
+			const f = join(dir, "settings.json");
+			const away = join(dir, "drive", "settings.json");
+			symlinkSync(away, f);
+			const st = readPolicyState(f);
+			expect(st.policy).toBe("local-only");
+			expect(st.why).toContain("could not be read");
+			expect(routeCommand("local-first", f)).toContain("could not be read");
+			expect(readlinkSync(f)).toBe(away);
+		},
+	);
 
 	test("a BOM-prefixed valid file is read, not dropped to the default", () => {
 		const f = join(dir, "settings.json");

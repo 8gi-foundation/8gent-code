@@ -151,6 +151,11 @@ afterAll(() => {
 	rmSync(dataDir, { recursive: true, force: true });
 });
 
+/** The daemon answers first and makes the session's agent a moment later. */
+async function made(id: string): Promise<void> {
+	for (let i = 0; i < 300 && !pool.hasSession(id); i++) await Bun.sleep(10);
+}
+
 /** A bridge socket that owns the telegram session, like TelegramDaemonBridge.connectDaemon. */
 async function bridge(declare = true): Promise<{ c: Client; sessionId: string }> {
 	const c = new Client(server.port as number);
@@ -159,6 +164,7 @@ async function bridge(declare = true): Promise<{ c: Client; sessionId: string }>
 	await c.next((f) => f.type === "approvals:registered" && f.ok === true);
 	c.send({ type: "session:create", channel: "telegram" });
 	const created = await c.next((f) => f.type === "session:created");
+	await made(created.sessionId);
 	if (declare) c.send({ type: "home:declare" });
 	return { c, sessionId: created.sessionId };
 }
@@ -312,6 +318,7 @@ describe("the Telegram home session", () => {
 			await b.next((f) => f.type === "approvals:registered");
 			b.send({ type: "session:create", channel: "telegram" });
 			const created = await b.next((f) => f.type === "session:created");
+			await made(created.sessionId);
 			b.send({ type: "home:declare" });
 			const c = new Client(gated.port as number);
 			await c.ready;

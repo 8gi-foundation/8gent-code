@@ -5,8 +5,8 @@
  *
  * - loadSettings(): deep-merges the user file with DEFAULT_SETTINGS so adding
  *   new fields stays backward compatible. Tolerates missing/corrupt files.
- * - saveSettings(): pretty-prints JSON, creates ~/.8gent/ on demand, never
- *   throws on filesystem failure (best-effort persistence).
+ * - saveSettings(): pretty-prints JSON, creates ~/.8gent/ on demand, never throws.
+ *   Answers false when nothing was saved, and never replaces a file it cannot read.
  * - getSetting / setSetting: typed key-level helpers that round-trip through
  *   the file so concurrent processes see each other's changes.
  */
@@ -42,7 +42,7 @@ function ensureDir(): void {
 			fs.mkdirSync(dir, { recursive: true });
 		}
 	} catch {
-		// Best-effort. saveSettings will swallow any subsequent write error.
+		// Best-effort. The write after this fails and answers false.
 	}
 }
 
@@ -82,19 +82,13 @@ function deepMerge<T>(defaults: T, user: unknown): T {
  * unreadable, or corrupt. Writers start from this, never from loadSettings().
  */
 export function loadGlobalSettings(): Settings {
-	try {
-		const file = settingsFile();
-		if (!fs.existsSync(file)) {
-			return DEFAULT_SETTINGS;
-		}
-		const raw = fs.readFileSync(file, "utf-8");
-		const parsed = JSON.parse(raw) as unknown;
-		const merged = deepMerge(DEFAULT_SETTINGS, parsed);
-		// Force version to current - older files get implicitly upgraded.
-		return { ...merged, version: DEFAULT_SETTINGS.version };
-	} catch {
-		return DEFAULT_SETTINGS;
-	}
+	// The same reader every save starts from: were they to disagree about what can be
+	// read, a save could write defaults over the person's own choices.
+	const raw = readGlobalFile();
+	if (!raw) return DEFAULT_SETTINGS;
+	const merged = deepMerge(DEFAULT_SETTINGS, raw);
+	// Force version to current - older files get implicitly upgraded.
+	return { ...merged, version: DEFAULT_SETTINGS.version };
 }
 
 /** What the project file changed in the last load: the values to take back out on save. */
@@ -177,31 +171,67 @@ export function loadSettings(cwd: string = process.cwd()): Settings {
 }
 
 /**
- * Persist settings to ~/.8gent/settings.json. Creates the directory if needed.
- * Never throws on filesystem errors. Writes always go to the GLOBAL file. A
- * value the project file supplied and the caller did not change is written
- * back as the global value, so opening /settings in a repo never copies that
- * repo's overrides into the user's own file.
+ * Persist settings to the GLOBAL file. Never throws; false when nothing was saved. A file
+ * that cannot be read is never written over, and what this version does not know in it
+ * (routing, postMessage, a later version's keys) stays as it is (8gent-code#295). A value
+ * the project file supplied and the caller did not change is written back as the global
+ * value, so opening /settings in a repo never copies that repo's overrides into the
+ * user's own file.
  */
-export function saveSettings(s: Settings): void {
+export function saveSettings(s: Settings): boolean {
+	const raw = readGlobalFile();
+	if (!raw) return false;
+	let out = s;
+	if (lastOverlay.length > 0) {
+		const clone = structuredClone(s) as unknown as Record<string, unknown>;
+		for (const o of lastOverlay) {
+			if (JSON.stringify(getPath(s, o.path)) === JSON.stringify(o.projectValue)) {
+				setPath(clone, o.path, o.globalValue);
+			}
+		}
+		out = clone as unknown as Settings;
+	}
+	return writeGlobalFile(layerOver(DEFAULT_SETTINGS, raw, out) as Record<string, unknown>);
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** `next` over `raw`. Where the defaults hold an object, keys only `raw` has are kept. */
+function layerOver(defaults: unknown, raw: unknown, next: unknown): unknown {
+	if (!isObject(defaults) || !isObject(raw) || !isObject(next)) return next;
+	const out: Record<string, unknown> = { ...raw };
+	for (const key of Object.keys(next)) out[key] = layerOver(defaults[key], raw[key], next[key]);
+	return out;
+}
+
+/**
+ * Write the global file: through a link to the file behind it, with that file's own mode.
+ * The half-saved file is made in 8gent's own folder, which a sandboxed command cannot write
+ * to, and never beside a linked file, where one could plant or swap it.
+ */
+function writeGlobalFile(content: Record<string, unknown>): boolean {
 	try {
 		ensureDir();
-		let out = s;
-		if (lastOverlay.length > 0) {
-			const clone = structuredClone(s) as unknown as Record<string, unknown>;
-			for (const o of lastOverlay) {
-				if (JSON.stringify(getPath(s, o.path)) === JSON.stringify(o.projectValue)) {
-					setPath(clone, o.path, o.globalValue);
-				}
-			}
-			out = clone as unknown as Settings;
+		const file = settingsFile();
+		const exists = fs.existsSync(file);
+		const target = exists ? fs.realpathSync(file) : file;
+		const mode = exists ? fs.statSync(target).mode & 0o777 : 0o600;
+		const tmp = `${file}.${process.pid}.tmp`;
+		// Never through something already under this name: it is removed, and the file made new.
+		fs.rmSync(tmp, { force: true });
+		fs.writeFileSync(tmp, `${JSON.stringify(content, null, 2)}\n`, { mode, flag: "wx" });
+		try {
+			fs.renameSync(tmp, target);
+		} catch (e) {
+			// The linked file is on another drive: copy over it, then remove ours.
+			if ((e as NodeJS.ErrnoException)?.code !== "EXDEV") throw e;
+			fs.copyFileSync(tmp, target);
+			fs.rmSync(tmp, { force: true });
 		}
-		const target = settingsFile();
-		const tmp = `${target}.${process.pid}.tmp`;
-		fs.writeFileSync(tmp, `${JSON.stringify(out, null, 2)}\n`, "utf-8");
-		fs.renameSync(tmp, target);
+		return true;
 	} catch {
-		// Best-effort persistence
+		return false;
 	}
 }
 
@@ -210,10 +240,52 @@ export function getSetting<K extends keyof Settings>(key: K): Settings[K] {
 	return loadSettings()[key];
 }
 
-/** Update a single top-level key and persist it to the global file. */
-export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
-	const current = loadGlobalSettings();
-	saveSettings({ ...current, [key]: value });
+/**
+ * The global file as the person has it: {} when there is none, null when it cannot be read.
+ * A link whose file is away (a drive not connected) is not "none": it cannot be read.
+ */
+function readGlobalFile(): Record<string, unknown> | null {
+	const file = settingsFile();
+	try {
+		// Windows Notepad puts a byte order mark in front.
+		const raw = JSON.parse(fs.readFileSync(file, "utf-8").replace(/^\uFEFF/, "")) as unknown;
+		return isObject(raw) ? raw : null;
+	} catch (e) {
+		const none = (e as NodeJS.ErrnoException)?.code === "ENOENT";
+		return none && !fs.lstatSync(file, { throwIfNoEntry: false }) ? {} : null;
+	}
+}
+
+/**
+ * Save one value of the global file, by path, and leave everything else in it as it is,
+ * also keys this version does not know. A file that cannot be read is never written over:
+ * the answer is then false (8gent-code#293).
+ */
+export function setSettingAt(dotted: string, value: unknown): boolean {
+	const raw = readGlobalFile();
+	if (!raw) return false;
+	setPath(raw, dotted, value);
+	return writeGlobalFile(raw);
+}
+
+/** Update a single top-level key and persist it to the global file, unless that cannot be read. */
+export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): boolean {
+	return saveSettings({ ...loadGlobalSettings(), [key]: value });
+}
+
+/** False when there is a settings file and it cannot be read, so nothing will be saved in it. */
+export function settingsFileIsReadable(): boolean {
+	return readGlobalFile() !== null;
+}
+
+/**
+ * Why the last save did not happen, for the person. It never advises removing the file:
+ * without it the local-only choice is gone.
+ */
+export function settingsNotSavedLine(): string {
+	return settingsFileIsReadable()
+		? "~/.8gent/settings.json could not be saved. Your last change is not kept."
+		: "~/.8gent/settings.json could not be read, so your choices are not saved. Fix the file, then start 8gent again.";
 }
 
 /** Absolute path to the settings file (for debugging / display). */

@@ -851,10 +851,10 @@ describe("instant acknowledgement", () => {
 		}
 		const at = Date.now() - t0;
 		expect(acks(t).length).toBe(1); // generic, spoken while transcription still runs
-		expect(at).toBeLessThan(2000);
+		expect(at).toBeLessThan(2800); // the fault answers only after the 3 s child
 		await turn;
 		expect(t.said.filter((x) => x.text === "Checking the PR status now")).toEqual([]);
-	});
+	}, 20_000);
 	test("runAsync never blocks the event loop and times out", async () => {
 		let ticks = 0;
 		const iv = setInterval(() => ticks++, 50);

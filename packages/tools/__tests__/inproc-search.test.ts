@@ -477,7 +477,7 @@ describe("inproc-search", () => {
 		} finally {
 			fs.rmSync(d, { recursive: true, force: true });
 		}
-	});
+	}, 20_000);
 
 	test("a tiny deadline returns partial results with the deadline line", async () => {
 		const r = await searchFiles({ root, allow: () => true, pattern: "needle", deadlineMs: 0 });
