@@ -205,7 +205,7 @@ export function railSpareRows(
 		(2 + 3) +
 		(2 + p.providers.length + asked) +
 		memory +
-		(2 + p.agents.length) +
+		(agentsHaveNews(p.agents) ? 2 + p.agents.length : 0) +
 		(bodyHasNews(p.bodyParts) ? 2 + 3 : 0);
 	return height - RAIL_CHROME_ROWS - used;
 }
@@ -313,6 +313,18 @@ const BODY_PART_LABELS: ReadonlyArray<{ key: keyof BodyPartsRow; label: string }
 export function bodyHasNews(bodyParts: BodyPartsRow | undefined): bodyParts is BodyPartsRow {
 	if (!bodyParts) return false;
 	return BODY_PART_LABELS.some(({ key }) => bodyParts[key] !== "idle");
+}
+
+/**
+ * The 8GENTS section is drawn only when it says something. Nothing running and
+ * one idle row is the resting state (deriveAgents hands back that one row when
+ * no agent is wired), and "○ main" under a heading repeats the header. Any agent
+ * working or blocked, or two or more rows, brings the section back.
+ */
+export function agentsHaveNews(agents: ReadonlyArray<AgentRow>): boolean {
+	if (agents.length === 0) return false;
+	if (agents.length === 1 && agents[0].state === "idle") return false;
+	return true;
 }
 
 function hasMemoryRows(memory: MemoryStats | undefined): memory is MemoryStats {
@@ -474,15 +486,17 @@ export function ActivityRail({
 				</RailSection>
 			) : null}
 
-			<RailSection title="8GENTS">
-				{agents.map((agent) => (
-					<NamedRow
-						key={agent.name}
-						name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
-						color={AGENT_COLOR[agent.state]}
-					/>
-				))}
-			</RailSection>
+			{agentsHaveNews(agents) ? (
+				<RailSection title="8GENTS">
+					{agents.map((agent) => (
+						<NamedRow
+							key={agent.name}
+							name={`${AGENT_GLYPH[agent.state]} ${agent.name}`}
+							color={AGENT_COLOR[agent.state]}
+						/>
+					))}
+				</RailSection>
+			) : null}
 
 			{bodyHasNews(bodyParts) ? (
 				<RailSection title="BODY">

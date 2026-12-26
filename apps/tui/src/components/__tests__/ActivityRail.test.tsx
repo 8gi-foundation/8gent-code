@@ -244,6 +244,32 @@ describe("ActivityRail", () => {
 		});
 	});
 
+	describe("8GENTS section says something or is not drawn", () => {
+		const draw = (agents: ActivityRailProps["agents"]) =>
+			renderToString(<ActivityRail {...baseProps} agents={agents} />, { columns: 34 });
+
+		test("only the resting idle row: no 8GENTS heading and no row", () => {
+			const out = draw([{ name: "main", state: "idle" }]);
+			expect(out).not.toContain("8GENTS");
+			expect(out).not.toContain("○ main");
+			// The sections either side are still there.
+			expect(out).toContain("PROVIDERS");
+		});
+
+		test("an agent working brings the section back", () => {
+			const out = draw([{ name: "Core", state: "active" }]);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("● Core");
+		});
+
+		test("two idle agents are real rows and stay listed", () => {
+			const out = draw([{ name: "Research", state: "idle" }, { name: "Reviewer", state: "idle" }]);
+			expect(out).toContain("8GENTS");
+			expect(out).toContain("○ Research");
+			expect(out).toContain("○ Reviewer");
+		});
+	});
+
 	test("section headings and data rows are separate blocks", () => {
 		const blocks = railColumn({ ...baseProps, tasks: [] });
 		const tasks = blocks[1] as AnyElement;
