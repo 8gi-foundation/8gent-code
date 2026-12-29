@@ -44,6 +44,8 @@ const NAMES = [
 	"GIT_AUTHOR_NAME",
 ];
 let dir: string;
+/** Stand-in programs live here: one inside the work folder is never started. */
+let beside: string;
 let ex: ToolExecutor;
 const saved: Record<string, string | undefined> = {};
 
@@ -55,6 +57,7 @@ beforeEach(() => {
 	process.env.FAKE_SECRET_KEY = CANARY;
 	process.env.FAKE_DEPLOY_KEY = `${CANARY}-deploy`;
 	dir = mkdtempSync(join(tmpdir(), "child-env-"));
+	beside = mkdtempSync(join(tmpdir(), "child-env-bin-"));
 	ex = new ToolExecutor(dir);
 });
 
@@ -64,6 +67,7 @@ afterEach(() => {
 		else process.env[n] = saved[n];
 	}
 	rmSync(dir, { recursive: true, force: true });
+	rmSync(beside, { recursive: true, force: true });
 });
 
 const run = (command: string) => ex.execute("run_command", { command }) as Promise<string>;
@@ -161,7 +165,7 @@ describe("other model-reachable spawn paths", () => {
 	test.skipIf(process.platform === "win32")(
 		"gh helper gets GH_TOKEN, run_command does not, canary never",
 		async () => {
-			const bin = join(dir, "bin");
+			const bin = join(beside, "bin");
 			mkdirSync(bin);
 			writeFileSync(
 				join(bin, "gh"),
@@ -190,7 +194,7 @@ describe("other model-reachable spawn paths", () => {
 		// Stands in front of git and records the environment each call gets.
 		const dump = join(dir, "git-env.txt");
 		const real = Bun.which("git");
-		const bin = join(dir, "bin");
+		const bin = join(beside, "bin");
 		mkdirSync(bin);
 		writeFileSync(join(bin, "git"), `#!/bin/sh\nenv >> "${dump}"\nexec "${real}" "$@"\n`);
 		chmodSync(join(bin, "git"), 0o755);

@@ -13,6 +13,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { findOutside, ownProgram } from "../core/outside-project";
 
 export interface OfficerVoice {
 	/** macOS `say` voice name - the fallback path and the TableVoice identity. */
@@ -76,9 +77,7 @@ const SUPERTONIC_CANDIDATES = [
 
 export function findSupertonic(): string | null {
 	for (const p of SUPERTONIC_CANDIDATES) if (existsSync(p)) return p;
-	const which = spawnSync("which", ["supertonic"], { encoding: "utf8" });
-	const found = which.stdout?.trim();
-	return found && existsSync(found) ? found : null;
+	return findOutside("supertonic");
 }
 
 /**
@@ -116,7 +115,7 @@ export function estimateReadingMs(text: string): number {
 /** Real duration of a wav, via ffprobe. Returns null when it cannot be read. */
 export function probeDurationMs(wavPath: string): number | null {
 	const r = spawnSync(
-		"ffprobe",
+		ownProgram("ffprobe"),
 		["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", wavPath],
 		{ encoding: "utf8" },
 	);
@@ -163,7 +162,16 @@ export function narrateTurn(opts: NarrateOptions): NarrationResult {
 
 	const r = spawnSync(
 		bin,
-		["tts", text, "-o", opts.outPath, "--voice", opts.voice.supertonic, "--steps", String(opts.steps ?? 8)],
+		[
+			"tts",
+			text,
+			"-o",
+			opts.outPath,
+			"--voice",
+			opts.voice.supertonic,
+			"--steps",
+			String(opts.steps ?? 8),
+		],
 		{ encoding: "utf8", timeout: 120_000 },
 	);
 	if (r.status !== 0 || !existsSync(opts.outPath)) {

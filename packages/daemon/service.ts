@@ -17,6 +17,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { ownFile } from "../core/outside-project";
 import { isAndroidHost } from "../voice/termux";
 import { portVerdict, probePort } from "./port-probe";
 
@@ -471,7 +472,7 @@ export function powershellArgv(script: string): string[] {
 async function exec(argv: string[]): Promise<CommandResult & { stderr: string }> {
 	try {
 		// env is explicit so a PATH changed after startup (a test's fake `sv`) is the one searched.
-		const proc = Bun.spawn(argv, {
+		const proc = Bun.spawn([ownFile(argv[0] as string), ...argv.slice(1)], {
 			stdout: "pipe",
 			stderr: "pipe",
 			stdin: "ignore",

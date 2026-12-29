@@ -4,8 +4,8 @@
  * in the environment that choose its project, and decides nothing.
  */
 
-import { spawnSync } from "node:child_process";
 import * as path from "node:path";
+import { gitRead } from "../core/git-read";
 import { namesSecret } from "./read-allow";
 
 /** The acts a person can name when a run starts (`8gent run --allow-send push,pr`). */
@@ -207,7 +207,7 @@ function sendOf(argv: string[], aliasPushes: (name: string) => boolean): Send | 
 /** Where each remote pushes to in this folder, after git's own rewriting of addresses. */
 export function pushAddresses(dir: string): Map<string, string> {
 	const out = new Map<string, string>();
-	const r = spawnSync("git", ["-C", dir, "remote", "-v"], { encoding: "utf8", timeout: 2000 });
+	const r = gitRead(dir, ["remote", "-v"]);
 	for (const line of (r.stdout ?? "").split("\n")) {
 		const m = /^(\S+)\t(.+) \(push\)$/.exec(line);
 		if (m) out.set(m[1], `${out.get(m[1]) ?? ""}${m[2]}\n`);

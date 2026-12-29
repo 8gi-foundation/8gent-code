@@ -88,18 +88,36 @@ export async function askMcpApproval(
 export const MCP_START_APPROVAL_ACTION = "Start MCP servers";
 
 /** Ask once before MCP servers start, one line per server; null to start, else the refusal. */
-export async function askMcpStartApproval(servers: string[]): Promise<string | null> {
+export async function askMcpStartApproval(
+	servers: string[],
+	readsProject: string[] = [],
+): Promise<string | null> {
 	const n = `${servers.length} MCP server${servers.length === 1 ? "" : "s"}`;
 	const cwd = oneLine(process.cwd());
+	const lines = servers.map((l) => `- ${l}`).join("\n");
+	const note = readsProject.length
+		? `\nThese look into ${cwd} first and can run what lies there:\n${readsProject.map((l) => `- ${l}`).join("\n")}`
+		: "";
+	const declined =
+		"[PERMISSION DENIED] The person declined to start the MCP servers. No server was started. Do not retry; the answer stands for this session, and the person can restart the session to be asked again.";
+	// Infinite mode starts servers without a question, but not what the project may have brought.
+	if (note && getPermissionManager().isInfiniteMode())
+		return (await getPermissionManager().askThisCall(
+			MCP_START_APPROVAL_ACTION,
+			`In ${cwd}.${note}`,
+			lines,
+		))
+			? null
+			: declined;
 	return askPerson(
 		{
 			action: MCP_START_APPROVAL_ACTION,
-			command: `start ${n} from your MCP config (working directory ${cwd}):\n${servers.map((l) => `- ${l}`).join("\n")}`,
+			command: `start ${n} from your MCP config (working directory ${cwd}):\n${lines}${note}`,
 			full: true,
-			details: `Using MCP starts these servers from your MCP config, as configured, in ${cwd}:\n${servers.map((l) => `- ${l}`).join("\n")}`,
+			details: `Using MCP starts these servers from your MCP config, as configured, in ${cwd}:\n${lines}${note}`,
 		},
 		"[BLOCKED] Starting MCP servers needs the person's approval and there is no one to ask in this session. No server was started. Do not retry; restart the session with a person present to be asked again.",
-		"[PERMISSION DENIED] The person declined to start the MCP servers. No server was started. Do not retry; the answer stands for this session, and the person can restart the session to be asked again.",
+		declined,
 		"[BLOCKED] The MCP servers were not offered for approval: the approval card must show every server in full and it does not fit on this screen. No server was started. Do not retry; the person can list fewer servers in ~/.8gent/mcp.json or make the window larger, then restart the session to be asked again.",
 	);
 }

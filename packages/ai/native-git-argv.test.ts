@@ -14,7 +14,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fakeExecutable } from "../../tests/fake-exe";
-import { getPermissionManager, resetPermissionManager } from "../permissions";
+import {
+	getPermissionManager,
+	resetPermissionManager,
+	runWithChannelApprover,
+} from "../permissions";
 import {
 	canApplySeatbelt,
 	onRunCommandUnsandboxed,
@@ -56,6 +60,9 @@ function call(name: keyof typeof agentTools, input: Record<string, unknown> = {}
 	const run = agentTools[name].execute as unknown as Exec;
 	return run(input, { toolCallId: "t", messages: [] });
 }
+
+/** With a person there who says yes to what the repository names. */
+const saidYes = (f: () => Promise<string>) => runWithChannelApprover(async () => "approved", f);
 
 function git(...args: string[]): string {
 	return execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
@@ -279,8 +286,11 @@ describe("normal operations still work against a real repo", () => {
 			const remote = path.join(scratch, "remote.git");
 			const saw = path.join(scratch, "saw");
 			fs.mkdirSync(saw);
-			const script = (file: string, body: string) =>
+			const script = (file: string, body: string) => {
+				// A new file: Linux refuses to write into a program that still runs.
+				fs.rmSync(file, { force: true });
 				fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+			};
 			const note = (name: string) => `touch "${saw}/${name}\${SSH_AUTH_SOCK:+-with-agent}"`;
 			script(
 				path.join(scratch, "bin", "ssh"),
@@ -307,7 +317,7 @@ describe("normal operations still work against a real repo", () => {
 
 				fs.writeFileSync(path.join(repo, "d.txt"), "d\n");
 				await call("git_add", { files: "d.txt" });
-				const said = await call("git_commit", { message: "add d" });
+				const said = await saidYes(() => call("git_commit", { message: "add d" }));
 				if (runCommandSandboxStatus().applied) {
 					expect(said).toContain("add d");
 					expect(fs.readdirSync(saw).sort()).toEqual(["pre-commit", "ssh-with-agent"]);
@@ -440,8 +450,8 @@ describe("the argv runner gets the run_command OS sandbox (#4009, #3612)", () =>
 			fs.writeFileSync(attributes, "e.txt filter=x\n");
 			fs.writeFileSync(path.join(repo, "e.txt"), "e\n");
 			try {
-				await call("git_add", { files: "e.txt" });
-				// Positive control: the config code did run, inside the sandbox.
+				await saidYes(() => call("git_add", { files: "e.txt" }));
+				// Positive control: the config code did run after a yes, inside the sandbox.
 				expect(fs.existsSync(ran)).toBe(true);
 				expect(fs.readFileSync(hooks, "utf8")).toBe("- event: never\n");
 			} finally {

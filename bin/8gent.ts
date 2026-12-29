@@ -8,7 +8,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { safeBunFlags } from "../packages/core/bun-flags";
+import { bunFlagsFor, safeBunFlags } from "../packages/core/bun-flags";
+import { gitRead, savedGitPassword } from "../packages/core/git-read";
+import { outsideEnv, ownProgram } from "../packages/core/outside-project";
 import { systemProgram } from "../packages/core/system-program";
 import { normalizeSubcommand, unknownSubcommandLines } from "../packages/eight/subcommand-match.ts";
 import { refuseIfNested } from "../packages/permissions/nested-guard";
@@ -18,7 +20,7 @@ import { nodeExecPath, tuiProcessEnv } from "./termux-exec.js";
 // An 8gent tool shell marks its child env; a second 8gent inside it refuses to start (#4715).
 refuseIfNested();
 
-const VERSION = "0.20.52";
+const VERSION = "0.20.53";
 const RELAUNCH_EXIT_CODE = 75; // packages/eight/update-resume.ts
 
 // Two different "here" directories matter, and conflating them is what broke
@@ -1267,7 +1269,7 @@ async function benchmarkCommand(args: string[]) {
 	const benchmarkPath = path.join(root, "scripts", "benchmark.ts");
 	const { spawn } = await import("node:child_process");
 	// cwd is the 8gent checkout, which can be a workspace: no bunfig.toml or .env from it (#4013).
-	const proc = spawn("bun", [...safeBunFlags(), "run", benchmarkPath, ...args], {
+	const proc = spawn(process.execPath, [...safeBunFlags(), "run", benchmarkPath, ...args], {
 		stdio: "inherit",
 		cwd: root,
 	});
@@ -1285,7 +1287,7 @@ async function demoCommand(args: string[]) {
 	const demoPath = path.join(root, "scripts", "demo-savings.ts");
 	const { spawn } = await import("node:child_process");
 	// cwd is the 8gent checkout, which can be a workspace: no bunfig.toml or .env from it (#4013).
-	const proc = spawn("bun", [...safeBunFlags(), "run", demoPath, ...args], {
+	const proc = spawn(process.execPath, [...safeBunFlags(), "run", demoPath, ...args], {
 		stdio: "inherit",
 		cwd: root,
 	});
@@ -1525,7 +1527,7 @@ async function spawnTui(tuiPath: string, args: string[]): Promise<void> {
 	// directory is not read (#3894), and user args reach the TUI unparsed.
 	let proc: ReturnType<typeof spawn>;
 	if (tuiPath === EMBEDDED_TUI) {
-		proc = spawn(process.execPath, args, {
+		proc = spawn(process.execPath, [...bunFlagsFor(process.execPath), ...args], {
 			stdio: "inherit",
 			env: { ...process.env, ...launcherEnv, [COMPILED_TUI_ENV]: "1" },
 		});
@@ -1540,7 +1542,7 @@ async function spawnTui(tuiPath: string, args: string[]): Promise<void> {
 		);
 	} else {
 		// Same as the compiled path: never the user's cwd bunfig.toml or .env (#4013).
-		proc = spawn("bun", [...safeBunFlags(), "run", tuiPath, ...args], {
+		proc = spawn(process.execPath, [...safeBunFlags(), "run", tuiPath, ...args], {
 			stdio: "inherit",
 			env: { ...process.env, ...launcherEnv },
 		});
@@ -1732,7 +1734,7 @@ async function petCommand(args: string[]) {
 			const { spawn: sp } = await import("node:child_process");
 			const { homedir } = await import("node:os");
 			const logPath = path.join(homedir(), ".8gent", "lil-eight.log");
-			sp("tail", ["-f", logPath], { stdio: "inherit" });
+			sp(ownProgram("tail"), ["-f", logPath], { stdio: "inherit" });
 			break;
 		}
 		case "status":
@@ -2924,10 +2926,11 @@ async function statusCommand(args: string[]) {
 
 	// Check Ollama
 	try {
-		const { exec } = await import("node:child_process");
+		const { execFile } = await import("node:child_process");
 		const { promisify } = await import("node:util");
-		const execAsync = promisify(exec);
-		const { stdout } = await execAsync("ollama list 2>/dev/null");
+		const { stdout } = await promisify(execFile)(ownProgram("ollama"), ["list"], {
+			env: outsideEnv(),
+		});
 		const models = stdout
 			.split("\n")
 			.slice(1)
@@ -2964,14 +2967,12 @@ async function statusCommand(args: string[]) {
 
 	// Git status
 	try {
-		const { exec } = await import("node:child_process");
-		const { promisify } = await import("node:util");
-		const execAsync = promisify(exec);
-		const { stdout: branch } = await execAsync("git rev-parse --abbrev-ref HEAD", { cwd });
-		const { stdout: hash } = await execAsync("git rev-parse --short HEAD", {
-			cwd,
-		});
-		status.git = { branch: branch.trim(), commit: hash.trim() };
+		const read = (...args: string[]) => {
+			const r = gitRead(cwd, ["rev-parse", ...args, "HEAD"]);
+			if (r.status !== 0) throw new Error("not a repository");
+			return r.stdout.trim();
+		};
+		status.git = { branch: read("--abbrev-ref"), commit: read("--short") };
 	} catch {
 		status.git = { branch: null, commit: null };
 	}
@@ -3016,22 +3017,18 @@ async function reviewCommand(args: string[]) {
 	const prNumber = flags.pr as string | undefined;
 	const diffFile = flags.diff as string | undefined;
 
-	const { reviewDiff, reviewProviderNames } = await import("../packages/ci/review");
-	const { execSync } = await import("node:child_process");
+	const { pullRequestDiff, reviewDiff, reviewProviderNames, workingDiff } = await import(
+		"../packages/ci/review"
+	);
 
 	let diff: string;
 	try {
 		if (diffFile) {
 			diff = fs.readFileSync(diffFile, "utf-8");
 		} else if (prNumber) {
-			diff = execSync(`gh pr diff ${prNumber}`, { encoding: "utf-8" });
+			diff = pullRequestDiff(prNumber);
 		} else {
-			diff = execSync("git diff HEAD", { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
-			if (!diff.trim())
-				diff = execSync("git diff --cached", {
-					encoding: "utf-8",
-					stdio: ["ignore", "pipe", "pipe"],
-				});
+			diff = workingDiff(process.cwd());
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -3191,8 +3188,12 @@ async function stackCommand(): Promise<void> {
  * is nothing to configure and nothing to get wrong.
  */
 async function runsCommand(argv: string[]) {
-	const { parseRemote } = await import("../packages/eight/doctor-environment.ts");
-	const { readRuns, formatRuns } = await import("../packages/eight/forge-runs.ts");
+	const { MAY_HOLD_A_PASSWORD, parseRemote } = await import(
+		"../packages/eight/doctor-environment.ts"
+	);
+	const { forgeToken, readRuns, formatRuns } = await import("../packages/eight/forge-runs.ts");
+	const { resolveHome } = await import("../packages/core/home.ts");
+	const { trustedEnvValue } = await import("../packages/core/security-env.ts");
 
 	const flag = (name: string): string | undefined => {
 		const i = argv.indexOf(name);
@@ -3201,28 +3202,18 @@ async function runsCommand(argv: string[]) {
 	const asJson = argv.includes("--json");
 	const limit = Number(flag("--limit") ?? "10") || 10;
 
-	let remote = "";
-	try {
-		const { execSync } = require("node:child_process") as typeof import("node:child_process");
-		remote = String(
-			execSync("git remote get-url origin", {
-				encoding: "utf-8",
-				stdio: ["ignore", "pipe", "ignore"],
-				timeout: 5000,
-			}),
-		).trim();
-	} catch {
-		remote = "";
-	}
+	const origin = gitRead(process.cwd(), ["remote", "get-url", "origin"], 5000);
+	const remote = origin.status === 0 ? origin.stdout.trim() : "";
 
 	// --repo lets you read someone else's factory; it needs EIGHT_FORGE for the base url,
 	// because a bare owner/name says nothing about where the forge is.
 	const override = flag("--repo");
 	const parsed = override ? parseRemote(`https://example.invalid/${override}`) : parseRemote(remote);
-	if (!parsed) {
+	// The address itself is not repeated: it can hold a password.
+	if (!parsed || MAY_HOLD_A_PASSWORD.test(parsed.webUrl)) {
 		console.error(
 			remote
-				? `  ${remote} is not an http(s) or scp-style remote, so there is no forge to read`
+				? "  the origin remote is not a plain http(s) or scp-style address, so there is no forge to read"
 				: "  no origin remote here, and no --repo given: there is no forge to read",
 		);
 		process.exitCode = 1;
@@ -3230,43 +3221,26 @@ async function runsCommand(argv: string[]) {
 	}
 	const apiBase = override ? (process.env.EIGHT_FORGE ?? "") : parsed.apiBase;
 	if (!apiBase) {
-		console.error("  --repo needs EIGHT_FORGE set to the forge base url, e.g. http://localhost:3000");
+		console.error("  --repo needs EIGHT_FORGE set to the address of its git server, e.g. https://git.example.com");
 		process.exitCode = 1;
 		return;
 	}
 
-	// Three sources, in order: the explicit variable, git's own credential store (where a
-	// person already keeps one for this host), then the estate's file.
-	// Cheapest first, and every subprocess bounded: env, then the estate's file, then git's
-	// credential store. git was first and it HUNG - no helper, or a helper waiting on a
-	// prompt - which made the whole command hang for 200 s with no output.
-	const readToken = (): string => {
-		if (process.env.EIGHT_FORGE_TOKEN) return process.env.EIGHT_FORGE_TOKEN;
-		try {
-			const fs = require("node:fs") as typeof import("node:fs");
-			const path = require("node:path") as typeof import("node:path");
-			const f = path.join(process.env.HOME ?? "", ".8gi-repo-token");
-			if (fs.existsSync(f)) return fs.readFileSync(f, "utf-8").trim();
-		} catch {
-			// no file: ask git, which is where a person may keep one for this host
-		}
-		try {
-			const { execSync } = require("node:child_process") as typeof import("node:child_process");
-			const host = apiBase.replace(/^https?:\/\//, "");
-			const out = String(
-				execSync(`printf 'protocol=https\\nhost=${host}\\n\\n' | timeout 3 git credential fill`, {
-					encoding: "utf-8",
-					stdio: ["ignore", "pipe", "ignore"],
-					timeout: 5000,
-				}),
-			);
-			const pass = out.split("\n").find((l) => l.startsWith("password="));
-			if (pass) return pass.slice("password=".length).trim();
-		} catch {
-			// no credential for this host: the request goes unauthenticated and the reader says so
-		}
-		return "";
-	};
+	// The project names the server, so forgeToken decides which token may go there. Git's own store
+	// is asked last: it can wait on a prompt (bounded).
+	const readToken = (): string =>
+		forgeToken(apiBase, {
+			token: process.env.EIGHT_FORGE_TOKEN,
+			forge: process.env.EIGHT_FORGE ? (trustedEnvValue("EIGHT_FORGE") ?? "") : undefined,
+			file: () => {
+				try {
+					return fs.readFileSync(path.join(resolveHome(), ".8gi-repo-token"), "utf-8");
+				} catch {
+					return "";
+				}
+			},
+			saved: savedGitPassword,
+		});
 
 	const report = await readRuns({
 		repoUrl: parsed.webUrl,
@@ -3356,7 +3330,6 @@ async function runsCommand(argv: string[]) {
 	}
 
 async function doctorCommand() {
-	const { execSync } = require("node:child_process");
 	const green = (s: string) => `\x1b[32m\u2713 ${s}\x1b[0m`;
 	const red = (s: string) => `\x1b[31m\u2717 ${s}\x1b[0m`;
 	const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
@@ -3434,11 +3407,10 @@ async function doctorCommand() {
 		}
 	}
 
+	const { findOutside } = await import("../packages/core/outside-project.ts");
 	for (const t of ["mpv", "yt-dlp", "rg"]) {
-		try {
-			execSync(`which ${t}`, { stdio: "ignore" });
-			console.log(green(`${t} installed`));
-		} catch {
+		if (findOutside(t)) console.log(green(`${t} installed`));
+		else {
 			console.log(red(`${t} not found`));
 			issues++;
 		}

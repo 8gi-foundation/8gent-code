@@ -21,7 +21,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { GIT_READ_CONFIG, GIT_READ_ENV } from "../../core/git-read.js";
+import { GIT_READ_CONFIG, GIT_READ_ENV, gitRead } from "../../core/git-read.js";
+import { outsideEnv, ownProgram } from "../../core/outside-project.js";
 import {
 	type IntentRecord,
 	appendRecord,
@@ -84,11 +85,7 @@ export function buildSignature(): string {
 	try {
 		version = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")).version;
 	} catch {}
-	const git = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], {
-		cwd: pkgRoot,
-		encoding: "utf8",
-		timeout: 2000,
-	});
+	const git = gitRead(pkgRoot, ["rev-parse", "--short=12", "HEAD"]);
 	const sha = git.status === 0 ? git.stdout.trim() : "";
 	build = sha ? `${version}+${sha}` : version;
 	return build;
@@ -99,9 +96,9 @@ export function resetBuildSignature(): void {
 }
 
 function git(dir: string, args: string[]): string | null {
-	const r = spawnSync("git", [...GIT_READ_CONFIG, ...args], {
+	const r = spawnSync(ownProgram("git"), [...GIT_READ_CONFIG, ...args], {
 		cwd: dir,
-		env: { ...process.env, ...GIT_READ_ENV },
+		env: { ...outsideEnv(), ...GIT_READ_ENV },
 		encoding: "utf8",
 		timeout: 5000,
 	});

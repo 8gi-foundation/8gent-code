@@ -6,6 +6,10 @@
  * on this computer.
  */
 
+import { type SpawnSyncReturns, spawnSync } from "node:child_process";
+import { resolveHome } from "./home";
+import { outsideEnv, ownProgram } from "./outside-project";
+
 /** Goes before the subcommand. */
 export const GIT_READ_CONFIG: readonly string[] = [
 	"-c",
@@ -28,3 +32,45 @@ export const GIT_READ_ENV = {
 /** True when git lacked an object and answered without it: `ls-files` still exits 0 then. */
 export const gitReadIncomplete = (stderr: string | null | undefined): boolean =>
 	/^error: (could not|unable to) read/im.test(stderr ?? "");
+
+/**
+ * One such read, started without a shell. Not for `status`, for `diff` against the work tree or
+ * for a command that writes: those can start a filter the repository names, and no switch turns
+ * that off. Use readWorkTree (eight/harness/daemon-git.ts) or planToolGit (tool-git.ts) there.
+ * Nor for reading the three settings above: it would answer with the switches.
+ */
+export function gitRead(
+	dir: string,
+	args: readonly string[],
+	timeout = 2000,
+): SpawnSyncReturns<string> {
+	return spawnSync(ownProgram("git", dir), [...GIT_READ_CONFIG, "-C", dir, ...args], {
+		encoding: "utf8",
+		timeout,
+		maxBuffer: 64 * 1024 * 1024,
+		windowsHide: true,
+		stdio: ["ignore", "pipe", "pipe"],
+		env: { ...outsideEnv(dir), ...GIT_READ_ENV },
+	});
+}
+
+/**
+ * The password git keeps for an https host, or "". Asked from the home folder: a credential helper
+ * is a program, and the one that answers has to be the person's own, not one a project names.
+ */
+export function savedGitPassword(host: string, home = resolveHome()): string {
+	if (!/^[\w.:[\]-]+$/.test(host)) return "";
+	const env: NodeJS.ProcessEnv = { ...outsideEnv(), GIT_TERMINAL_PROMPT: "0" };
+	for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete env[k];
+	const r = spawnSync(ownProgram("git"), [...GIT_READ_CONFIG, "credential", "fill"], {
+		cwd: home,
+		encoding: "utf8",
+		timeout: 3000,
+		windowsHide: true,
+		input: `protocol=https\nhost=${host}\n\n`,
+		stdio: ["pipe", "pipe", "ignore"],
+		env,
+	});
+	const line = (r.stdout ?? "").split("\n").find((l) => l.startsWith("password="));
+	return line ? line.slice("password=".length).trim() : "";
+}

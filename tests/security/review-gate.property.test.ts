@@ -19,6 +19,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 
 const REPO = join(import.meta.dir, "..", "..");
 const WORKFLOW = join(REPO, ".github", "workflows", "8gent-review.yml");
@@ -26,6 +27,23 @@ const WORKFLOW = join(REPO, ".github", "workflows", "8gent-review.yml");
 interface GateViolation {
 	readonly property: string;
 	readonly detail: string;
+}
+
+interface Step {
+	readonly run?: string;
+	readonly if?: unknown;
+	readonly "continue-on-error"?: unknown;
+}
+
+/** The check of the verdict: from its `if` to its `fi`. */
+const VERDICT_CHECK = /^[ \t]*if ! grep -q "\^VERDICT OK\$" \S+; then\n([\s\S]*?)^[ \t]*fi$/m;
+
+/** The step that asks for the verdict. */
+function verdictStep(text: string): Step | undefined {
+	const jobs = parse(text).jobs as Record<string, { steps?: Step[] }>;
+	return Object.values(jobs)
+		.flatMap((j) => j.steps ?? [])
+		.find((s) => /^\s*bun scripts\/require-review-verdict\.ts\b/m.test(s.run ?? ""));
 }
 
 /**
@@ -55,15 +73,24 @@ function gateViolations(text: string): GateViolation[] {
 		});
 	}
 
-	// 2. A missing verdict must fail the job. The workflow needs a check that errors and
-	//    exits non-zero when the verdict is absent.
-	const errorsOnFailure = lines.filter((l) => l.includes("::error::")).length;
-	const exitsOnFailure = lines.filter((l) => /^\s*exit 1\s*$/.test(l)).length;
-	if (errorsOnFailure === 0 || exitsOnFailure === 0) {
+	// 2. A missing verdict must fail the job. Not any "::error::" with any "exit 1": the check
+	//    of the verdict itself, in the step that asks for the verdict. An empty diff has its own
+	//    error, and that one must not stand in for this one.
+	const verdict = verdictStep(text);
+	if (!verdict) {
 		violations.push({
 			property: "a missing verdict fails the job",
-			detail: `no ::error:: and exit 1 pair found (errors=${errorsOnFailure}, exits=${exitsOnFailure})`,
+			detail: "no step runs scripts/require-review-verdict.ts",
 		});
+	} else {
+		const check = VERDICT_CHECK.exec(verdict.run ?? "")?.[1].split("\n") ?? [];
+		const says = check.some((l) => /^\s*echo "::error::/.test(l));
+		const stops = check.some((l) => /^\s*exit 1\s*$/.test(l));
+		if (!says || !stops || verdict["continue-on-error"] || verdict.if)
+			violations.push({
+				property: "a missing verdict fails the job",
+				detail: `the step that decides the verdict does not fail without one (says=${says}, stops=${stops})`,
+			});
 	}
 
 	// 3. The API keys must not be at job level, where every step in the job can read
@@ -121,10 +148,26 @@ describe("the review gate", () => {
 			expect(names).toContain("the reviewer's exit code is not swallowed");
 		});
 
-		test("removing the verdict check is caught", () => {
-			const weakened = real.replace(/^\s*echo "::error::.*$/m, "").replace(/^\s*exit 1$/m, "");
+		const caught = (weakened: string) => {
+			expect(weakened).not.toBe(real); // the control really changed the file
 			const names = gateViolations(weakened).map((v) => v.property);
 			expect(names).toContain("a missing verdict fails the job");
+		};
+
+		test("removing the verdict check is caught, with every other error left in", () => {
+			const weakened = real.replace(VERDICT_CHECK, "");
+			expect(weakened).toMatch(/::error::[\s\S]*?^\s*exit 1$/m); // the others are still there
+			caught(weakened);
+		});
+
+		test("a verdict check that says so but does not stop is caught", () => {
+			caught(real.replace(VERDICT_CHECK, (m) => m.replace(/^\s*exit 1\n/m, "")));
+		});
+
+		test("a verdict step that may fail is caught", () => {
+			caught(
+				real.replace(/^( *)- name: Post review comment.*$/m, "$&\n$1  continue-on-error: true"),
+			);
 		});
 
 		test("moving a secret to job level is caught", () => {

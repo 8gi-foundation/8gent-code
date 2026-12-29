@@ -12,6 +12,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
+import { outsideProject } from "../core/outside-project";
 
 type Env = Record<string, string | undefined>;
 export interface Colour {
@@ -70,7 +71,9 @@ export function findMediaTool(name: "ffmpeg" | "ffprobe", env: Env = process.env
 	const override = env[`EIGHT_${name.toUpperCase()}_PATH`]?.trim();
 	if (override) return existsSync(override) ? override : null;
 	const dirs = [
-		...(env.PATH ?? "").split(delimiter).filter(Boolean),
+		...outsideProject(env.PATH ?? "")
+			.split(delimiter)
+			.filter(Boolean),
 		"/opt/homebrew/bin",
 		"/usr/local/bin",
 		"/usr/bin",

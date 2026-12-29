@@ -17,6 +17,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { findOutside, ownProgram } from "../core/outside-project.js";
 import { killProcessTree, shellInvocation } from "../core/shell";
 import { systemProgram } from "../core/system-program";
 import type { IsolationLevel, SandboxOptions, SandboxResult } from "./sandbox-types.js";
@@ -98,17 +99,7 @@ function safeEnv(extra: Record<string, string> = {}): Record<string, string> {
 
 /** Check if a binary is available on PATH */
 async function hasBinary(bin: string): Promise<boolean> {
-	try {
-		const proc = Bun.spawn(["which", bin], {
-			stdout: "pipe",
-			stderr: "pipe",
-			env: safeEnv(),
-		});
-		await proc.exited;
-		return proc.exitCode === 0;
-	} catch {
-		return false;
-	}
+	return findOutside(bin) !== null;
 }
 
 /**
@@ -121,7 +112,7 @@ export async function detectBestIsolation(): Promise<IsolationLevel> {
 	if (await hasBinary("docker")) {
 		// Verify docker daemon is actually running (not just installed)
 		try {
-			const proc = Bun.spawn(["docker", "info"], {
+			const proc = Bun.spawn([ownProgram("docker"), "info"], {
 				stdout: "pipe",
 				stderr: "pipe",
 				env: safeEnv(),
@@ -355,7 +346,7 @@ async function runInDocker(
 	let exitCode = 1;
 
 	try {
-		const proc = Bun.spawn(dockerArgs, {
+		const proc = Bun.spawn([ownProgram("docker"), ...dockerArgs.slice(1)], {
 			stdout: "pipe",
 			stderr: "pipe",
 			env: safeEnv(),

@@ -8,9 +8,13 @@
  *
  *   --no-env-file           no .env autoload
  *   --config=<empty file>   no $cwd/bunfig.toml
+ *   --tsconfig-override=<empty file>
+ *                           no tsconfig.json or jsconfig.json from $cwd or above it: their
+ *                           `paths` decide which file an import of ours loads
  *
- * The empty config is /dev/null on POSIX, and on Windows the empty bunfig the
- * package ships at bin/bunfig.empty.toml (or a fresh empty temp file).
+ * The empty file is /dev/null on POSIX, and on Windows one the package ships in
+ * bin/ (or a fresh temp file). Bun 1.4.2 prints one line to stderr for the third flag
+ * when it ends ("Internal error: directory mismatch"); the exit code stays as it is.
  */
 
 import * as fs from "node:fs";
@@ -18,26 +22,35 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 export const SHIPPED_EMPTY_BUNFIG = "bunfig.empty.toml";
+export const SHIPPED_EMPTY_TSCONFIG = "tsconfig.empty.json";
 
 /** An empty bunfig path that a workspace cannot have written. */
 export function emptyBunfig(platform: NodeJS.Platform = process.platform): string {
+	return emptyFile(SHIPPED_EMPTY_BUNFIG, "", platform);
+}
+
+function emptyFile(name: string, content: string, platform: NodeJS.Platform): string {
 	if (platform !== "win32") return "/dev/null";
 	// Source: packages/core -> ../../bin. Bundled dist/cli.js -> ../bin.
 	for (const candidate of [
-		path.resolve(import.meta.dirname, "..", "..", "bin", SHIPPED_EMPTY_BUNFIG),
-		path.resolve(import.meta.dirname, "..", "bin", SHIPPED_EMPTY_BUNFIG),
+		path.resolve(import.meta.dirname, "..", "..", "bin", name),
+		path.resolve(import.meta.dirname, "..", "bin", name),
 	]) {
 		if (fs.existsSync(candidate)) return candidate;
 	}
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "8gent-bunfig-"));
-	const file = path.join(dir, SHIPPED_EMPTY_BUNFIG);
-	fs.writeFileSync(file, "", { flag: "wx" });
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "8gent-empty-"));
+	const file = path.join(dir, name);
+	fs.writeFileSync(file, content, { flag: "wx" });
 	return file;
 }
 
 /** Put these before the script path: `bun ...safeBunFlags() run <script>` or `bun ...safeBunFlags() <script>`. */
 export function safeBunFlags(platform: NodeJS.Platform = process.platform): string[] {
-	return ["--no-env-file", `--config=${emptyBunfig(platform)}`];
+	return [
+		"--no-env-file",
+		`--config=${emptyBunfig(platform)}`,
+		`--tsconfig-override=${emptyFile(SHIPPED_EMPTY_TSCONFIG, "{}\n", platform)}`,
+	];
 }
 
 /** safeBunFlags() when `execPath` is the Bun runtime; [] for a compiled 8gent binary (built with autoload off). */

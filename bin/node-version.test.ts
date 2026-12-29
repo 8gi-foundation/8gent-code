@@ -5,6 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeTooOld, tooOldMessage } from "./node-version.js";
 
+/** What the launcher needs beside it. */
+const LAUNCHER = [
+	"8gent-run.js",
+	"find-bun.js",
+	"node-version.js",
+	"termux-exec.js",
+	"bunfig.empty.toml",
+	"tsconfig.empty.json",
+];
+
 describe("node version gate", () => {
 	test("22.5 and newer pass, older fail", () => {
 		for (const v of ["22.5.0", "22.13.1", "23.0.0", "24.1.0"]) expect(nodeTooOld(v)).toBe(false);
@@ -30,8 +40,7 @@ describe("node version gate", () => {
 				mkdirSync(join(root, "bin"));
 				mkdirSync(join(root, "dist"));
 				mkdirSync(join(root, "fakebin"));
-				for (const f of ["8gent-run.js", "node-version.js", "termux-exec.js", "bunfig.empty.toml"])
-					copyFileSync(join(import.meta.dir, f), join(root, "bin", f));
+				for (const f of LAUNCHER) copyFileSync(join(import.meta.dir, f), join(root, "bin", f));
 				writeFileSync(join(root, "dist", "cli.js"), "");
 				writeFileSync(join(root, "fakebin", "bun"), "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
 				const r = spawnSync(process.execPath, [join(root, "bin", "8gent-run.js")], {
@@ -56,17 +65,24 @@ describe("node version gate", () => {
 				.stdout.toString()
 				.trim() !== "true",
 	)("launcher on a real old Node, no Bun, exits 1 with that line", () => {
-		const r = spawnSync(oldNode, [join(import.meta.dir, "8gent-run.js"), "--version"], {
-			env: {
-				PATH: "/usr/bin:/bin",
-				EIGHT_RUNTIME: "node",
-				EIGHT_BOOT_TRACE: "0",
-				HOME: process.env.TMPDIR ?? "/tmp",
-			},
-		});
-		expect(r.status).toBe(1);
-		expect(r.stderr.toString().split("\n")[0]).toMatch(
-			/^8gent needs Node 22\.5 or newer \(found \d+\.\d+\.\d+\)\. Install Node 22 or Bun\.$/,
-		);
+		// A copy with an empty build beside it: without a build the launcher asks for one first.
+		const root = mkdtempSync(join(tmpdir(), "8gent-old-node-"));
+		try {
+			mkdirSync(join(root, "bin"));
+			mkdirSync(join(root, "dist", "node"), { recursive: true });
+			for (const f of LAUNCHER) copyFileSync(join(import.meta.dir, f), join(root, "bin", f));
+			writeFileSync(join(root, "dist", "cli.js"), "");
+			writeFileSync(join(root, "dist", "node", "cli.js"), "");
+			writeFileSync(join(root, "package.json"), '{"type":"module"}');
+			const r = spawnSync(oldNode, [join(root, "bin", "8gent-run.js"), "--version"], {
+				env: { PATH: "/usr/bin:/bin", EIGHT_RUNTIME: "node", EIGHT_BOOT_TRACE: "0", HOME: root },
+			});
+			expect(r.status).toBe(1);
+			expect(r.stderr.toString().split("\n")[0]).toMatch(
+				/^8gent needs Node 22\.5 or newer \(found \d+\.\d+\.\d+\)\. Install Node 22 or Bun\.$/,
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

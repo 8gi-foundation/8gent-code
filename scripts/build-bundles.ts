@@ -18,6 +18,7 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownFilesOnly } from "./lib/own-files-only";
 import { stubDevtools } from "./lib/stub-devtools";
 
 const targets = [
@@ -37,7 +38,7 @@ for (const t of targets) {
 		naming: `${t.name}.js`,
 		target: "bun",
 		external: t.external,
-		plugins: [stubDevtools],
+		plugins: [stubDevtools, ownFilesOnly()],
 	});
 	if (!result.success) {
 		for (const log of result.logs) console.error(log);

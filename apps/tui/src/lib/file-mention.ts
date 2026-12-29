@@ -11,6 +11,8 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { GIT_READ_CONFIG, GIT_READ_ENV } from "../../../../packages/core/git-read";
+import { outsideEnv, ownProgram } from "../../../../packages/core/outside-project";
 
 /**
  * The `@token` being typed at the end of the input, or null. A `!` shell line
@@ -121,9 +123,16 @@ function gitLsFiles(cwd: string): Promise<string[] | null> {
 	return new Promise((resolve) => {
 		try {
 			execFile(
-				"git",
-				["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-				{ cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 5000, windowsHide: true },
+				ownProgram("git", cwd),
+				[...GIT_READ_CONFIG, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+				{
+					cwd,
+					env: { ...outsideEnv(cwd), ...GIT_READ_ENV },
+					encoding: "utf8",
+					maxBuffer: 64 * 1024 * 1024,
+					timeout: 5000,
+					windowsHide: true,
+				},
 				(err, stdout) => resolve(err ? null : stdout.split("\0")),
 			);
 		} catch {

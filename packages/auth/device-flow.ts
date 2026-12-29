@@ -11,6 +11,7 @@
  * 4. On approval, CLI receives an access token (JWT)
  */
 
+import { outsideEnv, ownFile } from "../core/outside-project";
 import type {
 	AuthCallbacks,
 	AuthConfig,
@@ -123,7 +124,8 @@ async function openBrowser(url: string): Promise<void> {
 			return;
 		}
 
-		const proc = Bun.spawn([command, ...args], {
+		const proc = Bun.spawn([ownFile(command), ...args], {
+			env: outsideEnv(),
 			stdout: "ignore",
 			stderr: "ignore",
 		});

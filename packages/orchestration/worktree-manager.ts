@@ -6,13 +6,16 @@
  * only when the orchestrator (Eight) approves.
  */
 
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { GIT_READ_CONFIG } from "../core/git-read";
 import { newModelId } from "../core/model-id";
+import { outsideEnv, ownProgram } from "../core/outside-project";
+import { projectProgramsRefusal } from "../eight/harness/tool-git";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export interface WorktreeInfo {
 	agentId: string;
@@ -32,6 +35,23 @@ export class WorktreeManager {
 		this.worktreesDir = join(this.workingDirectory, ".8gent", "worktrees");
 	}
 
+	/** For a checkout or a merge: a filter or merge program the project names needs a person's yes. */
+	private async gitWrite(args: string[], timeout: number): Promise<string> {
+		const refusal = await projectProgramsRefusal(args, this.workingDirectory);
+		if (refusal) throw new Error(refusal);
+		return this.git(args, timeout);
+	}
+
+	/** Git without a shell and without the programs the project names for hooks and file watch. */
+	private async git(args: string[], timeout: number): Promise<string> {
+		const { stdout } = await execFileAsync(
+			ownProgram("git", this.workingDirectory),
+			[...GIT_READ_CONFIG, ...args],
+			{ cwd: this.workingDirectory, timeout, env: outsideEnv(this.workingDirectory) },
+		);
+		return stdout;
+	}
+
 	/**
 	 * Create an isolated git worktree for a sub-agent.
 	 * Returns the absolute path to the worktree.
@@ -48,10 +68,7 @@ export class WorktreeManager {
 
 		try {
 			// Create the worktree with a new branch from current HEAD
-			await execAsync(`git worktree add "${worktreePath}" -b "${branchName}"`, {
-				cwd: this.workingDirectory,
-				timeout: 15000,
-			});
+			await this.gitWrite(["worktree", "add", worktreePath, "-b", branchName], 15000);
 
 			const info: WorktreeInfo = {
 				agentId,
@@ -76,16 +93,10 @@ export class WorktreeManager {
 		if (!info) return;
 
 		try {
-			await execAsync(`git worktree remove "${info.path}" --force`, {
-				cwd: this.workingDirectory,
-				timeout: 10000,
-			});
+			await this.git(["worktree", "remove", info.path, "--force"], 10000);
 
 			if (deleteBranch && info.status !== "merged") {
-				await execAsync(`git branch -D "${info.branch}"`, {
-					cwd: this.workingDirectory,
-					timeout: 5000,
-				}).catch(() => {}); // Branch may not exist if worktree was empty
+				await this.git(["branch", "-D", info.branch], 5000).catch(() => {}); // Branch may not exist if worktree was empty
 			}
 
 			info.status = "removed";
@@ -105,18 +116,14 @@ export class WorktreeManager {
 
 		try {
 			// Check if there are any commits on the branch
-			const { stdout: log } = await execAsync(`git log --oneline HEAD..${info.branch}`, {
-				cwd: this.workingDirectory,
-				timeout: 5000,
-			});
+			const log = await this.git(["log", "--oneline", `HEAD..${info.branch}`], 5000);
 
 			if (!log.trim()) return ""; // No changes
 
-			const { stdout } = await execAsync(`git diff HEAD...${info.branch}`, {
-				cwd: this.workingDirectory,
-				timeout: 10000,
-			});
-			return stdout;
+			return await this.git(
+				["diff", "--no-ext-diff", "--no-textconv", `HEAD...${info.branch}`],
+				10000,
+			);
 		} catch {
 			return "";
 		}
@@ -141,10 +148,7 @@ export class WorktreeManager {
 			}
 
 			const msg = commitMessage || `merge: ${info.branch} into main`;
-			await execAsync(`git merge --no-ff "${info.branch}" -m "${msg}"`, {
-				cwd: this.workingDirectory,
-				timeout: 15000,
-			});
+			await this.gitWrite(["merge", "--no-ff", info.branch, "-m", msg], 15000);
 
 			info.status = "merged";
 			await this.removeWorktree(agentId, true);

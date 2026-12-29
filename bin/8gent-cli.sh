@@ -22,8 +22,8 @@ fi
 BIN_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 REPO_ROOT="$(cd "$BIN_DIR/.." && pwd)"
 
-# Never the user's cwd bunfig.toml (preload = code) or .env (#4013).
-SAFE_BUN=(--no-env-file "--config=$BIN_DIR/bunfig.empty.toml")
+# Never the user's cwd bunfig.toml (preload = code), .env (#4013) or tsconfig.json (paths = code).
+SAFE_BUN=(--no-env-file "--config=$BIN_DIR/bunfig.empty.toml" "--tsconfig-override=$REPO_ROOT/tsconfig.json")
 
 if [ "${1:-}" = "run" ]; then
   shift

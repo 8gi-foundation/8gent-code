@@ -209,9 +209,9 @@ describe("pythonRunner (mocked spawn)", () => {
 
 	it("runs python isolated (-I) from the wav's temp dir, not the project dir", async () => {
 		const f = fakeSpawn();
-		const run = pythonRunner({ EIGHT_NEUDECIDE_PYTHON: "py" }, f.spawn);
+		const run = pythonRunner({ EIGHT_NEUDECIDE_PYTHON: "/opt/own/python3" }, f.spawn);
 		await run("/tmp/8gent-neudecide-x/in.wav", "[]");
-		expect(f.calls[0].cmd.slice(0, 3)).toEqual(["py", "-I", "-c"]);
+		expect(f.calls[0].cmd.slice(0, 3)).toEqual(["/opt/own/python3", "-I", "-c"]);
 		expect(f.calls[0].opts.cwd).toBe("/tmp/8gent-neudecide-x");
 		expect(f.calls[0].opts.cwd).not.toBe(process.cwd());
 	});

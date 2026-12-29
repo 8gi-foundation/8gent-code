@@ -265,15 +265,20 @@ export const SINKS: Sink[] = [
 
 	{
 		id: "vessel-forge",
-		what: "A vessel's own work on the organisation's forge (issues it reads, comments and pull requests it writes), with the forge token from the vessel's key file. Daemon only.",
+		what: "A vessel's own work on the organisation's forge (issues it reads, comments and pull requests it writes), with the forge token from the vessel's key file: daemon only. And `8gent runs`, which reads the newest pipeline runs there when the person types it.",
 		mode: "optin",
 		hosts: ["git.8gi.org"],
-		files: ["packages/daemon/vessel-work.ts"],
+		files: ["packages/daemon/vessel-work.ts", "packages/eight/forge-runs.ts"],
 		optIn: [
 			{
 				file: "packages/daemon/vessel-work.ts",
 				mustMatch: /if \(env\.EIGHT_VESSEL_WORK !== "1"\) return null;/,
 				how: "the work loop is off unless EIGHT_VESSEL_WORK=1, and it needs a forge token file",
+			},
+			{
+				file: "bin/8gent.ts",
+				mustMatch: /case "runs":/,
+				how: "the run list is asked for only by the typed command `8gent runs`",
 			},
 		],
 	},

@@ -49,6 +49,8 @@ interface Step {
 }
 
 interface Job {
+	if?: string;
+	needs?: string | string[];
 	permissions?: Record<string, string>;
 	steps: Step[];
 }
@@ -56,6 +58,12 @@ interface Job {
 function workflow(file: string): { permissions?: unknown; jobs: Record<string, Job> } {
 	return parse(readFileSync(join(WORKFLOWS, file), "utf-8"));
 }
+
+/**
+ * The one job with a rule of its own: it opens an issue when a release job failed. It waits for
+ * all of them, runs for main only and may write issues, nothing else.
+ */
+const ALARM = "alarm";
 
 function steps(file: string): Step[] {
 	return Object.values(workflow(file).jobs).flatMap((j) => j.steps);
@@ -150,7 +158,8 @@ describe("#3214: no expression is expanded inside a run: script", () => {
 			expect(wf.jobs.decide.if).toBe("github.ref == 'refs/heads/main'");
 			expect(step(file, "decide").run).toContain('[ "$GITHUB_REF" != "refs/heads/main" ]');
 			for (const [name, job] of Object.entries(wf.jobs)) {
-				if (name !== "decide") expect(job.needs, `job ${name} needs decide`).toBe("decide");
+				if (name === "decide" || name === ALARM) continue;
+				expect(job.needs, `job ${name} needs decide`).toBe("decide");
 			}
 		});
 
@@ -162,12 +171,23 @@ describe("#3214: no expression is expanded inside a run: script", () => {
 				const granted = Object.entries(job.permissions ?? {}).filter(([, v]) => v === "write");
 				// The job that merely reads the version writes nothing.
 				if (name === "decide") expect(granted).toEqual([]);
+				if (name === ALARM) continue;
 				// Nobody gets a write scope beyond contents, pull-requests and actions.
 				for (const [scope] of granted)
 					expect(["contents", "pull-requests", "actions"]).toContain(scope);
 			}
 		});
 	}
+
+	test("release-pr.yml: the alarm waits for every release job, on main, and only writes issues", () => {
+		const { jobs } = workflow("release-pr.yml");
+		const alarm = jobs[ALARM];
+		expect(alarm.needs).toEqual(["decide", "propose", "tag"]);
+		// Nothing is left out of its watch.
+		expect(Object.keys(jobs).sort()).toEqual([ALARM, "decide", "propose", "tag"]);
+		expect(alarm.if).toBe("failure() && github.ref == 'refs/heads/main'");
+		expect(alarm.permissions).toEqual({ contents: "read", issues: "write" });
+	});
 });
 
 describe("#3214: crafted values run nothing", () => {

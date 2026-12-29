@@ -9,6 +9,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { ownFile } from "../../../../packages/core/outside-project.js";
 import { osc52 } from "./text-selection.js";
 
 type Env = Record<string, string | undefined>;
@@ -67,7 +68,7 @@ export interface CopyDeps {
 
 function runNativeCopy(argv: string[], text: string): boolean {
 	try {
-		const r = spawnSync(argv[0], argv.slice(1), {
+		const r = spawnSync(ownFile(argv[0]), argv.slice(1), {
 			input: text,
 			timeout: 2000,
 			stdio: ["pipe", "ignore", "ignore"],

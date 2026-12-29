@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { outsideEnv, ownProgram } from "../core/outside-project";
 
 export interface OwnerIdentity {
 	/** The owner's name as they gave it, or null when none is configured. */
@@ -73,15 +74,18 @@ function gitEnv(home: string): Record<string, string> {
 		const v = process.env[k];
 		if (v !== undefined) env[k] = v;
 	}
+	env.PATH = outsideEnv().PATH ?? "";
 	return env;
 }
 
 function readGitGlobal(key: "user.name" | "user.email", home: string): string | null {
 	try {
-		const out = execFileSync("git", ["config", "--global", key], {
+		const out = execFileSync(ownProgram("git"), ["config", "--global", key], {
 			encoding: "utf-8",
 			timeout: GIT_TIMEOUT_MS,
 			stdio: ["ignore", "pipe", "ignore"],
+			// git answers nothing at all in a folder whose .git points nowhere.
+			cwd: home,
 			env: gitEnv(home) as NodeJS.ProcessEnv,
 		});
 		return out.trim() || null;

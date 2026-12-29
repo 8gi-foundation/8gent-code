@@ -15,10 +15,11 @@
  * - Subprocess is started lazily on first stream() call, killed on stopServer()
  */
 
-import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import type WS from "ws";
+import { ownProgram, ownPython } from "../../core/outside-project";
 import type { FullDuplexProvider, VoiceBackend } from "../full-duplex-provider";
-import { MOSHI_HF_REPO } from "../full-duplex-provider";
+import { MOSHI_HF_REPO, pythonHas } from "../full-duplex-provider";
 
 const MOSHI_WS_PORT = 8998;
 const MOSHI_WS_URL = `ws://localhost:${MOSHI_WS_PORT}`;
@@ -33,12 +34,7 @@ export class MoshiMLXProvider implements FullDuplexProvider {
 		// Must be Apple Silicon Mac
 		if (process.platform !== "darwin" || process.arch !== "arm64") return false;
 		// Moshi Python package must be installed
-		try {
-			execSync('python3 -c "import moshi"', { stdio: "ignore", timeout: 5000 });
-			return true;
-		} catch {
-			return false;
-		}
+		return pythonHas("moshi");
 	}
 
 	async setPersona(textPrompt: string): Promise<void> {
@@ -117,8 +113,9 @@ export class MoshiMLXProvider implements FullDuplexProvider {
 		// Use MPS (Apple Metal) on Apple Silicon for GPU acceleration, CPU elsewhere
 		const device = process.platform === "darwin" && process.arch === "arm64" ? "mps" : "cpu";
 
+		const python = ownPython();
 		this._process = spawn(
-			"python3",
+			python.command,
 			[
 				"-m",
 				"moshi.server",
@@ -130,6 +127,8 @@ export class MoshiMLXProvider implements FullDuplexProvider {
 				MOSHI_HF_REPO,
 			],
 			{
+				cwd: python.cwd,
+				env: python.env,
 				stdio: ["ignore", "pipe", "pipe"],
 				detached: false,
 			},
@@ -154,7 +153,7 @@ export class MoshiMLXProvider implements FullDuplexProvider {
 		const start = Date.now();
 		while (Date.now() - start < timeoutMs) {
 			try {
-				execSync(`nc -z localhost ${port}`, { stdio: "ignore", timeout: 500 });
+				execFileSync(ownProgram("nc"), ["-z", "localhost", String(port)], { stdio: "ignore", timeout: 500 });
 				return; // Port is open
 			} catch {
 				await new Promise((r) => setTimeout(r, 500));

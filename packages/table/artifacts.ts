@@ -33,6 +33,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ownMermaid } from "../core/one-file";
+import { ownProgram } from "../core/outside-project";
 import { slideToPng } from "./bake";
 
 /** Where the Creative gallery already looks. */
@@ -120,20 +122,14 @@ mermaid.render("d", document.getElementById("src").textContent).then(function(r)
 </script></body></html>`;
 }
 
-/** Locate a vendored mermaid bundle, if one has been installed. */
+/** Mermaid as it was installed with 8gent. The open project's copy would run in the page we render. */
 function findMermaidJs(): string | null {
-	const candidates = [
-		path.join(process.cwd(), "node_modules", "mermaid", "dist", "mermaid.min.js"),
-		path.join(os.homedir(), "8gent-code", "node_modules", "mermaid", "dist", "mermaid.min.js"),
-	];
-	for (const c of candidates) {
-		try {
-			if (fs.existsSync(c)) return fs.readFileSync(c, "utf8");
-		} catch {
-			/* keep looking */
-		}
+	const file = ownMermaid();
+	try {
+		return file ? fs.readFileSync(file, "utf8") : null;
+	} catch {
+		return null;
 	}
-	return null;
 }
 
 function chromeBinary(): string | null {
@@ -184,7 +180,9 @@ export function renderToPng(srcPath: string): string | null {
 		}
 		if (ext === ".dot" || ext === ".gv") {
 			// Graphviz only if the user already has it; never installed on the fly.
-			const r = spawnSync("dot", ["-Tpng", srcPath, "-o", pngPath], { timeout: 60_000 });
+			const r = spawnSync(ownProgram("dot"), ["-Tpng", srcPath, "-o", pngPath], {
+				timeout: 60_000,
+			});
 			return r.status === 0 && fs.existsSync(pngPath) ? pngPath : null;
 		}
 	} catch {

@@ -96,7 +96,7 @@ describe("host posture", () => {
 	test("the doctor's environmentChecks carries the check, and counts it when it fails", async () => {
 		const root = await environmentChecks({
 			cwd: "/srv/app",
-			run: (cmd: string) => (cmd.includes("--version") ? "1.0" : "ok"),
+			run: (argv: readonly string[]) => (argv.includes("--version") ? "1.0" : "ok"),
 			posture: { uid: 0, root: true, machineSignals: [], claimSignals: [], throwaway: false },
 		});
 		const check = root.checks.find((c) => c.name === "privilege");
@@ -105,14 +105,14 @@ describe("host posture", () => {
 
 		const user = await environmentChecks({
 			cwd: "/srv/app",
-			run: (cmd: string) => (cmd.includes("--version") ? "1.0" : "ok"),
+			run: (argv: readonly string[]) => (argv.includes("--version") ? "1.0" : "ok"),
 			posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false },
 		});
 		expect(user.checks.find((c) => c.name === "privilege")?.pass).toBe(true);
 	});
 
 	test("the injected postures differ in `issues` by exactly one", async () => {
-		const run = (cmd: string) => (cmd.includes("--version") ? "1.0" : "ok");
+		const run = (argv: readonly string[]) => (argv.includes("--version") ? "1.0" : "ok");
 		const asRoot = await environmentChecks({
 			cwd: "/srv/app",
 			run,

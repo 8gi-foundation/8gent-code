@@ -25,6 +25,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveHome } from "../core/home.js";
+import { ownProgram } from "../core/outside-project";
 
 export type SystemVoiceQuality = "premium" | "enhanced" | "siri" | "standard";
 
@@ -220,7 +221,7 @@ const refreshing = new Map<string, Promise<SystemVoice[] | null>>();
 
 function readSayVoiceList(): Promise<string> {
 	return new Promise((resolve, reject) => {
-		const child = execFile("say", ["-v", "?"], { timeout: 300_000 }, (err, stdout) =>
+		const child = execFile(ownProgram("say"), ["-v", "?"], { timeout: 300_000 }, (err, stdout) =>
 			err ? reject(err) : resolve(String(stdout)),
 		);
 		// Never keep the TUI process alive for this.

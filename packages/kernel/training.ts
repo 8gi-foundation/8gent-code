@@ -11,14 +11,15 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawn } from "bun";
+import { ownProgram } from "../core/outside-project";
 import type { ScoreRecord } from "./judge";
 import {
 	DEFAULT_PROMOTION_POLICY,
 	type HoldOut,
 	type HoldOutResult,
+	type PromotionPolicy,
 	holdOutBeats,
 	loadPromotionPolicy,
-	type PromotionPolicy,
 	readRollbackManifest,
 	writeRollbackManifest,
 } from "./promotion-gate";
@@ -335,7 +336,7 @@ export class TrainingOrchestrator {
 	private async triggerProxyTraining(batchPath: string): Promise<void> {
 		const proc = spawn({
 			cmd: [
-				"metaclaw",
+				ownProgram("metaclaw"),
 				"train",
 				"--batch",
 				batchPath,
@@ -432,7 +433,11 @@ export class TrainingOrchestrator {
 		}
 		// Best-effort weight revert via the proxy (manifest is the real record).
 		try {
-			const proc = spawn({ cmd: ["metaclaw", "rollback"], stdout: "pipe", stderr: "pipe" });
+			const proc = spawn({
+				cmd: [ownProgram("metaclaw"), "rollback"],
+				stdout: "pipe",
+				stderr: "pipe",
+			});
 			await proc.exited;
 		} catch {
 			// Best effort — the manifest above already restored the pointer.

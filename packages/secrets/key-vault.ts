@@ -15,6 +15,7 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
+import { ownFile } from "../core/outside-project";
 import { systemProgram } from "../core/system-program";
 import { SecretVault } from "./index";
 
@@ -41,7 +42,7 @@ export type Run = (cmd: string, args: string[], stdin?: string) => RunResult;
 
 const defaultRun: Run = (cmd, args, stdin) => {
 	try {
-		const proc = Bun.spawnSync([cmd, ...args], {
+		const proc = Bun.spawnSync([ownFile(cmd), ...args], {
 			stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
 			stdout: "pipe",
 			stderr: "pipe",

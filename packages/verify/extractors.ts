@@ -13,11 +13,11 @@
  *    with "-" (no argv injection into git flags).
  */
 
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gitRead } from "../core/git-read.js";
 import { ZERO_HASH, canonical } from "../goal/ledger.js";
 
 /** Read-only roots references may point into. Mirrors the Helm cwd allowlist,
@@ -81,11 +81,9 @@ function safeGitArg(v: string, label: string): string {
 
 /** Run git read-only with argv array (never a shell). */
 function git(repo: string, args: string[]): string {
-	return execFileSync("git", ["-C", repo, ...args], {
-		encoding: "utf8",
-		timeout: 15_000,
-		stdio: ["ignore", "pipe", "pipe"],
-	}).trim();
+	const r = gitRead(repo, args, 15_000);
+	if (r.status !== 0) throw new Error(r.stderr?.trim() || r.error?.message || "git did not answer");
+	return r.stdout.trim();
 }
 
 export interface Extractor {

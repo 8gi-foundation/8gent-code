@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { findOutside } from "../core/outside-project";
 
 // ── local inference ──────────────────────────────────────────────────────────
 
@@ -37,15 +38,28 @@ export interface LocalEndpoint {
 const LOCAL_CANDIDATES: Array<Omit<LocalEndpoint, "reachable" | "models">> = [
 	{ provider: "ollama", label: "Ollama", baseUrl: "http://127.0.0.1:11434", dialect: "ollama" },
 	{ provider: "lmstudio", label: "LM Studio", baseUrl: "http://127.0.0.1:1234", dialect: "openai" },
-	{ provider: "apfel", label: "Apple Foundation (apfel)", baseUrl: "http://127.0.0.1:11435", dialect: "openai" },
-	{ provider: "llamacpp", label: "llama.cpp server", baseUrl: "http://127.0.0.1:8080", dialect: "openai" },
+	{
+		provider: "apfel",
+		label: "Apple Foundation (apfel)",
+		baseUrl: "http://127.0.0.1:11435",
+		dialect: "openai",
+	},
+	{
+		provider: "llamacpp",
+		label: "llama.cpp server",
+		baseUrl: "http://127.0.0.1:8080",
+		dialect: "openai",
+	},
 	{ provider: "vllm", label: "vLLM", baseUrl: "http://127.0.0.1:8000", dialect: "openai" },
 	{ provider: "jan", label: "Jan", baseUrl: "http://127.0.0.1:1337", dialect: "openai" },
 	{ provider: "localai", label: "LocalAI", baseUrl: "http://127.0.0.1:8081", dialect: "openai" },
 	{ provider: "mlx", label: "MLX server", baseUrl: "http://127.0.0.1:8082", dialect: "openai" },
 ];
 
-async function probe(c: (typeof LOCAL_CANDIDATES)[number], timeoutMs: number): Promise<LocalEndpoint> {
+async function probe(
+	c: (typeof LOCAL_CANDIDATES)[number],
+	timeoutMs: number,
+): Promise<LocalEndpoint> {
 	const url = c.dialect === "ollama" ? `${c.baseUrl}/api/tags` : `${c.baseUrl}/v1/models`;
 	try {
 		const ctrl = new AbortController();
@@ -199,16 +213,10 @@ function workerPath(): string {
  * Resolve each harness binary against the worker PATH (or an explicit override).
  */
 export function discoverHarnesses(searchPath?: string): HarnessInfo[] {
-	const env = { ...process.env, PATH: searchPath?.trim() || workerPath() };
+	const list = searchPath?.trim() || workerPath();
 	return HARNESS_CANDIDATES.map((h) => {
-		try {
-			const p = execFileSync("command", ["-v", h.binary], {
-				env, encoding: "utf8", shell: "/bin/bash", stdio: ["ignore", "pipe", "ignore"],
-			}).trim();
-			return { ...h, installed: Boolean(p), pathTo: p || undefined };
-		} catch {
-			return { ...h, installed: false };
-		}
+		const at = findOutside(h.binary, process.cwd(), list);
+		return at ? { ...h, installed: true, pathTo: at } : { ...h, installed: false };
 	});
 }
 
@@ -238,7 +246,9 @@ export function formatDiscovery(r: DiscoveryReport): string {
 		if (l.reachable) {
 			const shown = l.models.slice(0, 6).join(", ");
 			const more = l.models.length > 6 ? ` +${l.models.length - 6} more` : "";
-			lines.push(`  UP    ${l.label} - ${l.baseUrl}${l.models.length ? `\n          models: ${shown}${more}` : " (no models listed)"}`);
+			lines.push(
+				`  UP    ${l.label} - ${l.baseUrl}${l.models.length ? `\n          models: ${shown}${more}` : " (no models listed)"}`,
+			);
 		}
 	}
 	const down = r.local.filter((l) => !l.reachable).map((l) => l.label);

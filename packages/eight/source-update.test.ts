@@ -79,6 +79,8 @@ const opts = {
 	yes: true,
 };
 const BUN_FLAGS = ["--no-env-file", "--config=/dev/null"];
+// `bun install` refuses this one from Bun 1.4.4 on; `bun run` needs it.
+const RUN_FLAGS = [...BUN_FLAGS, "--tsconfig-override=/dev/null"];
 const subs = (calls: Call[]) =>
 	calls.map((c) => c.args.filter((a, i) => a !== "-c" && c.args[i - 1] !== "-c").join(" "));
 
@@ -249,7 +251,7 @@ describe("updateCheckout (injected exec)", () => {
 		expect(s).not.toContain("pull");
 		expect(calls.filter((c) => c.file === "/usr/bin/bun").map((c) => c.args.join(" "))).toEqual([
 			`${BUN_FLAGS.join(" ")} install --frozen-lockfile`,
-			`${BUN_FLAGS.join(" ")} run build`,
+			`${RUN_FLAGS.join(" ")} run build`,
 		]);
 		expect(calls.find((c) => c.args.includes("fetch"))?.args.slice(-2)).toEqual([
 			"origin",
@@ -306,7 +308,7 @@ describe("runSourceUpdate and the 8gent Browser checkout", () => {
 			.map((c) => c.args.join(" "));
 		expect(browserBun).toEqual([
 			`${BUN_FLAGS.join(" ")} install --frozen-lockfile`,
-			`${BUN_FLAGS.join(" ")} run build`,
+			`${RUN_FLAGS.join(" ")} run build`,
 		]);
 	});
 

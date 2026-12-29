@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { type Subprocess, spawn } from "bun";
 import { type InputDevice, resolveInputDevice } from "./input-device.js";
 import { ANDROID_DICTATION_LINE, isAndroidHost } from "./termux.js";
+import { findOutside, ownProgram } from "../core/outside-project";
 
 export interface RecorderOptions {
 	/** Sample rate in Hz (default: 16000 for Whisper) */
@@ -48,20 +49,7 @@ export interface RecorderEvents {
  * Check if sox/rec is installed and return its path.
  */
 export async function findSoxPath(): Promise<string | null> {
-	try {
-		const proc = spawn(["which", "rec"], {
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const output = await new Response(proc.stdout).text();
-		const exitCode = await proc.exited;
-		if (exitCode === 0 && output.trim()) {
-			return output.trim();
-		}
-		return null;
-	} catch {
-		return null;
-	}
+	return findOutside("rec");
 }
 
 /**
@@ -205,7 +193,7 @@ export class MicRecorder extends EventEmitter<RecorderEvents> {
 		try {
 			this.process = this.deps.spawnRec
 				? this.deps.spawnRec(args)
-				: spawn(["rec", ...args], { stdout: "ignore", stderr: "ignore" });
+				: spawn([ownProgram("rec"), ...args], { stdout: "ignore", stderr: "ignore" });
 
 			this.isRecording = true;
 			this.startTime = Date.now();

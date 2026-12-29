@@ -12,9 +12,8 @@
  */
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { constants, accessSync } from "node:fs";
-import { delimiter, join } from "node:path";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { findOutside, ownFile } from "../../../../packages/core/outside-project.js";
 // Cross-workspace import of a package's public entrypoint, as SettingsView does.
 // react-doctor-disable-next-line react-doctor/no-barrel-import
 import { loadSettings } from "../../../../packages/settings/index.js";
@@ -56,24 +55,13 @@ export interface HapticDeps {
 	enabled: () => boolean;
 }
 
-function onPath(bin: string): boolean {
-	for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-		if (!dir) continue;
-		try {
-			accessSync(join(dir, bin), constants.X_OK);
-			return true;
-		} catch {}
-	}
-	return false;
-}
-
 const defaultHaptics: HapticDeps = {
 	spawn: (cmd, args) => {
-		const child = nodeSpawn(cmd, args, { detached: true, stdio: "ignore" });
+		const child = nodeSpawn(ownFile(cmd), args, { detached: true, stdio: "ignore" });
 		child.on("error", () => {});
 		child.unref();
 	},
-	hasBinary: () => onPath(VIBRATE_BIN),
+	hasBinary: () => findOutside(VIBRATE_BIN) !== null,
 	enabled: () => {
 		try {
 			return loadSettings().ui.tapHaptics !== false;

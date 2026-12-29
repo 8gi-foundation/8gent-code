@@ -52,6 +52,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { outsideProject } from "../core/outside-project";
 
 export type NeuralEngine = "supertonic" | "kitten";
 
@@ -279,7 +280,7 @@ export function defaultDeps(): NeuralDeps {
 		},
 		makeTempDir: () => mkdtempSync(join(tmpdir(), "8gent-neural-")),
 		removeTree: (d) => rmSync(d, { recursive: true, force: true }),
-		which: (cmd) => whichOnPath(cmd),
+		which: (cmd) => whichOnPath(cmd, outsideProject(process.env.PATH ?? "")),
 		listDir: (dir) => {
 			try {
 				return readdirSync(dir);

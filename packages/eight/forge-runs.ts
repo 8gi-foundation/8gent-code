@@ -96,6 +96,43 @@ export function fatalLine(log: string): { line: string; kind: "fatal" | "last" |
 	return { line: (lines[lines.length - 1] ?? "").slice(0, 300), kind: "last" };
 }
 
+/** Our own git server. Fixed here, never read from a project. */
+export const OUR_FORGE = "https://git.8gi.org";
+
+/** The https origin an address names; nothing for another scheme or an address with a user part. */
+function httpsOrigin(address = ""): string | undefined {
+	try {
+		const u = new URL(address);
+		const plain = !(u.username || u.password || u.search || u.hash);
+		return u.protocol === "https:" && plain ? u.origin : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The token for the server a workspace names, or "". The project chooses that name, so each token
+ * goes only to the server it was set for: EIGHT_FORGE_TOKEN to the address in EIGHT_FORGE, or to
+ * our own server when none is set; the one in ~/.8gi-repo-token to our own server; git's own
+ * password to the host git keeps it for.
+ */
+export function forgeToken(
+	apiBase: string,
+	from: {
+		token?: string;
+		/** EIGHT_FORGE. "" when it is set and a project's .env names it: then `token` goes nowhere. */
+		forge?: string;
+		file: () => string;
+		saved: (host: string) => string;
+	},
+): string {
+	const to = httpsOrigin(apiBase);
+	if (!to) return "";
+	const token = from.token?.trim();
+	if (token && to === (from.forge === undefined ? OUR_FORGE : httpsOrigin(from.forge))) return token;
+	return (to === OUR_FORGE && from.file().trim()) || from.saved(new URL(to).host);
+}
+
 export async function readRuns(deps: RunsDeps): Promise<RunsReport> {
 	const doFetch = deps.fetch ?? globalThis.fetch;
 	const token = (deps.readToken ?? (() => ""))();
@@ -103,6 +140,9 @@ export async function readRuns(deps: RunsDeps): Promise<RunsReport> {
 	const limit = deps.limit ?? 10;
 	const headers: Record<string, string> = { Accept: "application/json" };
 	if (token) headers.Authorization = `token ${token}`;
+	// The project names this server. Where it points on to is not followed: that may be a server on
+	// this computer, and no token goes to a second address.
+	const redirect = "manual" as const;
 
 	const base = `${deps.apiBase}/api/v1/repos/${deps.repoPath}`;
 	const report: RunsReport = { url: deps.repoUrl, runs: [], failing: null, note: null };
@@ -111,6 +151,7 @@ export async function readRuns(deps: RunsDeps): Promise<RunsReport> {
 	try {
 		res = await doFetch(`${base}/actions/runs?limit=${limit}`, {
 			headers,
+			redirect,
 			signal: AbortSignal.timeout(timeoutMs),
 		});
 	} catch (err) {
@@ -119,7 +160,7 @@ export async function readRuns(deps: RunsDeps): Promise<RunsReport> {
 		return report;
 	}
 	if (res.status === 401 || res.status === 403) {
-		report.note = `${deps.repoUrl} answers ${res.status} - not authorised. Set EIGHT_FORGE_TOKEN, or let git's credential store hold one for this host.`;
+		report.note = `${deps.repoUrl} answers ${res.status} - not authorised. EIGHT_FORGE_TOKEN goes only to the https address in EIGHT_FORGE, or to git.8gi.org when that is not set. Or let git's credential store hold one for this host.`;
 		return report;
 	}
 	if (res.status === 404) {
@@ -151,6 +192,7 @@ export async function readRuns(deps: RunsDeps): Promise<RunsReport> {
 
 	const jobsRes = await doFetch(`${base}/actions/runs/${failed.id}/jobs`, {
 		headers,
+		redirect,
 		signal: AbortSignal.timeout(timeoutMs),
 	}).catch(() => null);
 	if (!jobsRes || !jobsRes.ok) {
@@ -179,6 +221,7 @@ export async function readRuns(deps: RunsDeps): Promise<RunsReport> {
 		if (job.status !== "failure" && job.conclusion !== "failure") continue;
 		const logRes = await doFetch(`${base}/actions/jobs/${job.id}/logs`, {
 			headers: { Authorization: headers.Authorization ?? "" },
+			redirect,
 			signal: AbortSignal.timeout(timeoutMs),
 		}).catch(() => null);
 		if (!logRes || !logRes.ok) {

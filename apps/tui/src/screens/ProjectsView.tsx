@@ -5,7 +5,6 @@
  * or .8gent/.
  */
 
-import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -16,6 +15,7 @@ import { Badge } from "../components/primitives/Badge.js";
 import { Divider } from "../components/primitives/Divider.js";
 import { Inline } from "../components/primitives/Inline.js";
 import { Stack } from "../components/primitives/Stack.js";
+import { gitRead } from "../../../../packages/core/git-read.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -82,15 +82,12 @@ function getProjectName(dirPath: string): string {
 	return basename(dirPath);
 }
 
-function getGitBranch(dirPath: string): string | undefined {
+/** Exported for its test: the folder is a neighbour the person did not name. */
+export function getGitBranch(dirPath: string): string | undefined {
 	try {
 		if (!existsSync(join(dirPath, ".git"))) return undefined;
-		const result = execSync(`git -C "${dirPath}" branch --show-current 2>/dev/null`, {
-			encoding: "utf8",
-			timeout: 2000,
-			stdio: ["ignore", "pipe", "ignore"],
-		});
-		return result.trim() || undefined;
+		const read = gitRead(dirPath, ["branch", "--show-current"]);
+		return (read.status === 0 && read.stdout.trim()) || undefined;
 	} catch {
 		return undefined;
 	}

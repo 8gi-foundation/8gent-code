@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Subprocess, spawn } from "bun";
+import { ownProgram } from "../core/outside-project";
 
 export interface ProxyConfig {
 	/** Training proxy port (default: 30000) */
@@ -83,7 +84,7 @@ export class TrainingProxy {
 		}
 
 		this.process = spawn({
-			cmd: ["metaclaw", "start", "--mode", this.config.mode, "--config", configPath],
+			cmd: [ownProgram("metaclaw"), "start", "--mode", this.config.mode, "--config", configPath],
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -110,7 +111,7 @@ export class TrainingProxy {
 		// Also try the CLI stop command in case it was started externally
 		try {
 			const proc = spawn({
-				cmd: ["metaclaw", "stop"],
+				cmd: [ownProgram("metaclaw"), "stop"],
 				stdout: "pipe",
 				stderr: "pipe",
 			});

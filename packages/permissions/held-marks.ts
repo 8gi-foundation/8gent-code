@@ -12,6 +12,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ownProgram } from "../core/outside-project";
 import { isPathWithin } from "../core/path-within";
 import { trustedSecurityValue } from "../core/security-env";
 import { shownName } from "../core/shown-name";
@@ -308,7 +309,7 @@ export function _setSearchForTests(to: typeof testing = {}): void {
 }
 
 const findTool = (): string =>
-	testing.tool ?? ["/usr/bin/find", "/bin/find"].find((f) => fs.existsSync(f)) ?? "find";
+	testing.tool ?? ["/usr/bin/find", "/bin/find"].find((f) => fs.existsSync(f)) ?? ownProgram("find");
 const findArgs = (inos: readonly string[], root: string): string[] => [
 	root,
 	"-xdev",

@@ -8,6 +8,7 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { outsideEnv, ownProgram } from "../core/outside-project";
 import { newModelId } from "../core/model-id";
 import { killProcessTree, shellInvocation } from "../core/shell";
 import { buildChildEnv, envPassList, runCommandEnv } from "../eight/harness/child-env";
@@ -169,7 +170,7 @@ export function spawnCLIAgent(
 
 	switch (runtime) {
 		case "claude":
-			cmd = "claude";
+			cmd = ownProgram("claude", cwd);
 			args = ["--print", "--dangerously-skip-permissions", task];
 			break;
 		case "shell":
@@ -190,7 +191,7 @@ export function spawnCLIAgent(
 	const proc = spawn(cmd, args, {
 		cwd,
 		stdio: ["pipe", "pipe", "pipe"],
-		env: runtime === "shell" ? shellChildEnv(options.env) : hostedCliEnv(options.env),
+		env: runtime === "shell" ? shellChildEnv(options.env) : { ...hostedCliEnv(options.env), PATH: outsideEnv(cwd).PATH },
 		windowsHide: true,
 		windowsVerbatimArguments,
 		// POSIX: make the child its own process-group leader so a timeout or cancel

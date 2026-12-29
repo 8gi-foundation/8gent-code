@@ -21,7 +21,11 @@ echo "Explain this code" | 8gent chat --stdin
 | `--allow-read <dir>` | Also read that folder. Helpers of `--lead` do not get it |
 | `--lead` | The run may split the job and hand parts to helpers. A helper gets the same permission checks as the run |
 
-This covers the commands 8gent runs directly. It does not look inside a script, a package command such as `npm run` or `bun run`, or a git command that runs another program for you. Those can still use the network. Leave a run alone only in a project whose scripts you trust.
+This covers the commands 8gent runs directly. It does not look inside a script or a package command such as `npm run` or `bun run`. Those can use the network and your files.
+
+8gent asks before a commit runs hooks that come from the project. With nobody there it does not commit, unless you started it with `--yes`, and then only while the hooks and the project's git settings are as they were at the start. Other programs that the project's git settings name, such as a filter, do not run with nobody there, also not with `--yes`.
+
+Leave a run alone only in a project whose scripts you trust.
 
 Exit code is 0 on success, 1 on error.
 

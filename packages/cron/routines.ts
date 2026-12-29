@@ -18,6 +18,7 @@ import * as path from "node:path";
 import { eightCliPath, safeBunFlags } from "../core/bun-flags";
 import { resolveHome } from "../core/home";
 import { newModelId } from "../core/model-id";
+import { ownProgram } from "../core/outside-project";
 import { cronMatches, dueSince } from "./index";
 import {
 	type Ask,
@@ -430,11 +431,14 @@ export class RoutineManager {
 
 			if (routine.model) args.push(`--model=${routine.model}`);
 
-			const proc = Bun.spawn(["bun", ...safeBunFlags(), ...args], {
-				stdout: "pipe",
-				stderr: "pipe",
-				cwd: routine.cwd || process.cwd(),
-			});
+			const proc = Bun.spawn(
+				[ownProgram("bun", routine.cwd || undefined), ...safeBunFlags(), ...args],
+				{
+					stdout: "pipe",
+					stderr: "pipe",
+					cwd: routine.cwd || process.cwd(),
+				},
+			);
 
 			// Timeout handling
 			const timeoutMs = (routine.timeoutSeconds || 300) * 1000;

@@ -54,6 +54,7 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import * as path from "node:path";
 import { GIT_READ_CONFIG, GIT_READ_ENV } from "../core/git-read";
+import { outsideEnv, ownProgram } from "../core/outside-project";
 import { promptControlText } from "../decide/guard";
 import { decideRules } from "../decide/rules";
 import { _setPasswdHomeForTests, accountHome } from "./s1-account-home";
@@ -121,7 +122,7 @@ function looksLikeRepo(dir: string): boolean {
 function cloneTreeSafe(dir: string, destRel: string): boolean {
 	try {
 		const out = execFileSync(
-			"git",
+			ownProgram("git", dir),
 			[...GIT_READ_CONFIG, "--no-replace-objects", "-C", dir, "ls-tree", "-r", "-z", "HEAD"],
 			{
 				encoding: "utf8",
@@ -129,7 +130,7 @@ function cloneTreeSafe(dir: string, destRel: string): boolean {
 				maxBuffer: 64 * 1024 * 1024,
 				stdio: ["ignore", "pipe", "ignore"],
 				env: {
-					PATH: process.env.PATH ?? "/usr/bin:/bin",
+					PATH: outsideEnv(dir).PATH || "/usr/bin:/bin",
 					GIT_CONFIG_NOSYSTEM: "1",
 					GIT_NO_REPLACE_OBJECTS: "1",
 					HOME: "/nonexistent",

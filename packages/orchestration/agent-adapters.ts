@@ -19,10 +19,10 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { safeBunFlags } from "../core/bun-flags";
+import { findOutside, outsideEnv, ownFile } from "../core/outside-project";
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -76,13 +76,7 @@ function nextId(prefix: string): string {
 }
 
 async function commandExists(cmd: string): Promise<boolean> {
-	try {
-		const proc = Bun.spawn(["which", cmd], { stdout: "pipe", stderr: "pipe" });
-		const exit = await proc.exited;
-		return exit === 0;
-	} catch {
-		return false;
-	}
+	return findOutside(cmd) !== null;
 }
 
 function spawnWithTimeout(
@@ -96,9 +90,9 @@ function spawnWithTimeout(
 	const timeout = options.timeout || 5 * 60 * 1000;
 	const startedAt = new Date();
 
-	const proc = spawn(cmd, args, {
+	const proc = spawn(ownFile(cmd, cwd), args, {
 		cwd,
-		env: { ...process.env, ...options.env },
+		env: { ...outsideEnv(cwd), ...options.env },
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 

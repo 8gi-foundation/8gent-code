@@ -95,7 +95,7 @@ export async function speak(text: string): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const args = ["-v", voiceConfig.voice, "-r", voiceConfig.rate.toString(), text];
 
-		const proc = spawn("say", args, {
+		const proc = spawn(ownProgram("say"), args, {
 			stdio: ["ignore", "ignore", "ignore"],
 		});
 
@@ -201,6 +201,7 @@ export function generateCompletionVoice(
 // Integration with Hook System
 // ============================================
 
+import { ownProgram } from "../core/outside-project.js";
 import { type Hook, registerHook } from "./index.js";
 
 /**

@@ -8,7 +8,8 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { planToolGit } from "../eight/harness/tool-git";
+import { outsideEnv, ownProgram } from "../core/outside-project";
+import { planToolGit, projectPrograms } from "../eight/harness/tool-git";
 import { runCommandSandboxStatus, wrapRunCommandArgv } from "../permissions/run-command-sandbox";
 
 // ============================================
@@ -88,17 +89,24 @@ export class AutoGit {
 	 * git failed or the plan refused.
 	 */
 	private exec(...args: string[]): string {
-		const plan = planToolGit(args, this.cwd);
+		const plan = planToolGit(args, this.cwd, outsideEnv(this.cwd));
 		if ("refusal" in plan) {
 			this.log(plan.refusal);
 			return "";
 		}
+		// Nobody is asked here, so a project that names programs for git gets none of this.
+		const programs = projectPrograms(args[0] as string, this.cwd);
+		if (programs?.length !== 0) {
+			this.log(`git ${args[0]} did not run: this project's git settings name a program`);
+			return "";
+		}
 		const sandbox = runCommandSandboxStatus();
 		if (!sandbox.applied && sandbox.required) return "";
+		const git = ownProgram("git", this.cwd);
 		// With no sandbox the plan alone decides. Not wrapped then: that writes an audit line, and
 		// this runs every few seconds.
 		const [file, ...rest] = (
-			sandbox.applied ? wrapRunCommandArgv("git", plan.args) : ["git", ...plan.args]
+			sandbox.applied ? wrapRunCommandArgv(git, plan.args) : [git, ...plan.args]
 		) as [string, ...string[]];
 		try {
 			return execFileSync(file, rest, {

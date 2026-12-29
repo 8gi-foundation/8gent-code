@@ -21,9 +21,10 @@ import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { updateFailureLine } from "./update-failure.ts";
-import { describeVerifiedRelease, type FetchResult } from "./channel-fetch.ts";
+import { emptyFolder, outsideEnv, ownFile } from "../core/outside-project";
+import { type FetchResult, describeVerifiedRelease } from "./channel-fetch.ts";
 import { ChannelExhausted } from "./release-channel.ts";
+import { updateFailureLine } from "./update-failure.ts";
 
 export const NPM_PACKAGE = "@8gi-foundation/8gent-code";
 export const GITHUB_REPO = "8gi-foundation/8gent-code";
@@ -551,7 +552,7 @@ async function runNpmInstall(
 	platform: string,
 	tarball?: string,
 ): Promise<number> {
-	const run = o.run ?? defaultRun;
+	const run = o.run ?? npmStarter("inherit");
 	const first = npmInstallCommand(version, platform, tarball, { prefix: o.npmPrefix });
 	const code = await run(first.cmd, first.args, { shell: first.shell });
 	if (code === 0) return 0;
@@ -566,13 +567,25 @@ function npmHint(spec: string, prefix?: string | null, ignoreScripts = false): s
 	return `npm install -g ${spec}${ignoreScripts ? " --ignore-scripts" : ""}${prefix ? ` --prefix ${prefix}` : ""} --force`;
 }
 
-function defaultRun(cmd: string, args: string[], opts: { shell: boolean }): Promise<number> {
-	return new Promise((resolve) => {
-		const p = spawn(cmd, args, { stdio: "inherit", shell: opts.shell });
-		p.on("exit", (code) => resolve(code ?? 1));
-		p.on("error", () => resolve(127));
-	});
-}
+/**
+ * Starts npm for an update, from the command line and from the screen. It is the person's own npm by
+ * its full path, and it starts in an empty folder: on Windows a shell looks for `npm.cmd`, and
+ * npm.cmd for `node`, in the folder it is started in before it looks at the PATH.
+ */
+export const npmStarter =
+	(stdio: "inherit" | "ignore") =>
+	(cmd: string, args: string[], opts: { shell: boolean }): Promise<number> =>
+		new Promise((resolve) => {
+			const file = ownFile(cmd);
+			const p = spawn(opts.shell ? `"${file}"` : file, args, {
+				stdio,
+				shell: opts.shell,
+				cwd: emptyFolder(),
+				env: outsideEnv(),
+			});
+			p.on("exit", (code) => resolve(code ?? 1));
+			p.on("error", () => resolve(127));
+		});
 
 export const PROBE_TIMEOUT_MS = 15_000;
 

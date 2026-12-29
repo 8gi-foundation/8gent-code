@@ -134,7 +134,16 @@ export function childInvocation(
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
 	return {
 		command: execPath,
-		args: ["run", "--no-install", "--no-env-file", `--config=${emptyConfig(dir)}`, bundle, ...userArgs],
+		args: [
+			"run",
+			"--no-install",
+			"--no-env-file",
+			`--config=${emptyConfig(dir)}`,
+			// The same empty file: no tsconfig.json from the working directory either.
+			`--tsconfig-override=${emptyConfig(dir)}`,
+			bundle,
+			...userArgs,
+		],
 		env: { ...baseEnv, BUN_BE_BUN: "1" },
 	};
 }

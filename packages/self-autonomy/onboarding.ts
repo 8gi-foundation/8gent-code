@@ -7,12 +7,13 @@
  * A proper gentleman knows his employer.
  */
 
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { resolveOllamaBaseUrl } from "../ai/text-tool-endpoint";
+import { emptyFolder, outsideEnv, ownProgram } from "../core/outside-project";
 import { LocalServerHttpError, createOllamaServer, isOllamaEnabled } from "../local-model-server";
 import type { ProviderManager } from "../providers/index";
 import { getVault, getVaultOrNull, setKeyInFile } from "../secrets";
@@ -37,7 +38,17 @@ import {
 } from "./local-servers";
 import { LMSTUDIO_RECOMMENDED, OLLAMA_RECOMMENDED } from "./model-recipes";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+/** Ask one of the person's own programs. Never one the current folder ships, and not started there. */
+/** Async, so that a folder that cannot be made is one failed question, not the end of them all. */
+const ask = async (program: string, args: string[]) =>
+	execFileAsync(ownProgram(program), args, {
+		timeout: DETECT_COMMAND_TIMEOUT_MS,
+		cwd: emptyFolder(),
+		env: outsideEnv(),
+		windowsHide: true,
+	});
 
 // ============================================
 // Types
@@ -252,8 +263,6 @@ export interface AutoDetected {
 	ollamaModels: string[];
 	githubUsername: string | null;
 	preferredProvider: "ollama" | "lmstudio" | "openrouter" | null;
-	hasPython: boolean;
-	hasKittenTTS: boolean;
 	/** What the Ollama probe saw. Absent only in hand-built test fixtures. */
 	ollama?: OllamaCheck;
 }
@@ -276,15 +285,6 @@ export const OLLAMA_PROBE_TIMEOUT_MS = 2500;
  * wedged one from keeping the detection result from ever landing.
  */
 export const DETECT_COMMAND_TIMEOUT_MS = 5000;
-
-/**
- * Whether launch detection starts python3 to look for KittenTTS. On Android
- * (Termux) every process start at boot is a cost and a risk (#4682), so only
- * when voice is on; elsewhere as before.
- */
-export function voiceProbesWanted(platform: string, voiceEnabled: boolean | undefined): boolean {
-	return platform !== "android" || voiceEnabled === true;
-}
 
 /**
  * Result of one Ollama probe. `found` means the server answered (models may
@@ -919,7 +919,7 @@ export class OnboardingManager {
 	 * Returns detected values so onboarding can skip questions.
 	 */
 	static async autoDetect(
-		opts: { ollama?: Promise<OllamaCheck>; voiceProbes?: boolean } = {},
+		opts: { ollama?: Promise<OllamaCheck> } = {},
 	): Promise<AutoDetected> {
 		const detected: AutoDetected = {
 			name: null,
@@ -927,18 +927,15 @@ export class OnboardingManager {
 			ollamaModels: [],
 			githubUsername: null,
 			preferredProvider: null,
-			hasPython: false,
-			hasKittenTTS: false,
 		};
 
-		const run = (cmd: string) => execAsync(cmd, { timeout: DETECT_COMMAND_TIMEOUT_MS });
 		const checks = await Promise.allSettled([
 			// Git config name
-			run("git config --global user.name 2>/dev/null").then(({ stdout }) => {
+			ask("git", ["config", "--global", "user.name"]).then(({ stdout }) => {
 				detected.name = stdout.trim() || null;
 			}),
 			// Git config email
-			run("git config --global user.email 2>/dev/null").then(({ stdout }) => {
+			ask("git", ["config", "--global", "user.email"]).then(({ stdout }) => {
 				detected.email = stdout.trim() || null;
 			}),
 			// Ollama models: bounded HTTP probe of the configured host (#3115).
@@ -952,21 +949,10 @@ export class OnboardingManager {
 				}
 			}),
 			// GitHub auth
-			run("gh auth status 2>&1").then(({ stdout }) => {
-				const match = stdout.match(/Logged in to github.com account (\S+)/);
+			ask("gh", ["auth", "status"]).then(({ stdout, stderr }) => {
+				const match = `${stdout}${stderr}`.match(/Logged in to github.com account (\S+)/);
 				detected.githubUsername = match?.[1] || null;
 			}),
-			// Python3 and KittenTTS, only when voice wants them (see voiceProbesWanted).
-			...(opts.voiceProbes === false
-				? []
-				: [
-						run("python3 --version 2>/dev/null").then(() => {
-							detected.hasPython = true;
-						}),
-						run('python3 -c "import kittentts" 2>/dev/null').then(() => {
-							detected.hasKittenTTS = true;
-						}),
-					]),
 		]);
 
 		return detected;
@@ -994,10 +980,7 @@ export class OnboardingManager {
 			)
 			.catch((): FoundServer[] => []);
 		try {
-			const detected = await OnboardingManager.autoDetect({
-				ollama,
-				voiceProbes: voiceProbesWanted(this.platform(), this.user.preferences.voice?.enabled),
-			});
+			const detected = await OnboardingManager.autoDetect({ ollama });
 			this.applyAutoDetected(detected);
 			await this.detectIntegrations(ollama);
 		} catch {
@@ -1415,9 +1398,9 @@ export class OnboardingManager {
 				}),
 
 			// Check GitHub
-			execAsync("gh auth status 2>&1", { timeout: DETECT_COMMAND_TIMEOUT_MS })
-				.then(({ stdout }) => {
-					const usernameMatch = stdout.match(/Logged in to github.com account (\S+)/);
+			ask("gh", ["auth", "status"])
+				.then(({ stdout, stderr }) => {
+					const usernameMatch = `${stdout}${stderr}`.match(/Logged in to github.com account (\S+)/);
 					this.user.integrations.github = {
 						authenticated: true,
 						username: usernameMatch?.[1] || null,

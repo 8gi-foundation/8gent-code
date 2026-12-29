@@ -6,6 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { outsideEnv, ownProgram } from "../core/outside-project";
 
 export interface Checkpoint {
 	id: string; // Unique ID (timestamp-based)
@@ -16,7 +17,11 @@ export interface Checkpoint {
 }
 
 function git(args: string[], cwd: string): { ok: boolean; out: string } {
-	const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+	const r = spawnSync(ownProgram("git", cwd), args, {
+		cwd,
+		encoding: "utf-8",
+		env: outsideEnv(cwd),
+	});
 	return {
 		ok: r.status === 0,
 		out: ((r.stdout ?? "") + (r.stderr ?? "")).trim(),

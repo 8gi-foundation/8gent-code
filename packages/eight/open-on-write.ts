@@ -11,6 +11,7 @@
  */
 
 import * as path from "node:path";
+import { ownProgram } from "../core/outside-project";
 
 /** Viewable deliverables: what a person opens to look at, not to edit. */
 export const OPENABLE_EXTENSIONS = new Set<string>([
@@ -60,9 +61,11 @@ export function decideOpenOnWrite(input: OpenOnWriteInput): { open: boolean; rea
 	if (!input.isTTY) return { open: false, reason: "not interactive (no TTY)" };
 	if (!input.openOnWrite) return { open: false, reason: "spawned sub-agent" };
 	const ext = path.extname(input.absolutePath).toLowerCase();
-	const deliverable = OPENABLE_EXTENSIONS.has(ext) || (ext === ".md" && isDocumentMarkdown(input.content));
+	const deliverable =
+		OPENABLE_EXTENSIONS.has(ext) || (ext === ".md" && isDocumentMarkdown(input.content));
 	if (!deliverable) return { open: false, reason: "not a viewable deliverable" };
-	if (input.openedThisTurn.has(input.absolutePath)) return { open: false, reason: "already opened this turn" };
+	if (input.openedThisTurn.has(input.absolutePath))
+		return { open: false, reason: "already opened this turn" };
 	return { open: true, reason: "deliverable" };
 }
 
@@ -70,7 +73,7 @@ type Opener = (absolutePath: string) => void;
 
 const defaultOpener: Opener = (absolutePath) => {
 	const { spawn } = require("node:child_process") as typeof import("node:child_process");
-	spawn("open", [absolutePath], { detached: true, stdio: "ignore" }).unref();
+	spawn(ownProgram("open"), [absolutePath], { detached: true, stdio: "ignore" }).unref();
 };
 
 let opener: Opener = defaultOpener;

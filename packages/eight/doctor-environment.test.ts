@@ -11,12 +11,17 @@ import { environmentChecks, formatEnvironment, parseRemote } from "./doctor-envi
 
 const paint = { green: (s: string) => s, red: (s: string) => s, dim: (s: string) => s };
 
-/** A run seam over a table: a command the table knows answers, anything else throws. */
-function runFrom(table: Record<string, string>) {
-	return (command: string): string => {
-		const key = Object.keys(table).find((k) => command.includes(k));
-		if (key === undefined) throw new Error(`not found: ${command}`);
-		return table[key];
+/** The seams over a table: a command the table knows answers, anything else throws or is absent. */
+function seams(table: Record<string, string>) {
+	const knows = (command: string) => Object.keys(table).find((k) => command.includes(k));
+	return {
+		run: (argv: readonly string[]): string => {
+			const key = knows(argv.join(" "));
+			if (key === undefined) throw new Error(`not found: ${argv.join(" ")}`);
+			return table[key] as string;
+		},
+		find: (tool: string) => (knows(`which ${tool}`) ? `/found/${tool}` : null),
+		ownRoot: null,
 	};
 }
 
@@ -43,7 +48,7 @@ describe("the environment checks", () => {
 	test("a workspace that is a repository passes; an empty directory fails - both directions", async () => {
 		const good = await environmentChecks({
 			cwd: "/w",
-			run: runFrom(HAPPY),
+			...seams(HAPPY),
 			fetch: okFetch,
 		});
 		const workspace = good.checks.find((c) => c.name === "workspace");
@@ -53,7 +58,7 @@ describe("the environment checks", () => {
 		// the planted failure: the same code, a directory that is not a repository
 		const bad = await environmentChecks({
 			cwd: "/empty",
-			run: runFrom({}),
+			...seams({}),
 			fetch: okFetch,
 		});
 		const failedWorkspace = bad.checks.find((c) => c.name === "workspace");
@@ -62,21 +67,21 @@ describe("the environment checks", () => {
 	});
 
 	test("an unreachable forge fails and NAMES the routing fact; a reachable one passes", async () => {
-		const dead = await environmentChecks({ cwd: "/w", run: runFrom(HAPPY), fetch: deadFetch });
+		const dead = await environmentChecks({ cwd: "/w", ...seams(HAPPY), fetch: deadFetch });
 		const forge = dead.checks.find((c) => c.name === "forge");
 		expect(forge?.pass).toBe(false);
 		// the sentence that would have saved four rounds
 		expect(forge?.detail).toContain("no route");
 		expect(forge?.detail).toContain("localhost is the container");
 
-		const alive = await environmentChecks({ cwd: "/w", run: runFrom(HAPPY), fetch: okFetch });
+		const alive = await environmentChecks({ cwd: "/w", ...seams(HAPPY), fetch: okFetch });
 		expect(alive.checks.find((c) => c.name === "forge")?.pass).toBe(true);
 	});
 
 	test("no origin remote is UNKNOWN, not a failure - the honest middle", async () => {
 		const table = { ...HAPPY } as Record<string, string>;
 		delete table["remote get-url origin"];
-		const r = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
+		const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
 		const forge = r.checks.find((c) => c.name === "forge");
 		expect(forge?.pass).toBe(null);
 		expect(forge?.detail).toContain("no origin remote");
@@ -87,12 +92,12 @@ describe("the environment checks", () => {
 	test("a missing required tool fails and names what is missing; present ones report versions", async () => {
 		const table = { ...HAPPY } as Record<string, string>;
 		delete table["which bun"];
-		const noBun = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
+		const noBun = await environmentChecks({ cwd: "/w", ...seams(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
 		const tools = noBun.checks.find((c) => c.name === "tools");
 		expect(tools?.pass).toBe(false);
 		expect(tools?.detail).toContain("bun not on PATH");
 
-		const withBun = await environmentChecks({ cwd: "/w", run: runFrom(HAPPY), fetch: okFetch });
+		const withBun = await environmentChecks({ cwd: "/w", ...seams(HAPPY), fetch: okFetch });
 		const okTools = withBun.checks.find((c) => c.name === "tools");
 		expect(okTools?.pass).toBe(true);
 		expect(okTools?.detail).toContain("bun 1.4.3");
@@ -103,7 +108,7 @@ describe("the environment checks", () => {
 	test("a missing OPTIONAL tool is reported and does not fail the doctor - but is never silent", async () => {
 		const table = { ...HAPPY } as Record<string, string>;
 		delete table["which gh"];
-		const r = await environmentChecks({ cwd: "/w", run: runFrom(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
+		const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: okFetch , posture: { uid: 1000, root: false, machineSignals: [], claimSignals: [], throwaway: false } });
 		const gh = r.checks.find((c) => c.name === "gh");
 		expect(gh?.pass).toBe(null);
 		expect(gh?.detail).toContain("gh absent");
@@ -115,15 +120,15 @@ describe("the environment checks", () => {
 		// if the forge check reported pass:true regardless of the fetch, the dead-fetch
 		// assertion above would be the only thing standing between us and a lie. Prove the
 		// two fetches really do produce different answers.
-		const dead = await environmentChecks({ cwd: "/w", run: runFrom(HAPPY), fetch: deadFetch });
-		const alive = await environmentChecks({ cwd: "/w", run: runFrom(HAPPY), fetch: okFetch });
+		const dead = await environmentChecks({ cwd: "/w", ...seams(HAPPY), fetch: deadFetch });
+		const alive = await environmentChecks({ cwd: "/w", ...seams(HAPPY), fetch: okFetch });
 		const d = dead.checks.find((c) => c.name === "forge")?.pass;
 		const a = alive.checks.find((c) => c.name === "forge")?.pass;
 		expect(d).not.toBe(a);
 	});
 
 	test("the section's lines carry the three marks and the name", async () => {
-		const r = await environmentChecks({ cwd: "/w", run: runFrom(HAPPY), fetch: deadFetch });
+		const r = await environmentChecks({ cwd: "/w", ...seams(HAPPY), fetch: deadFetch });
 		const lines = formatEnvironment(r.checks, paint);
 		expect(lines[0]).toBe("\nEnvironment");
 		expect(lines.join("\n")).toContain("forge");
@@ -169,17 +174,12 @@ describe("the forge check: reachable means a RESPONSE, not a particular answer",
 	const table: Record<string, string> = {
 		"rev-parse --is-inside-work-tree": "true\n",
 		"remote get-url origin": "https://example.invalid/o/r.git",
-		"command -v bun": "/b",
+		"which bun": "/b",
 		"bun --version": "1.4.3",
-		"command -v node": "/n",
+		"which node": "/n",
 		"node --version": "v22",
-		"command -v git": "/g",
+		"which git": "/g",
 		"git --version": "git version 2.39.5",
-	};
-	const run = (command: string): string => {
-		const k = Object.keys(table).find((x) => command.includes(x));
-		if (k === undefined) throw new Error(`not found: ${command}`);
-		return table[k] as string;
 	};
 	const answering = (code: number, body = "{}") =>
 		(async () => new Response(body, { status: code })) as unknown as typeof fetch;
@@ -187,19 +187,19 @@ describe("the forge check: reachable means a RESPONSE, not a particular answer",
 	test("2xx is a pass; 404 and 5xx are NOT serving; 401 and 403 are NOT a pass either", async () => {
 		// serving
 		for (const code of [200, 204, 302]) {
-			const r = await environmentChecks({ cwd: "/w", run, fetch: answering(code) });
+			const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: answering(code) });
 			expect(r.checks.find((c) => c.name === "forge")?.pass).toBe(true);
 		}
 		// reachable but not serving: a broken proxy, a 5xx, a wrong host
 		for (const code of [404, 500, 502]) {
-			const r = await environmentChecks({ cwd: "/w", run, fetch: answering(code) });
+			const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: answering(code) });
 			const forge = r.checks.find((c) => c.name === "forge");
 			expect(forge?.pass).toBe(false);
 			expect(forge?.detail).toContain("not serving");
 		}
 		// THE CASE THE REVIEW ASKED FOR: an authorisation answer must never print green
 		for (const code of [401, 403]) {
-			const r = await environmentChecks({ cwd: "/w", run, fetch: answering(code) });
+			const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: answering(code) });
 			const forge = r.checks.find((c) => c.name === "forge");
 			expect(forge?.pass).not.toBe(true);
 			expect(forge?.pass).toBe(null);
@@ -211,23 +211,18 @@ describe("the forge check: reachable means a RESPONSE, not a particular answer",
 		const table: Record<string, string> = {
 			"rev-parse --is-inside-work-tree": "true\n",
 			"remote get-url origin": "git@host:o/r.git",
-			"command -v bun": "/b",
+			"which bun": "/b",
 			"bun --version": "1.4.3",
-			"command -v node": "/n",
+			"which node": "/n",
 			"node --version": "v22",
-			"command -v git": "/g",
+			"which git": "/g",
 			"git --version": "git version 2.39.5",
-		};
-		const run = (command: string): string => {
-			const k = Object.keys(table).find((x) => command.includes(x));
-			if (k === undefined) throw new Error(`not found: ${command}`);
-			return table[k] as string;
 		};
 		const byScheme = (async (url: string) => {
 			if (String(url).startsWith("https:")) throw new Error("ECONNREFUSED");
 			return new Response("ok", { status: 200 });
 		}) as unknown as typeof fetch;
-		const r = await environmentChecks({ cwd: "/w", run, fetch: byScheme });
+		const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: byScheme });
 		const forge = r.checks.find((c) => c.name === "forge");
 		expect(forge?.pass).toBe(true);
 	});
@@ -235,7 +230,7 @@ describe("the forge check: reachable means a RESPONSE, not a particular answer",
 	test("a 200 whose body is not a version is reachable, and claims no version", async () => {
 		const r = await environmentChecks({
 			cwd: "/w",
-			run,
+			...seams(table),
 			fetch: (async () => new Response("<html>login</html>", { status: 200 })) as unknown as typeof fetch,
 		});
 		const forge = r.checks.find((c) => c.name === "forge");
@@ -247,7 +242,7 @@ describe("the forge check: reachable means a RESPONSE, not a particular answer",
 		const dead = (async () => {
 			throw new Error("connect ECONNREFUSED");
 		}) as unknown as typeof fetch;
-		const r = await environmentChecks({ cwd: "/w", run, fetch: dead });
+		const r = await environmentChecks({ cwd: "/w", ...seams(table), fetch: dead });
 		const forge = r.checks.find((c) => c.name === "forge");
 		expect(forge?.pass).toBe(false);
 		expect(forge?.detail).toContain("no route");

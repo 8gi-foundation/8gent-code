@@ -62,14 +62,14 @@ export async function typedCommandRefusal(
 	text: string,
 	cwd: string,
 ): Promise<string | null> {
-	const ruled = await shellPolicyRefusal(text, cwd);
+	const ruled = await shellPolicyRefusal(text, cwd, undefined, true);
 	if (ruled) return ruled;
 	const root = project();
 	if (!root) return null;
 	const seen = folders.get(session) ?? new Set([cwd]);
 	for (const dir of seen) {
 		if (dir === cwd) continue;
-		const moved = await shellPolicyRefusal(`cd ${quoted(dir)} && ${text}`, cwd);
+		const moved = await shellPolicyRefusal(`cd ${quoted(dir)} && ${text}`, cwd, undefined, true);
 		if (moved) return moved;
 	}
 	for (const to of cdTargets(text)) {

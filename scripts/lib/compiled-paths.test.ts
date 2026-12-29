@@ -93,6 +93,6 @@ describe("unresolveJsdomWorker", () => {
 		const text = await out.outputs[0].text();
 		rmSync(dir, { recursive: true, force: true });
 		expect(text).not.toContain(`"${dir}`);
-		expect(text).toContain('"./xhr-sync-worker.js"');
+		expect(text).toContain('"/$bunfs/root/xhr-sync-worker.js"');
 	});
 });

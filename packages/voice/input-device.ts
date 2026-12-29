@@ -8,6 +8,7 @@
  */
 
 import { spawn } from "bun";
+import { ownProgram } from "../core/outside-project";
 
 export interface InputDevice {
 	/** Human-readable device name, or null when it could not be determined */
@@ -23,7 +24,7 @@ export const DEVICE_LOOKUP_TIMEOUT_MS = 2500;
 
 export const defaultRunner: CommandRunner = async (cmd, timeoutMs) => {
 	try {
-		const proc = spawn(cmd, { stdout: "pipe", stderr: "ignore" });
+		const proc = spawn([ownProgram(cmd[0] ?? ""), ...cmd.slice(1)], { stdout: "pipe", stderr: "ignore" });
 		const timer = setTimeout(() => {
 			try {
 				proc.kill();

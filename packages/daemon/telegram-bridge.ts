@@ -28,6 +28,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ownFile } from "../core/outside-project";
 import { resolveHome } from "../core/home";
 import { buildJudgePrompt, createCaptureGate } from "../flow/flow-capture";
 import {
@@ -418,7 +419,7 @@ export function runAsync(
 				pid: child.pid,
 			});
 		};
-		const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(ownFile(cmd), args, { stdio: ["ignore", "pipe", "pipe"] });
 		const timer = setTimeout(() => {
 			child.kill("SIGKILL");
 			finish(null);

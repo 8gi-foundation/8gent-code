@@ -15,6 +15,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { newModelId } from "../core/model-id";
+import { ownProgram } from "../core/outside-project";
+import { projectPrograms } from "../eight/harness/tool-git";
 import { WorktreePoolAgent } from "./worktree-pool-agent";
 import type { WorktreePoolOptions, WorktreeResult, WorktreeTask } from "./worktree-pool-types";
 
@@ -185,8 +187,10 @@ export class WorktreePool {
 	}
 
 	private gitWorktreeAdd(path: string, branch: string): void {
+		if (projectPrograms("worktree", this.projectRoot)?.length !== 0)
+			throw new Error("git worktree add did not run: this project's git settings name a program");
 		try {
-			execFileSync("git", ["worktree", "add", path, "-b", branch], {
+			execFileSync(ownProgram("git", this.projectRoot), ["worktree", "add", path, "-b", branch], {
 				cwd: this.projectRoot,
 				stdio: "pipe",
 			});
@@ -194,7 +198,7 @@ export class WorktreePool {
 			const msg = err.stderr?.toString() ?? "";
 			if (msg.includes("already exists")) {
 				// Worktree already there — reuse it
-				execFileSync("git", ["worktree", "add", path, branch], {
+				execFileSync(ownProgram("git", this.projectRoot), ["worktree", "add", path, branch], {
 					cwd: this.projectRoot,
 					stdio: "pipe",
 				});
@@ -207,7 +211,7 @@ export class WorktreePool {
 	private gitWorktreeRemove(path: string): void {
 		if (!existsSync(path)) return;
 		try {
-			execFileSync("git", ["worktree", "remove", path, "--force"], {
+			execFileSync(ownProgram("git", this.projectRoot), ["worktree", "remove", path, "--force"], {
 				cwd: this.projectRoot,
 				stdio: "pipe",
 			});
@@ -218,7 +222,7 @@ export class WorktreePool {
 
 	private gitBranchDelete(branch: string): void {
 		try {
-			execFileSync("git", ["branch", "-D", branch], {
+			execFileSync(ownProgram("git", this.projectRoot), ["branch", "-D", branch], {
 				cwd: this.projectRoot,
 				stdio: "pipe",
 			});

@@ -15,11 +15,15 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { gradeExecution, gradeMultiFileExecution } from "../../benchmarks/autoresearch/execution-grader";
+import {
+	gradeExecution,
+	gradeMultiFileExecution,
+} from "../../benchmarks/autoresearch/execution-grader";
 import type { BenchmarkDefinition } from "../../benchmarks/types";
+import { detectBestIsolation } from "../../packages/permissions/sandbox";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const CANARY_NAME = "EIGHT_SEC_CANARY";
@@ -76,35 +80,70 @@ afterAll(() => {
 	rmSync(reportDir, { recursive: true, force: true });
 });
 
+type Mode = "single-file" | "multi-file";
+
+const grade = (mode: Mode, reportPath: string) =>
+	mode === "single-file"
+		? gradeExecution(probeCode(reportPath), bench(`sec-env-${mode}`))
+		: gradeMultiFileExecution(
+				[{ path: "probe.ts", content: probeCode(reportPath) }],
+				bench(`sec-env-${mode}`),
+			);
+
+// The grader runs model-written code only where docker answers (assertExecutionBoundary). Without
+// it there is no child whose environment could be read, so these two are skipped by name, and the
+// tests below them show that nothing runs at all. The override is not used to make them green.
+const hasDocker = (await detectBestIsolation()) === "docker";
+const why = hasDocker ? "" : " (skipped: no docker here, and the grader refuses without it)";
+
 describe("grader environment isolation (PR 2989)", () => {
 	for (const mode of ["single-file", "multi-file"] as const) {
-		test(`${mode}: model-written code cannot see the parent's canary or secret-shaped vars`, async () => {
-			const reportPath = join(reportDir, `${mode}.json`);
-			const result =
-				mode === "single-file"
-					? await gradeExecution(probeCode(reportPath), bench(`sec-env-${mode}`))
-					: await gradeMultiFileExecution(
-							[{ path: "probe.ts", content: probeCode(reportPath) }],
-							bench(`sec-env-${mode}`),
-						);
+		test.skipIf(!hasDocker)(
+			`${mode}: model-written code cannot see the parent's canary or secret-shaped vars${why}`,
+			async () => {
+				const reportPath = join(reportDir, `${mode}.json`);
+				const result = await grade(mode, reportPath);
 
-			// Precondition: the probe really ran inside the grader's child.
-			// Without this, a broken harness would make the test pass vacuously.
-			expect(result.passedTests).toBe(1);
-			const childEnv = readReport(reportPath);
-			expect(Object.keys(childEnv).length).toBeGreaterThan(0);
+				// Precondition: the probe really ran inside the grader's child.
+				// Without this, a broken harness would make the test pass vacuously.
+				expect(result.passedTests).toBe(1);
+				const childEnv = readReport(reportPath);
+				expect(Object.keys(childEnv).length).toBeGreaterThan(0);
 
-			// The random canary must not cross.
-			expect(childEnv[CANARY_NAME]).toBeUndefined();
-			expect(JSON.stringify(childEnv)).not.toContain(CANARY_VALUE);
+				// The random canary must not cross.
+				expect(childEnv[CANARY_NAME]).toBeUndefined();
+				expect(JSON.stringify(childEnv)).not.toContain(CANARY_VALUE);
 
-			// Nothing secret-shaped may cross, planted or pre-existing.
-			for (const [k, v] of Object.entries(PLANTED)) {
-				expect(childEnv[k]).toBeUndefined();
-				expect(JSON.stringify(childEnv)).not.toContain(v);
+				// Nothing secret-shaped may cross, planted or pre-existing.
+				for (const [k, v] of Object.entries(PLANTED)) {
+					expect(childEnv[k]).toBeUndefined();
+					expect(JSON.stringify(childEnv)).not.toContain(v);
+				}
+				const leaked = Object.keys(childEnv).filter((k) => SECRET_SHAPED.test(k));
+				expect(leaked).toEqual([]);
+			},
+			60_000,
+		);
+	}
+});
+
+describe("without docker the grader runs no model-written code", () => {
+	for (const mode of ["single-file", "multi-file"] as const) {
+		test(`${mode}: it refuses, and the probe never ran`, async () => {
+			const reportPath = join(reportDir, `${mode}-refused.json`);
+			const nothing = join(reportDir, "no-programs");
+			mkdirSync(nothing, { recursive: true });
+			const { PATH, RSI_ALLOW_UNSANDBOXED } = process.env;
+			process.env.PATH = nothing;
+			delete process.env.RSI_ALLOW_UNSANDBOXED;
+			try {
+				await expect(grade(mode, reportPath)).rejects.toThrow("Execution refused");
+			} finally {
+				process.env.PATH = PATH;
+				if (RSI_ALLOW_UNSANDBOXED !== undefined)
+					process.env.RSI_ALLOW_UNSANDBOXED = RSI_ALLOW_UNSANDBOXED;
 			}
-			const leaked = Object.keys(childEnv).filter((k) => SECRET_SHAPED.test(k));
-			expect(leaked).toEqual([]);
+			expect(existsSync(reportPath)).toBe(false);
 		}, 60_000);
 	}
 });

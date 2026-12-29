@@ -9,6 +9,7 @@
 
 import { type ChildProcess, type SpawnOptions, execSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { ownProgram } from "../core/outside-project.js";
 
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 let spawnImpl: Spawn = spawn;
@@ -115,7 +116,7 @@ export class Player {
 	}
 
 	private startPlayback(path: string): void {
-		const child = spawnImpl("afplay", [path], { stdio: "ignore" });
+		const child = spawnImpl(ownProgram("afplay"), [path], { stdio: "ignore" });
 		this.process = child;
 		live.add(this);
 		child.on("exit", () => {

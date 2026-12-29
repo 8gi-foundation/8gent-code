@@ -45,6 +45,7 @@ import {
 } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { outsideEnv, ownFile } from "../core/outside-project";
 
 export const KEYS_DIR = join(homedir(), ".8gent");
 export const KEYS_PATH = join(KEYS_DIR, "keys.env");
@@ -269,7 +270,7 @@ export function openKeysFile(): string {
 	const path = ensureKeysFile();
 	const opener = platform() === "darwin" ? "open" : platform() === "win32" ? "start" : "xdg-open";
 	try {
-		const proc = spawn(opener, [path], { stdio: "ignore", detached: true });
+		const proc = spawn(ownFile(opener), [path], { stdio: "ignore", detached: true, env: outsideEnv() });
 		proc.unref();
 	} catch {
 		/* opener missing; the user will have to open the file manually */

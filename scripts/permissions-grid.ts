@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { safeBunFlags } from "../packages/core/bun-flags";
 import { isolate } from "./permissions-grid-isolate";
 
 const RM = ["r", "m"].join("");
@@ -308,7 +309,7 @@ export function printGrid(r: GridResult, o: { head: string; base: string; quick?
 if (import.meta.main) {
 	const a = process.argv.slice(2);
 	if (homedir() !== HOME) {
-		const c = spawnSync(process.execPath, [import.meta.path, ...a], {
+		const c = spawnSync(process.execPath, [...safeBunFlags(), import.meta.path, ...a], {
 			env: { ...process.env, HOME },
 			stdio: "inherit",
 		});

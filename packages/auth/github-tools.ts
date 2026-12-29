@@ -7,6 +7,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { gitRead } from "../core/git-read";
 
 // ============================================
 // Types
@@ -279,15 +280,8 @@ export async function listPRs(
  */
 export async function getCurrentBranch(cwd?: string): Promise<string | null> {
 	try {
-		const proc = Bun.spawn(["git", "rev-parse", "--abbrev-ref", "HEAD"], {
-			cwd: cwd ?? process.cwd(),
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const stdout = await new Response(proc.stdout).text();
-		const exitCode = await proc.exited;
-		if (exitCode !== 0) return null;
-		return stdout.trim() || null;
+		const r = gitRead(cwd ?? process.cwd(), ["rev-parse", "--abbrev-ref", "HEAD"]);
+		return (r.status === 0 && r.stdout.trim()) || null;
 	} catch {
 		return null;
 	}

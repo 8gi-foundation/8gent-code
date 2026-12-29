@@ -40,6 +40,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { ownProgram } from "../core/outside-project.js";
 import { buildChildEnv } from "../eight/harness/child-env";
 import { NESTED_ENV } from "../permissions/nested-guard";
 import { stripControl } from "./ansi-strip.js";
@@ -131,7 +132,7 @@ function tmuxEnv(): NodeJS.ProcessEnv {
 
 /** Run tmux on this run's private server, argv only, never a shell string. */
 function tmux(args: string[]) {
-	return execFileAsync("tmux", tmuxArgv(args), { env: tmuxEnv() });
+	return execFileAsync(ownProgram("tmux"), tmuxArgv(args), { env: tmuxEnv() });
 }
 
 /** Create `dir` if needed and set it to 0700 (an older version may have left it looser). */
@@ -171,7 +172,7 @@ export function releaseRun(run: TmuxRun = currentRun): void {
 export type TmuxSyncRunner = (argv: string[]) => string;
 
 export const realTmuxSync: TmuxSyncRunner = (argv) =>
-	execFileSync("tmux", argv, {
+	execFileSync(ownProgram("tmux"), argv, {
 		env: tmuxEnv(),
 		encoding: "utf-8",
 		stdio: ["ignore", "pipe", "ignore"],
@@ -713,7 +714,7 @@ export async function attachInTerminal(sessionId: string): Promise<void> {
 		"  activate",
 		"end tell",
 	].join("\n");
-	await execFileAsync("osascript", ["-e", osa]);
+	await execFileAsync(ownProgram("osascript"), ["-e", osa]);
 }
 
 export async function sendKeys(
@@ -766,7 +767,7 @@ export function readSessionLog(logPath: string, byteOffset = 0): ParsedLogTail {
 /** Synchronous probe — used by the agent runtime to decide if tmux backend is available. */
 export function isTmuxAvailable(): boolean {
 	try {
-		execFileSync("tmux", ["-V"], { stdio: "ignore", env: tmuxEnv() });
+		execFileSync(ownProgram("tmux"), ["-V"], { stdio: "ignore", env: tmuxEnv() });
 		return true;
 	} catch {
 		return false;

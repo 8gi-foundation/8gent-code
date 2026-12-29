@@ -28,6 +28,7 @@ import { newModelId } from "../core/model-id";
 import type { MCPClient, MCPToolResult } from "./client";
 import type { ServerConfig } from "./config";
 import { clean, formatToolResult } from "./index";
+import { readsProject } from "./launch";
 
 export const RESULT_CAP = 4000;
 export const PREVIEW = 400;
@@ -42,7 +43,7 @@ type Client = Pick<
 >;
 
 /** Asks the person before servers start: null to go ahead, else the refusal. */
-export type StartApproval = (servers: string[]) => Promise<string | null>;
+export type StartApproval = (servers: string[], readsProject?: string[]) => Promise<string | null>;
 
 export { clean };
 
@@ -121,7 +122,12 @@ export async function ensureConnected(
 				const refusal =
 					startRefusal(read) ??
 					(approve
-						? await approve(lines)
+						? await approve(
+								lines,
+								read.flatMap((c, i) =>
+									c.type === "stdio" && readsProject(c.command, c.args) ? [lines[i] as string] : [],
+								),
+							)
 						: "[BLOCKED] MCP servers cannot start: no approval path. No server was started. Restart the session to be asked again.");
 				if (refusal) {
 					state.refused = refusal;

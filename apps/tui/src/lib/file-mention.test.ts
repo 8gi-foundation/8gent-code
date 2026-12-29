@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -79,6 +80,29 @@ describe("@ file mention (#3918 D2)", () => {
 	test("safeNames drops control characters and empties", () => {
 		expect(safeNames(["a.ts", "", "b\x07.ts", "c\x7f", "d/e.ts"])).toEqual(["a.ts", "d/e.ts"]);
 	});
+
+	test.skipIf(process.platform === "win32")(
+		"no program the project's git settings name is started",
+		async () => {
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mention-git-"));
+			try {
+				const git = (...a: string[]) => execFileSync("git", ["-C", dir, ...a], { stdio: "ignore" });
+				git("init");
+				fs.writeFileSync(path.join(dir, "a.txt"), "a");
+				git("add", "a.txt");
+				git("config", "core.fsmonitor", "touch ran; false");
+				expect(await listProjectFiles(dir, "/nowhere")).toEqual(["a.txt"]);
+				// The same question without our switches starts it, so the line above means something.
+				git("ls-files", "--others");
+				expect(fs.existsSync(path.join(dir, "ran"))).toBe(true);
+				fs.rmSync(path.join(dir, "ran"));
+				await listProjectFiles(dir, "/nowhere");
+				expect(fs.existsSync(path.join(dir, "ran"))).toBe(false);
+			} finally {
+				fs.rmSync(dir, { recursive: true, force: true });
+			}
+		},
+	);
 
 	test("listProjectFiles uses git -z in a repo", async () => {
 		const files = await listProjectFiles(path.join(import.meta.dir, "../../../.."));

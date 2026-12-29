@@ -4,6 +4,7 @@
  * Pure REST API integration with Vercel. No external deps, just fetch.
  * Covers projects, deployments, env vars, domains, and logs.
  */
+import { gitRead } from "../core/git-read";
 
 const VERCEL_API = "https://api.vercel.com";
 
@@ -193,10 +194,7 @@ export async function vercelGetDeploymentLogs(deploymentId: string): Promise<str
  */
 export async function vercelDetectProject(): Promise<string | null> {
 	try {
-		const { execSync } = await import("node:child_process");
-		const remote = execSync("git remote get-url origin", {
-			encoding: "utf-8",
-		}).trim();
+		const remote = (gitRead(process.cwd(), ["remote", "get-url", "origin"]).stdout ?? "").trim();
 		// Extract repo name from git URL (github.com/org/repo-name.git -> repo-name)
 		const match = remote.match(/\/([^/]+?)(?:\.git)?$/);
 		if (!match) return null;

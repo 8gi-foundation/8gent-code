@@ -11,6 +11,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { trustedSecurityValue } from "../core/security-env";
+import { safeBunFlags } from "../core/bun-flags";
+import { ownFile } from "../core/outside-project";
 import { killProcessTree, spawnShell } from "../core/shell";
 import { systemProgram } from "../core/system-program";
 import {
@@ -658,10 +660,10 @@ export class HookManager {
 		switch (ext) {
 			case ".js":
 			case ".mjs":
-				interpreter = "node";
+				interpreter = ownFile("node", context.workingDirectory);
 				break;
 			case ".ts":
-				interpreter = "bun";
+				interpreter = ownFile("bun", context.workingDirectory);
 				break;
 			case ".py":
 				interpreter = systemProgram("python3");
@@ -680,7 +682,7 @@ export class HookManager {
 		const timeout = hook.timeout || this.config.globalTimeout;
 
 		return new Promise((resolve, reject) => {
-			const proc = spawn(interpreter, [scriptPath], {
+			const proc = spawn(interpreter, [...(ext === ".ts" ? safeBunFlags() : []), scriptPath], {
 				cwd: context.workingDirectory,
 				env: {
 					...process.env,

@@ -5,11 +5,13 @@
  * Result written to: <worktree>/.8gent/result.json
  */
 
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { WorktreeResult, WorktreeTask, WorktreeTaskStatus } from "./worktree-pool-types";
 import { safeBunFlags } from "../core/bun-flags";
+import { ownProgram } from "../core/outside-project";
+import { readWorkTree } from "../eight/harness/daemon-git";
+import type { WorktreeResult, WorktreeTask, WorktreeTaskStatus } from "./worktree-pool-types";
 
 export class WorktreePoolAgent {
 	private proc: ChildProcess | null = null;
@@ -38,12 +40,16 @@ export class WorktreePoolAgent {
 		};
 
 		// The worktree is a workspace: its bunfig.toml or .env must not reach the harness (#4013).
-		this.proc = spawn("bun", [...safeBunFlags(), "run", "packages/eight/index.ts", this.task.prompt], {
-			cwd: this.task.worktreePath,
-			stdio: ["pipe", "pipe", "pipe"],
-			env,
-			detached: false,
-		});
+		this.proc = spawn(
+			ownProgram("bun", this.task.worktreePath),
+			[...safeBunFlags(), "run", "packages/eight/index.ts", this.task.prompt],
+			{
+				cwd: this.task.worktreePath,
+				stdio: ["pipe", "pipe", "pipe"],
+				env,
+				detached: false,
+			},
+		);
 
 		this.proc.stdout?.on("data", (d: Buffer) => appendFileSync(logPath, d));
 		this.proc.stderr?.on("data", (d: Buffer) => appendFileSync(logPath, `[ERR] ${d}`));
@@ -92,11 +98,9 @@ export class WorktreePoolAgent {
 
 	private getChangedFiles(): string[] {
 		try {
-			const out = execFileSync("git", ["diff", "--name-only", "HEAD"], {
-				cwd: this.task.worktreePath,
-				encoding: "utf-8",
-			});
-			return out.trim().split("\n").filter(Boolean);
+			// Not `git diff`: against the work tree it starts the filters the helper's folder names.
+			const wt = readWorkTree(this.task.worktreePath);
+			return wt ? [...new Set([...wt.staged.keys(), ...wt.unstaged.keys()])] : [];
 		} catch {
 			return [];
 		}

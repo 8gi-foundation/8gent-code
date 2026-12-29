@@ -12,6 +12,10 @@
  *
  * The done-criterion of the epic, at the OS layer: a malicious command
  * cannot read ~/.ssh even if its tool's manifest granted ${home}.
+ *
+ * This is NOT the sandbox run_command, the git tools and git hooks get. That one is
+ * run-command-sandbox.ts: it allows by default, protects 8gent's own files, keys and start
+ * programs, and leaves the network and the other files on the disk open.
  */
 
 import * as fs from "node:fs";

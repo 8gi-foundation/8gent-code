@@ -12,6 +12,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { ownProgram } from "../core/outside-project";
 
 export interface CLIAuthResult {
 	success: boolean;
@@ -139,7 +140,7 @@ export async function runCLIAuthFlow(
 
 		// Auto-open browser
 		try {
-			const proc = Bun.spawn(["open", authUrl], {
+			const proc = Bun.spawn([ownProgram("open"), authUrl], {
 				stdout: "ignore",
 				stderr: "ignore",
 			});

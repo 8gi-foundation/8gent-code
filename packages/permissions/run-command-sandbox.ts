@@ -58,6 +58,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { resolveHome } from "../core/home";
 import { isTestMode, securityEnvSnapshot, trustedSecurityValue } from "../core/security-env";
+import { findOutside } from "../core/outside-project";
 import { PROTECTED_DATA_DIRS, PROTECTED_DATA_FILES } from "./data-root-files";
 import { loadOrCreateKey } from "./goal-state-hmac";
 import { withheldFiles } from "./held-files";
@@ -1328,14 +1329,8 @@ export function canApplySeatbelt(): boolean {
 	);
 }
 
-function findBwrap(): string | undefined {
-	for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-		if (!dir) continue;
-		const candidate = path.join(dir, "bwrap");
-		if (fs.existsSync(candidate)) return candidate;
-	}
-	return undefined;
-}
+/** The wall itself is never one the project brings. */
+const findBwrap = (): string | undefined => findOutside("bwrap") ?? undefined;
 
 export type RunCommandSandbox =
 	/**

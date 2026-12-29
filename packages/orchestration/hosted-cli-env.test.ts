@@ -1,8 +1,8 @@
 /**
  * The hosted CLI runtime starts its child with a named list, not this process's environment
- * (8gent-code#89 item 3). A stand-in program with the same name is first on PATH and prints
- * its environment; nothing real is started and nothing leaves the machine. Only names are
- * compared, never values.
+ * (8gent-code#89 item 3). A stand-in program with the same name is the only one on PATH and
+ * prints its environment; nothing real is started and nothing leaves the machine. Only names
+ * are compared, never values.
  */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -25,18 +25,22 @@ const NAMES = [...HOSTED_CLI_ENV_NAMES, ...NOT_ITS_BUSINESS, "PATH", "EIGHT_SHEL
 const saved = new Map([...NAMES, "EIGHT_UNATTENDED"].map((k) => [k, process.env[k]]));
 
 let dir: string;
+let bin: string;
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "hosted-env-"));
-	writeFileSync(join(dir, "claude"), "#!/bin/sh\nexec /usr/bin/env\n", { mode: 0o755 });
+	// Beside the folder it works in: a program inside that one is never started.
+	bin = mkdtempSync(join(tmpdir(), "hosted-bin-"));
+	writeFileSync(join(bin, "claude"), "#!/bin/sh\nexec /usr/bin/env\n", { mode: 0o755 });
 	for (const k of [...HOSTED_CLI_ENV_NAMES, ...NOT_ITS_BUSINESS]) process.env[k] = "planted";
 	// A value NODE_OPTIONS accepts, so nothing started from this test trips over it.
 	process.env.NODE_OPTIONS = "--no-warnings";
-	process.env.PATH = `${dir}${delimiter}${saved.get("PATH")}`;
+	process.env.PATH = [bin, "/usr/bin", "/bin"].join(delimiter);
 	Reflect.deleteProperty(process.env, "EIGHT_SHELL_ENV_PASS");
 });
 afterEach(() => {
 	resetCLIAgents();
 	rmSync(dir, { recursive: true, force: true });
+	rmSync(bin, { recursive: true, force: true });
 	for (const [k, v] of saved) {
 		if (v === undefined) Reflect.deleteProperty(process.env, k);
 		else process.env[k] = v;

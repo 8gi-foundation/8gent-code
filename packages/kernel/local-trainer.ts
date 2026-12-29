@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "bun";
+import { outsideEnv, ownProgram, ownPython } from "../core/outside-project";
 import type { ScoreRecord } from "./judge";
 import type { CheckpointInfo } from "./training";
 
@@ -320,7 +321,7 @@ export class LocalTrainer {
 
 		// Create the model in Ollama
 		const proc = spawn({
-			cmd: ["ollama", "create", modelName, "-f", modelfilePath],
+			cmd: [ownProgram("ollama"), "create", modelName, "-f", modelfilePath],
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -499,8 +500,9 @@ export class LocalTrainer {
 	 * Spawn the Python training script via Bun.
 	 */
 	private async spawnTrainer(dataPath: string, outputDir: string): Promise<void> {
+		const python = ownPython();
 		const args = [
-			"python3",
+			python.command,
 			this.config.trainerScript,
 			"--data",
 			dataPath,
@@ -648,7 +650,7 @@ export async function checkTrainerDeps(): Promise<{
 	// Check Python
 	try {
 		const proc = spawn({
-			cmd: ["python3", "--version"],
+			cmd: [ownProgram("python3"), "--version"],
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -702,8 +704,12 @@ print(json.dumps(info))
 `;
 
 	try {
+		// `-c` looks for modules in the folder it starts in.
+		const python = ownPython();
 		const proc = spawn({
-			cmd: ["python3", "-c", checkScript],
+			cmd: [python.command, "-c", checkScript],
+			cwd: python.cwd,
+			env: python.env,
 			stdout: "pipe",
 			stderr: "pipe",
 		});

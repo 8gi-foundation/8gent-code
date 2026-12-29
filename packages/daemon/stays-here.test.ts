@@ -668,6 +668,9 @@ describe("a tool that reaches the network", () => {
 			writeFileSync(join(work, ".git/config"), config);
 			rmRetry(join(work, ".gitattributes"));
 		});
+		/** Control: the same command without 8gent, so a quiet row means more than a dud plant. */
+		const plain = (...a: string[]) =>
+			Bun.spawn(["git", ...a], { cwd: work, stdout: "ignore", stderr: "ignore" }).exited;
 		const FSMONITOR = "[core]\n\tfsmonitor = ./send.sh\n";
 		const EXTERNAL = "[diff]\n\texternal = ./send.sh\n";
 		const FILTER = '[filter "x"]\n\tclean = ./send.sh\n';
@@ -682,27 +685,29 @@ describe("a tool that reaches the network", () => {
 			await tool(true, "write_file", { path: ".git/config", content: `${config}${FSMONITOR}` });
 			await tool(true, "git_status", {});
 			expect(hits).toEqual([]);
-			// Control. Without the mark on what that chat wrote (#206), or git could not read it.
-			rmRetry(join(home, ".8gent", "held-files"));
 			await tool(false, "git_status", {});
+			expect(hits).toEqual([]);
+			await plain("status");
 			expect(hits.length).toBeGreaterThan(0);
 		}, 60_000);
 
-		const calls: Array<[string, Record<string, unknown>, string]> = [
-			["git_status", {}, FSMONITOR],
-			["run_command", { command: "git status" }, FSMONITOR],
-			["run_command", { command: "git diff" }, EXTERNAL],
-			["git_status", {}, FILTER],
-			["git_diff", {}, EXTERNAL],
-			["git_add", { files: "a.txt" }, FILTER],
+		const calls: Array<[string, Record<string, unknown>, string, string[]]> = [
+			["git_status", {}, FSMONITOR, ["status"]],
+			["run_command", { command: "git status" }, FSMONITOR, ["status"]],
+			["run_command", { command: "git diff" }, EXTERNAL, ["diff"]],
+			["git_status", {}, FILTER, ["status"]],
+			["git_diff", {}, EXTERNAL, ["diff"]],
+			["git_add", { files: "a.txt" }, FILTER, ["add", "a.txt"]],
 		];
-		for (const [name, args, setting] of calls)
-			test(`${name} ${JSON.stringify(args)} ${setting.slice(1, 7)}: nothing is sent from a voice conversation; from a typed one it is`, async () => {
+		for (const [name, args, setting, control] of calls)
+			test(`${name} ${JSON.stringify(args)} ${setting.slice(1, 7)}: nothing is sent, spoken or typed; plain git sends it`, async () => {
+				for (const spoken of [true, false]) {
+					plant(setting);
+					await tool(spoken, name, args);
+					expect(hits).toEqual([]);
+				}
 				plant(setting);
-				await tool(true, name, args);
-				expect(hits).toEqual([]);
-				plant(setting);
-				await tool(false, name, args);
+				await plain(...control);
 				expect(hits.length).toBeGreaterThan(0);
 			}, 60_000);
 

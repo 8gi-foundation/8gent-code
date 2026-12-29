@@ -19,6 +19,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { safeBunFlags } from "../packages/core/bun-flags";
 
 const args = process.argv.slice(2);
 const arg = (name: string, fallback: string) => {
@@ -99,7 +100,7 @@ interface Daemon {
 
 async function startDaemon(label: string): Promise<Daemon> {
 	const log: string[] = [];
-	const proc = Bun.spawn([process.execPath, daemonEntry, "--local"], {
+	const proc = Bun.spawn([process.execPath, ...safeBunFlags(), daemonEntry, "--local"], {
 		cwd: workDir,
 		env,
 		stdout: "pipe",

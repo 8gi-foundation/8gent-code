@@ -21,6 +21,7 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { outsideProject } from "../core/outside-project.js";
 import type { LLMClient, LLMResponse, Message } from "../eight/types.js";
 import { evaluatePolicy } from "../permissions/policy-engine.js";
 
@@ -80,7 +81,7 @@ export function pickRunnable(
 		if (!existsSync(binary)) return null;
 		return { path: binary, via: viaFor(binary) };
 	}
-	const dirs = (process.env.PATH || "").split(delimiter);
+	const dirs = outsideProject(process.env.PATH || "").split(delimiter);
 	for (const name of candidateNames(binary)) {
 		for (const dir of dirs) {
 			if (!dir) continue;

@@ -11,6 +11,7 @@
  */
 
 import { spawn as nodeSpawn } from "node:child_process";
+import { ownFile } from "../core/outside-project";
 
 export const LISTEN_TIMEOUT_MS = 30_000;
 
@@ -48,7 +49,7 @@ export function listenOnce(deps: ListenDeps = {}): Promise<ListenResult> {
 	const spawn =
 		deps.spawn ??
 		((cmd: string, args: string[]) =>
-			nodeSpawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] }) as unknown as SttChild);
+			nodeSpawn(ownFile(cmd), args, { stdio: ["ignore", "pipe", "ignore"] }) as unknown as SttChild);
 	const timeoutMs = deps.timeoutMs ?? LISTEN_TIMEOUT_MS;
 	return new Promise((resolve) => {
 		let out = "";

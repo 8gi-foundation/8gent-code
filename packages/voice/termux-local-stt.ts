@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import { ownFile, ownProgram } from "../core/outside-project";
 import { resolveHome } from "../core/home";
 import { WHISPER_MODEL_RANK } from "./model-manager";
 import { findOnPath } from "./termux";
@@ -405,7 +406,7 @@ function defaultRun(
 			}
 		};
 		try {
-			const child = nodeSpawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], cwd: opts.cwd });
+			const child = nodeSpawn(ownFile(cmd), args, { stdio: ["ignore", "pipe", "pipe"], cwd: opts.cwd });
 			const onData = (d: unknown) => {
 				const line = String(d)
 					.split(/[\r\n]+/)
@@ -450,7 +451,7 @@ function defaultCapture(
 			done(null);
 		}, timeoutMs);
 		try {
-			child = nodeSpawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
+			child = nodeSpawn(ownFile(cmd), args, { stdio: ["ignore", "pipe", "ignore"] });
 			child.stdout?.on("data", (d) => {
 				out += String(d);
 			});
@@ -579,7 +580,7 @@ export async function startRecording(deps: RecordDeps): Promise<Recording | { er
 		deps.quitSync ??
 		(() => {
 			try {
-				spawnSync(RECORD_TOOL.bin, ["-q"], { stdio: "ignore", timeout: 3000 });
+				spawnSync(ownProgram(RECORD_TOOL.bin), ["-q"], { stdio: "ignore", timeout: 3000 });
 			} catch {}
 		});
 	const exitCleanup = () => {

@@ -14,10 +14,16 @@ import { tool } from "ai";
 import type { ToolSet } from "ai";
 import { z } from "zod";
 import { activeShellKind, killProcessTree, spawnShell } from "../core/shell";
+import { ownFile, worksIn } from "../core/outside-project";
 import { deckVideoAfterWrite } from "../deck/auto";
 import { judgedShellEnv, runCommandEnv, withShellEnv } from "../eight/harness/child-env";
 import { heldGit, lookForHeldGit } from "../eight/harness/held-git";
-import { planToolGh, planToolGit } from "../eight/harness/tool-git";
+import {
+	planToolGh,
+	planToolGit,
+	projectProgramsRefusal,
+	typedGitRefusal,
+} from "../eight/harness/tool-git";
 import { readOnlyChain, readPrefixesFor } from "../eight/read-chain";
 import {
 	OFFICE_TOOLS,
@@ -143,6 +149,7 @@ const _callCtx = new AsyncLocalStorage<ToolContext>();
 /** Set the fallback context, used only by a tool call that carries none. */
 export function setToolContext(ctx: ToolContext): void {
 	_ctx = ctx;
+	worksIn(ctx.workingDirectory);
 }
 
 /** The context of the tool call in flight, else the fallback. */
@@ -217,7 +224,9 @@ function bindToolContext<T extends ToolSet>(tools: T): T {
 						return terminalBoundaryText(out, getToolContext().workingDirectory) ?? out;
 					}
 				: base;
-			return isToolContext(ctx) ? _callCtx.run(ctx, call) : call();
+			if (!isToolContext(ctx)) return call();
+			worksIn(ctx.workingDirectory);
+			return _callCtx.run(ctx, call);
 		};
 	}
 	return tools;
@@ -1845,6 +1854,9 @@ async function commandRefusal(
 	// A push, a pull request, a deploy: asked, or named when the run started.
 	const stopped = commandSendStop(command);
 	if (stopped) return stopped;
+	// Only a typed line (it passes `out`): the tools' own git has its switches and its own question.
+	const programs = out ? await typedGitRefusal(command, cwd) : null;
+	if (programs) return programs;
 	// System One (on by default, EIGHT_SYSTEM_ONE=0 turns it off): it can only stop a
 	// command, never allow one. It runs BEFORE the approval card (#3124), as in
 	// ToolExecutor.runCommand: a block is final and never follows a Y, and an
@@ -2096,10 +2108,12 @@ async function runArgv(bin: string, words: ArgvWord[]): Promise<string> {
 	// gh gets its own, because the git it starts holds the GitHub token.
 	const plan = bin === "git" ? planToolGit(args, cwd) : planToolGh(args, cwd);
 	if ("refusal" in plan) return plan.refusal;
+	const programs = bin === "git" ? await projectProgramsRefusal(args, cwd) : null;
+	if (programs) return programs;
 	let spawnArgv: string[];
 	await lookNow();
 	try {
-		spawnArgv = wrapRunCommandArgv(bin, plan.args);
+		spawnArgv = wrapRunCommandArgv(ownFile(bin, cwd), plan.args);
 	} catch (err) {
 		if (err instanceof RunCommandSandboxRequired) return err.message;
 		throw err;

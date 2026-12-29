@@ -6,6 +6,7 @@
  *   - macOS: native Notification Center via osascript (session complete, approval, error)
  *   - Email: Resend API for session complete, approval, daily summary, errors
  */
+import { ownProgram } from "../core/outside-project";
 
 const TELEGRAM_API = "https://api.telegram.org/bot";
 
@@ -87,7 +88,7 @@ export async function sendNativeNotification(
 	// its own issue. This slice fixes the empty-body defect only; the sender
 	// identity is knowingly still wrong here.
 	try {
-		const proc = Bun.spawn(["osascript", "-e", script], {
+		const proc = Bun.spawn([ownProgram("osascript"), "-e", script], {
 			stdout: "pipe",
 			stderr: "pipe",
 		});

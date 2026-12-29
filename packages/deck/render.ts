@@ -17,6 +17,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { findOutside, ownFile } from "../core/outside-project";
 import {
 	FALLBACK_SYSTEM_VOICE,
 	listInstalledSystemVoices,
@@ -75,7 +76,7 @@ export function findChrome(env: Record<string, string | undefined> = process.env
 function run(cmd: string, args: string[], timeoutMs: number): Promise<string> {
 	return new Promise((resolvePromise, reject) => {
 		execFile(
-			cmd,
+			ownFile(cmd),
 			args,
 			{ timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
 			(err, stdout, stderr) => {
@@ -93,12 +94,7 @@ function run(cmd: string, args: string[], timeoutMs: number): Promise<string> {
 }
 
 async function hasCommand(cmd: string): Promise<boolean> {
-	try {
-		await run("/usr/bin/which", [cmd], 5000);
-		return true;
-	} catch {
-		return false;
-	}
+	return findOutside(cmd) !== null;
 }
 
 /** The narration voice: explicit, then EIGHT_DECK_VOICE, then the shared resolver. */

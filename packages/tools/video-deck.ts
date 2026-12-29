@@ -18,6 +18,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { outsideProject } from "../core/outside-project";
 import { z } from "zod";
 
 export const FPS = 24;
@@ -708,7 +709,7 @@ export function resolveBinary(
 		if (!ok) throw new Error(`${name} not found at ${override}`);
 		return ok;
 	}
-	for (const dir of pathEnv.split(path.delimiter)) {
+	for (const dir of outsideProject(pathEnv, cwd).split(path.delimiter)) {
 		if (!dir || !path.isAbsolute(dir)) continue;
 		const ok = check(path.join(dir, name));
 		if (ok) return ok;

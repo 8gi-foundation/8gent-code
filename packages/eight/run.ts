@@ -25,6 +25,7 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { isEmptyReplyNote } from "../ai/text-tool-loop";
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
+import { worksIn } from "../core/outside-project";
 import { DEFAULT_OLLAMA_BASE_URL, resolveOllamaBaseUrl } from "../local-model-server/ollama-host";
 import { NAMED_SENDS, type NamedSend } from "../permissions/send-acts";
 import { nameSends, parseNamedSends } from "../permissions/send-gate";
@@ -1059,6 +1060,7 @@ export async function runRunCommand(
 		}
 		throw err;
 	}
+	if (opts.cwd) worksIn(opts.cwd);
 	if (opts.print || !opts.prompt) {
 		try {
 			const piped = await (deps.stdin ?? (() => readPipedStdin(Boolean(opts.prompt))))();
@@ -1137,6 +1139,8 @@ export async function runRunCommand(
 		try {
 			const perms = await import("../permissions");
 			perms.getPermissionManager().setAutoApprove(true);
+			const { letHooksSeenNowRun } = await import("./harness/tool-git");
+			letHooksSeenNowRun(resolvePath(opts.cwd || process.cwd()));
 		} catch (err) {
 			process.stderr.write(`[run] warn: could not enable auto-approve: ${String(err)}\n`);
 		}

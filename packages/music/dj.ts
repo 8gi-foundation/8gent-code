@@ -27,6 +27,7 @@ import {
 import * as net from "node:net";
 import { homedir, platform, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, sep, win32 } from "node:path";
+import { outsideEnv, ownFile } from "../core/outside-project.js";
 import { getSettingsFilePath, loadSettings } from "../settings/store.js";
 import { isAndroidHost } from "../voice/termux.js";
 import {
@@ -426,6 +427,7 @@ function which(cmd: string): string | null {
 	try {
 		const [bin, args] = whichCommand(cmd);
 		const out = execFileSync(bin, args, {
+			env: outsideEnv(),
 			encoding: "utf-8",
 			timeout: 3000,
 			stdio: ["ignore", "pipe", "ignore"],
@@ -1241,8 +1243,9 @@ export class DJ {
 				}
 			};
 			try {
-				const child = spawnImpl(plan.run!.cmd, plan.run!.args, {
+				const child = spawnImpl(ownFile(plan.run!.cmd), plan.run!.args, {
 					stdio: ["ignore", "pipe", "pipe"],
+					env: outsideEnv(),
 				});
 				const onData = (d: unknown) => {
 					const line = lastProgressLine(String(d));

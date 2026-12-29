@@ -1,53 +1,50 @@
-// #4682: on Android the launch detection does not start python3 for KittenTTS
-// unless voice is on.
-import { afterEach, describe, expect, test } from "bun:test";
+// The set-up runs at every start. It asks Python nothing, on any platform (#4682 had this for
+// Android only), and the programs it does ask are the person's own, not ones the folder ships.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type OllamaCheck, OnboardingManager, voiceProbesWanted } from "./onboarding";
+import { type OllamaCheck, OnboardingManager } from "./onboarding";
 
-describe("voiceProbesWanted", () => {
-	test("Android probes only with voice on; other platforms as before", () => {
-		expect(voiceProbesWanted("android", false)).toBe(false);
-		expect(voiceProbesWanted("android", undefined)).toBe(false);
-		expect(voiceProbesWanted("android", true)).toBe(true);
-		expect(voiceProbesWanted("linux", false)).toBe(true);
-		expect(voiceProbesWanted("darwin", undefined)).toBe(true);
-	});
-});
-
-describe("autoDetect voiceProbes", () => {
+describe("autoDetect", () => {
 	const savedPath = process.env.PATH;
-	let dir = "";
+	const savedCwd = process.cwd();
+	let made = "";
+	beforeEach(() => {
+		made = fs.mkdtempSync(path.join(os.tmpdir(), "setup-asks-"));
+	});
 	afterEach(() => {
 		process.env.PATH = savedPath;
-		if (dir) fs.rmSync(dir, { recursive: true, force: true });
+		process.chdir(savedCwd);
+		fs.rmSync(made, { recursive: true, force: true });
 	});
 
-	function shimPython(): string {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-probes-"));
-		const log = path.join(dir, "calls.log");
-		fs.writeFileSync(path.join(dir, "python3"), `#!/bin/sh\necho "$@" >> "${log}"\n`, {
-			mode: 0o755,
-		});
-		process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
-		return log;
+	/** Programs that write down that they ran, in `sub` of the fresh folder. */
+	function plant(sub: string): string {
+		const dir = fs.realpathSync(made);
+		const at = path.join(dir, sub);
+		fs.mkdirSync(at, { recursive: true });
+		fs.mkdirSync(path.join(dir, "project"), { recursive: true });
+		for (const name of ["python3", "git", "gh"])
+			fs.writeFileSync(path.join(at, name), `#!/bin/sh\necho ${name} >> "${dir}/ran"\n`, {
+				mode: 0o755,
+			});
+		process.chdir(path.join(dir, "project"));
+		process.env.PATH = [at, ".", savedPath].join(path.delimiter);
+		return path.join(dir, "ran");
 	}
 	const ollama = Promise.resolve({ status: "found", host: "x", models: [] } as OllamaCheck);
 
-	test("off: python3 is never started", async () => {
-		const log = shimPython();
-		const d = await OnboardingManager.autoDetect({ ollama, voiceProbes: false });
-		expect(fs.existsSync(log)).toBe(false);
-		expect(d.hasKittenTTS).toBe(false);
+	test("asks git and gh, and never python3", async () => {
+		const ran = plant("own");
+		await OnboardingManager.autoDetect({ ollama });
+		const names = new Set(fs.readFileSync(ran, "utf8").trim().split("\n"));
+		expect([...names].sort()).toEqual(["gh", "git"]);
 	});
 
-	test("on: python3 is asked for its version and KittenTTS", async () => {
-		const log = shimPython();
-		const d = await OnboardingManager.autoDetect({ ollama, voiceProbes: true });
-		const calls = fs.readFileSync(log, "utf8");
-		expect(calls).toContain("--version");
-		expect(calls).toContain("import kittentts");
-		expect(d.hasKittenTTS).toBe(true);
+	test("starts none that lies in the folder, even with that folder on PATH", async () => {
+		const ran = plant("project");
+		await OnboardingManager.autoDetect({ ollama });
+		expect(fs.existsSync(ran)).toBe(false);
 	});
 });

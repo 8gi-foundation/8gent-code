@@ -31,6 +31,7 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ownFile } from "../core/outside-project";
 import { validatePath } from "../permissions/path-guard";
 import { searchFiles } from "../tools/inproc-search";
 import type { Symbol } from "../types";
@@ -485,7 +486,7 @@ export function runRg(
 		let proc: ReturnType<typeof spawn>;
 		try {
 			proc = spawn(
-				opts.bin ?? "rg",
+				ownFile(opts.bin ?? "rg", root),
 				["--no-config", ...RG_EXCLUDES.flatMap((g) => ["--glob", g]), ...args],
 				{ cwd: root, stdio: ["ignore", "pipe", "ignore"], shell: false },
 			);

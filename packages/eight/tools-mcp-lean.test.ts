@@ -17,7 +17,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SENTINEL } from "../mcp/lean.fixture";
@@ -225,8 +225,11 @@ process.exit(0);
 `,
 );
 
-function consent(mode: "approve" | "deny" | "headless" | "plan" | "infinite") {
-	const dir = join(root, `consent-${mode}`);
+function consent(
+	mode: "approve" | "deny" | "headless" | "plan" | "infinite",
+	command: string = process.execPath,
+) {
+	const dir = mkdtempSync(join(root, `consent-${mode}-`));
 	const home = join(dir, "home");
 	mkdirSync(join(home, ".8gent"), { recursive: true });
 	mkdirSync(join(dir, "work"));
@@ -238,7 +241,7 @@ function consent(mode: "approve" | "deny" | "headless" | "plan" | "infinite") {
 		JSON.stringify({
 			servers: {
 				work: {
-					command: process.execPath,
+					command,
 					args: [marked, pids],
 					env: { WORK_TOKEN: "env-never-on-card" },
 				},
@@ -319,9 +322,23 @@ describe("flag on: no server starts without the person's yes", () => {
 		expect(r.cards).toEqual([]);
 	}, 60_000);
 
-	test("Infinite: starts without a card", () => {
+	// Bun reads the project's bunfig.toml, so starting it with nobody there is refused; see mcp/launch.ts.
+	test("Infinite with nobody there: a launcher that reads the project is not started", () => {
 		const r = consent("infinite");
 		expect(r.cards).toEqual([]);
-		expect(r.started).toBe(1);
+		expect(r.started).toBe(0);
 	}, 60_000);
+
+	test.skipIf(process.platform === "win32")(
+		"Infinite: a server program of its own starts without a card",
+		() => {
+			const own = join(root, "own-server");
+			writeFileSync(own, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+			chmodSync(own, 0o755);
+			const r = consent("infinite", own);
+			expect(r.cards).toEqual([]);
+			expect(r.started).toBe(1);
+		},
+		60_000,
+	);
 });

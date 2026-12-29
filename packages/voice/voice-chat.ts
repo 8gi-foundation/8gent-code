@@ -20,6 +20,7 @@ import type { VoiceEngine } from "./index.js";
 import { type TTSEngine, getTTSEngine } from "./tts-engine.js";
 import type { TTSProcess } from "./tts-engine.js";
 import type { TranscriptEvent } from "./types.js";
+import { ownProgram } from "../core/outside-project";
 
 // ============================================
 // Types
@@ -266,7 +267,7 @@ export class VoiceChatLoop {
 			//   1 <silenceSec> 3% → stop after <silenceSec> seconds of silence
 			const recProc = Bun.spawn(
 				[
-					"rec",
+					ownProgram("rec"),
 					"-q",
 					"-r",
 					"16000",

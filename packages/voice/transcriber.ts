@@ -10,6 +10,7 @@ import { arch, homedir, platform } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
 import type { TranscriptEvent, WhisperModelName } from "./types.js";
+import { findOutside, outsideEnv } from "../core/outside-project";
 
 /** Where we store the whisper.cpp binary */
 const WHISPER_BIN_DIR = join(homedir(), ".8gent", "bin");
@@ -36,16 +37,8 @@ export async function findWhisperBinary(): Promise<string | null> {
 	// Check system PATH for common whisper.cpp binary names
 	const names = ["whisper-cpp", "whisper-cli", "whisper", "main"];
 	for (const name of names) {
-		try {
-			const proc = spawn(["which", name], { stdout: "pipe", stderr: "pipe", env: process.env });
-			const output = await new Response(proc.stdout).text();
-			const exitCode = await proc.exited;
-			if (exitCode === 0 && output.trim()) {
-				return output.trim();
-			}
-		} catch {
-			// not found, continue
-		}
+		const found = findOutside(name);
+		if (found) return found;
 	}
 
 	// Check brew-installed whisper.cpp (may be named whisper-cli in newer versions)
@@ -68,17 +61,12 @@ export async function installWhisperCpp(): Promise<string | null> {
 
 	try {
 		// Check if brew is available
-		const brewCheck = spawn(["which", "brew"], {
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const brewPath = (await new Response(brewCheck.stdout).text()).trim();
-		if ((await brewCheck.exited) !== 0 || !brewPath) {
-			return null;
-		}
+		const brewPath = findOutside("brew");
+		if (!brewPath) return null;
 
 		// Install whisper.cpp via brew
-		const install = spawn(["brew", "install", "whisper-cpp"], {
+		const install = spawn([brewPath, "install", "whisper-cpp"], {
+			env: outsideEnv(),
 			stdout: "pipe",
 			stderr: "pipe",
 		});

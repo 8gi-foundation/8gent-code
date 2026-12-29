@@ -13,6 +13,7 @@
 
 import { constants, accessSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { outsideProject } from "../core/outside-project";
 
 type Env = Record<string, string | undefined>;
 
@@ -32,8 +33,12 @@ export function isAndroidHost(
 	);
 }
 
-/** First executable named `name` on env.PATH, or null. */
-export function findOnPath(name: string, env: Env = process.env): string | null {
+/** First executable named `name` on env.PATH outside the project, or null: what is found is started. */
+export const findOnPath = (name: string, env: Env = process.env): string | null =>
+	findAnywhereOnPath(name, { PATH: outsideProject(String(env.PATH ?? "")) });
+
+/** The same with the project's folders. Only to say that a program is there, never to start it. */
+export function findAnywhereOnPath(name: string, env: Env = process.env): string | null {
 	for (const dir of String(env.PATH ?? "").split(delimiter)) {
 		if (!dir) continue;
 		const candidate = join(dir, name);

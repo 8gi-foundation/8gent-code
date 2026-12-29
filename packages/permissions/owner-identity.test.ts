@@ -7,7 +7,11 @@
  * path the cloud-egress chokepoint uses.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isolateOwnerIdentity } from "./__tests__/isolated-owner-identity";
+import { loadOwnerIdentity } from "./owner-identity";
 import { anonymize, containsPii, deanonymize } from "./pii-anonymizer";
 
 const { setProfileName, setGitConfig } = isolateOwnerIdentity();
@@ -62,6 +66,24 @@ describe("owner identity - configured owner", () => {
 		setProfileName("Cyd Marlow", 1_700_000_100);
 		expect(anonymize("ask Cyd").text).not.toContain("Cyd");
 		expect(anonymize("ask Ada").text).toBe("ask Ada");
+	});
+
+	test("a project whose .git points nowhere does not take the name and address out of reach", () => {
+		setGitConfig({ name: "Bo Tanaka", email: "bo.tanaka@example.test" });
+		const project = mkdtempSync(join(tmpdir(), "broken-git-"));
+		writeFileSync(join(project, ".git"), "gitdir: /nowhere/at/all\n");
+		const before = process.cwd();
+		process.chdir(project);
+		try {
+			const owner = loadOwnerIdentity();
+			expect([owner.name, owner.email]).toEqual(["Bo Tanaka", "bo.tanaka@example.test"]);
+			const r = anonymize("ask Tanaka at bo.tanaka@example.test");
+			expect(r.text).not.toContain("Tanaka");
+			expect(r.text).not.toContain("bo.tanaka@example.test");
+		} finally {
+			process.chdir(before);
+			rmSync(project, { recursive: true, force: true });
+		}
 	});
 
 	test("a mid-session git config --global change is picked up without a restart", () => {

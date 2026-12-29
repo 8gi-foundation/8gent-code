@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { basename } from "node:path";
 import {
 	DJ,
 	installHint,
@@ -160,7 +161,7 @@ describe("ensureTools", () => {
 		const dj = new DJ();
 		expect(await dj.ensureTools(h.io)).toBe("installed");
 		expect(spawned).toHaveLength(1);
-		expect(spawned[0].cmd).toBe("pkg");
+		expect(basename(spawned[0].cmd)).toBe("pkg");
 		expect(spawned[0].args).toEqual(["install", "-y", "mpv", "python-yt-dlp", "ffmpeg"]);
 		expect(h.progress).toEqual(["Unpacking mpv (0.41.0)", "Setting up ffmpeg"]);
 		expect(dj.missingTools()).toEqual([]);
@@ -217,7 +218,7 @@ describe("ensureTools", () => {
 		};
 		const h = harness(true);
 		expect(await new DJ().ensureTools({ ...h.io, plat: "darwin" })).toBe("installed");
-		expect(spawned[0].cmd).toBe("brew");
+		expect(basename(spawned[0].cmd)).toBe("brew");
 		expect(spawned[0].args).toEqual(["install", "yt-dlp", "ffmpeg"]);
 	});
 });

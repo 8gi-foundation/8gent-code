@@ -43,6 +43,7 @@ import { arch as osArch, platform as osPlatform } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findBuildPaths, pathDefines, unresolveJsdomWorker } from "./lib/compiled-paths";
+import { openLookups, ownFilesOnly } from "./lib/own-files-only";
 import { stubDevtools } from "./lib/stub-devtools";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -175,7 +176,7 @@ async function build(target: Target): Promise<boolean> {
 	// Bun.build rather than the CLI: the TUI in the graph needs the devtools stub plugin.
 	const result = await Bun.build({
 		entrypoints: [COMPILE_ENTRY],
-		plugins: [stubDevtools, unresolveJsdomWorker],
+		plugins: [stubDevtools, unresolveJsdomWorker, ownFilesOnly(true)],
 		define: pathDefines(target.os),
 		compile: {
 			target: target.triple as Bun.Build.CompileTarget,
@@ -196,7 +197,15 @@ async function build(target: Target): Promise<boolean> {
 		console.error(`   FAILED: ${outfile} not produced`);
 		return false;
 	}
-	const baked = findBuildPaths(readFileSync(outfile), buildRoots());
+	const program = readFileSync(outfile);
+	const open = openLookups(program, "8gent Code v");
+	if (open.length > 0) {
+		console.error(
+			`   FAILED: ${target.artifact} would look for these in the folder it is started in (scripts/lib/own-files-only.ts):\n     ${open.join("\n     ")}`,
+		);
+		return false;
+	}
+	const baked = findBuildPaths(program, buildRoots());
 	if (baked.length > 0) {
 		console.error(
 			`   FAILED: ${target.artifact} contains build-machine paths: ${baked.join(", ")}`,

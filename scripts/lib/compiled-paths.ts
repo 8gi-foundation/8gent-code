@@ -27,8 +27,9 @@ export function pathDefines(os: "darwin" | "linux" | "windows"): Record<string, 
 
 /**
  * jsdom resolves its sync-XHR worker with require.resolve at bundle time, which
- * bakes the absolute node_modules path. The worker cannot run from a compiled
- * binary anyway (it is spawned as a separate Node script), so keep the name only.
+ * bakes the absolute node_modules path. The worker is not in a compiled binary, so
+ * the name points to a place inside it that does not exist. A bare "./" name would
+ * be looked for in the folder the person stands in, and run (own-files-only.ts).
  */
 export const unresolveJsdomWorker: BunPlugin = {
 	name: "unresolve-jsdom-sync-worker",
@@ -40,7 +41,7 @@ export const unresolveJsdomWorker: BunPlugin = {
 				return {
 					contents: text.replace(
 						/require\.resolve\(\s*["']\.\/xhr-sync-worker\.js["']\s*\)/g,
-						'"./xhr-sync-worker.js"',
+						'"/$bunfs/root/xhr-sync-worker.js"',
 					),
 					loader: "js",
 				};

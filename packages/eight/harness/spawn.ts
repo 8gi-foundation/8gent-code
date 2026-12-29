@@ -15,9 +15,11 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import type { HarnessCapability, HarnessHostContract } from "@8gent/types";
 import { buildContract } from "@8gent/runtime";
+import type { HarnessCapability, HarnessHostContract } from "@8gent/types";
+import { ownProgram } from "../../core/outside-project";
 import { DAEMON_GIT_CONFIG, assertDaemonGit, daemonGitEnv, readWorkTree } from "./daemon-git";
+import { projectProgramsRefusal } from "./tool-git";
 
 const execFileAsync = promisify(execFile);
 
@@ -154,14 +156,19 @@ async function createWorktree(scope: SpawnScope, taskId: string): Promise<Worktr
 	fs.mkdirSync(dir, { recursive: true });
 
 	// SEC-S1: Use execFile (no shell) — argument array prevents injection
-	// #93: no hooks, fsmonitor or lazy fetch, no credential. Residual: the checkout still
-	// applies smudge filters that attributes select, so wire spawn() only inside the sandbox.
+	// #93: no hooks, fsmonitor or lazy fetch, no credential. A filter the project names needs a yes.
 	assertDaemonGit();
-	await execFileAsync("git", [...DAEMON_GIT_CONFIG, "worktree", "add", wtPath, "-b", branch], {
-		cwd: scope.projectRoot,
-		env: daemonGitEnv(),
-		timeout: 15_000,
-	});
+	const refusal = await projectProgramsRefusal(["worktree", "add"], scope.projectRoot);
+	if (refusal) throw new Error(refusal);
+	await execFileAsync(
+		ownProgram("git", scope.projectRoot),
+		[...DAEMON_GIT_CONFIG, "worktree", "add", wtPath, "-b", branch],
+		{
+			cwd: scope.projectRoot,
+			env: daemonGitEnv(),
+			timeout: 15_000,
+		},
+	);
 
 	return { path: wtPath, branch };
 }
@@ -171,7 +178,7 @@ async function removeWorktree(scope: SpawnScope, handle: WorktreeHandle): Promis
 		// SEC-S1: No shell — argument arrays only
 		assertDaemonGit();
 		await execFileAsync(
-			"git",
+			ownProgram("git", scope.projectRoot),
 			[...DAEMON_GIT_CONFIG, "worktree", "remove", handle.path, "--force"],
 			{ cwd: scope.projectRoot, env: daemonGitEnv(), timeout: 10_000 },
 		);
@@ -181,11 +188,15 @@ async function removeWorktree(scope: SpawnScope, handle: WorktreeHandle): Promis
 
 	try {
 		assertDaemonGit();
-		await execFileAsync("git", [...DAEMON_GIT_CONFIG, "branch", "-D", handle.branch], {
-			cwd: scope.projectRoot,
-			env: daemonGitEnv(),
-			timeout: 5_000,
-		});
+		await execFileAsync(
+			ownProgram("git", scope.projectRoot),
+			[...DAEMON_GIT_CONFIG, "branch", "-D", handle.branch],
+			{
+				cwd: scope.projectRoot,
+				env: daemonGitEnv(),
+				timeout: 5_000,
+			},
+		);
 	} catch {
 		/* branch may already be gone */
 	}

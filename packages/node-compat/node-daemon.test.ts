@@ -226,29 +226,31 @@ describe.skipIf(!ready)("8gent daemon run, on Node", () => {
 			);
 
 			// A WebSocket client that sends frames the RFC forbids is closed, and the daemon carries on.
+			// The bad frame goes out only after the server's 101, and the answer may take its time.
 			const abusive = await new Promise<string>((resolve) => {
 				const s = connect(port, "127.0.0.1");
 				let out = Buffer.alloc(0);
-				s.on("data", (d) => void (out = Buffer.concat([out, d])));
-				s.on("error", () => resolve("error"));
-				s.on("connect", () => {
-					s.write(upgrade("/"));
-					setTimeout(() => {
-						const mask = Buffer.from([1, 2, 3, 4]);
-						const ping = Buffer.concat([
-							Buffer.from([0x89, 0xfe, 0x01, 0x2c]),
-							mask,
-							Buffer.alloc(300),
-						]);
-						s.write(ping);
-					}, 200);
-				});
-				setTimeout(() => {
+				let sent = false;
+				const end = (what: string) => {
+					clearTimeout(limit);
 					s.destroy();
-					const i = out.indexOf("\r\n\r\n") + 4;
-					const frame = out.subarray(i);
-					resolve(frame.length >= 4 && frame[0] === 0x88 ? String(frame.readUInt16BE(2)) : "none");
-				}, 800);
+					resolve(what);
+				};
+				const limit = setTimeout(() => end("none"), 5_000);
+				s.on("error", () => end("error"));
+				s.on("connect", () => s.write(upgrade("/")));
+				s.on("data", (d) => {
+					out = Buffer.concat([out, d]);
+					const at = out.indexOf("\r\n\r\n");
+					if (at === -1) return;
+					if (!sent) {
+						sent = true;
+						const ping = Buffer.from([0x89, 0xfe, 0x01, 0x2c, 1, 2, 3, 4]);
+						s.write(Buffer.concat([ping, Buffer.alloc(300)]));
+					}
+					const frame = out.subarray(at + 4);
+					if (frame.length >= 4 && frame[0] === 0x88) end(String(frame.readUInt16BE(2)));
+				});
 			});
 			expect(abusive).toBe("1002");
 			expect(await healthy(), daemon.out()).toBe(true);
@@ -258,5 +260,5 @@ describe.skipIf(!ready)("8gent daemon run, on Node", () => {
 			if (daemon.exitCode === null) daemon.kill("SIGKILL");
 			rmSync(home, { recursive: true, force: true });
 		}
-	});
+	}, 60_000);
 });

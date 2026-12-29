@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { eightCliPath, safeBunFlags } from "../core/bun-flags";
 import { newModelId } from "../core/model-id";
+import { ownProgram } from "../core/outside-project";
 
 export interface CronJob {
 	id: string;
@@ -159,7 +160,7 @@ export class CronManager {
 			const cli = eightCliPath();
 			if (!cli) continue;
 			try {
-				Bun.spawn(["bun", ...safeBunFlags(), "run", cli, ...args], {
+				Bun.spawn([ownProgram("bun"), ...safeBunFlags(), "run", cli, ...args], {
 					stdout: "ignore",
 					stderr: "ignore",
 				});

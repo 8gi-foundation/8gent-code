@@ -21,6 +21,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { IN_ONE_FILE } from "../../core/one-file";
 import { type InstalledModel, pickModel } from "../probe";
 import {
 	type Answer,
@@ -85,7 +86,10 @@ export type LlamaCppLoader = () => Promise<NodeLlamaCppModule>;
 
 // A variable specifier keeps the bundler and typechecker from resolving the optional package.
 const PACKAGE = "node-llama-cpp";
-export const defaultLlamaCppLoader: LlamaCppLoader = () => import(PACKAGE) as Promise<NodeLlamaCppModule>;
+export const defaultLlamaCppLoader: LlamaCppLoader = async () => {
+	if (IN_ONE_FILE) throw new Error(`Cannot find package '${PACKAGE}': it is not part of this program`);
+	return (await import(PACKAGE)) as NodeLlamaCppModule;
+};
 
 // ----- GGUF resolution ---------------------------------------------------------
 

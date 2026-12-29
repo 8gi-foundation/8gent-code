@@ -89,6 +89,7 @@ import { DESKTOP_POLICY_ACTION, desktopPolicyContext } from "../computer/desktop
 import { desktopPreflight } from "../computer/preflight";
 import { newModelId } from "../core/model-id";
 import { forcedUnattended } from "../core/one-yes";
+import { ownFile, worksIn } from "../core/outside-project.js";
 import {
 	type ResolvedShell,
 	activeShellKind,
@@ -294,7 +295,13 @@ import { formatEditNotFound } from "./edit-hint";
 import { linksFooter } from "./file-links";
 import { ENV_PASS_HINT, judgedShellEnv, runCommandEnv, withheldAny } from "./harness/child-env";
 import { heldGit, lookForHeldGit } from "./harness/held-git";
-import { gitAddArgs, planToolGh, planToolGit } from "./harness/tool-git";
+import {
+	gitAddArgs,
+	planToolGh,
+	planToolGit,
+	projectProgramsRefusal,
+	typedGitRefusal,
+} from "./harness/tool-git";
 import { isErrorToolResult } from "./honesty";
 import { downscaleNote, imageMaxSide } from "./image-fit";
 import { IssueBlameGate, issueBodyOf } from "./issue-blame";
@@ -680,11 +687,13 @@ async function spawnGit(args: string[], cwd: string): Promise<string> {
 	const TIMEOUT_MS = args[0] === "commit" ? 120_000 : 30_000;
 	const plan = planToolGit(args, cwd);
 	if ("refusal" in plan) return plan.refusal;
+	const refusal = await projectProgramsRefusal(args, cwd);
+	if (refusal) return refusal;
 	const { spawn } = await import("node:child_process");
 	let argv: string[];
 	await lookNow();
 	try {
-		argv = wrapRunCommandArgv("git", plan.args);
+		argv = wrapRunCommandArgv(ownFile("git", cwd), plan.args);
 	} catch (err) {
 		if (err instanceof RunCommandSandboxRequired) return err.message;
 		throw err;
@@ -1168,6 +1177,7 @@ export class ToolExecutor {
 		} = {},
 	) {
 		this.workingDirectory = workingDirectory;
+		worksIn(workingDirectory);
 		this.postSession = sessionId ?? `${agentId}-${process.pid}-${Date.now()}`;
 		this.permission = options.permission;
 		this.visionCapable = options.visionCapable ?? (async () => false);
@@ -2963,9 +2973,9 @@ export class ToolExecutor {
 
 			// Git operations
 			case "git_status":
-				return this.runCommand("git status");
+				return spawnGit(["status"], this.workingDirectory);
 			case "git_diff":
-				return this.runCommand(args.staged ? "git diff --staged" : "git diff");
+				return spawnGit(args.staged ? ["diff", "--staged"] : ["diff"], this.workingDirectory);
 			case "git_log": {
 				const count = Math.floor(Math.abs(Number(args.count) || 10));
 				return spawnGit(["log", "--oneline", `-${count}`], this.workingDirectory);
@@ -2987,6 +2997,8 @@ export class ToolExecutor {
 				// Asked first, so a commit that cannot run does not run the test suite either.
 				const plan = planToolGit(commit, this.workingDirectory);
 				if ("refusal" in plan) return plan.refusal;
+				const refusal = await projectProgramsRefusal(commit, this.workingDirectory);
+				if (refusal) return refusal;
 				return this.gatedCommit(() => spawnGit(commit, this.workingDirectory));
 			}
 			case "git_push": {
@@ -4127,6 +4139,9 @@ export class ToolExecutor {
 			);
 		}
 
+		const programs = await typedGitRefusal(command, dir);
+		if (programs) return refusalLead(programs);
+
 		// `open` with one web link: a question of its own, whatever the mode (#199).
 		const opened = await openOne(command, {
 			cwd: dir,
@@ -4372,7 +4387,7 @@ export class ToolExecutor {
 		let argv: string[];
 		await lookNow();
 		try {
-			argv = wrapRunCommandArgv("gh", plan.args);
+			argv = wrapRunCommandArgv(ownFile("gh", this.workingDirectory), plan.args);
 		} catch (err) {
 			if (err instanceof RunCommandSandboxRequired) return err.message;
 			throw err;

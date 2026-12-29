@@ -9,6 +9,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { outsideProject } from "../core/outside-project";
 import {
 	MAX_MESSAGE_CHARS,
 	MCP_REQUEST_TIMEOUT_MS,
@@ -91,7 +92,8 @@ test("a stdio server gets only the base environment plus its own config env", as
 		expect(env.OPENROUTER_API_KEY).toBeUndefined();
 		expect(JSON.stringify(env)).not.toContain("sentinel-openrouter-key");
 		expect(env.OWN_VAR).toBe("from-config");
-		expect(env.PATH).toBe(process.env.PATH ?? "");
+		// The person's PATH, without folders of the project (`bun run test` puts some of ours there).
+		expect(env.PATH).toBe(outsideProject(process.env.PATH ?? ""));
 	} finally {
 		t.close();
 		if (prev === undefined) Reflect.deleteProperty(process.env, "OPENROUTER_API_KEY");

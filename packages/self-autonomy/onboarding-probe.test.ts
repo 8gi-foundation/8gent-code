@@ -91,6 +91,29 @@ describe("probeOllama", () => {
 	});
 });
 
+test("no place for a temporary folder costs the questions that need one, not the models", async () => {
+	// In its own process: the empty folder is made once and kept.
+	const script = `
+		const { OnboardingManager } = await import(${JSON.stringify(path.join(import.meta.dir, "onboarding.ts"))});
+		const found = await OnboardingManager.autoDetect();
+		console.log(JSON.stringify(found.ollamaModels));`;
+	const child = Bun.spawn([process.execPath, "--config=/dev/null", "-e", script], {
+		cwd: home,
+		env: {
+			...process.env,
+			HOME: home,
+			OLLAMA_HOST: healthyHost,
+			TMPDIR: path.join(home, "not-there"),
+			BUN_TMPDIR: home,
+		},
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const said = await new Response(child.stdout).text();
+	expect(await child.exited).toBe(0);
+	expect(said.trim()).toBe('["qwen3:14b","llama3.2:3b"]');
+}, 30_000);
+
 describe("ollamaCheckLine", () => {
 	test("pending says it is checking", () => {
 		expect(ollamaCheckLine("pending")).toContain("Checking this machine for local models");
@@ -167,8 +190,6 @@ describe("OnboardingManager.detect", () => {
 			ollamaModels: [],
 			githubUsername: null,
 			preferredProvider: null,
-			hasPython: false,
-			hasKittenTTS: false,
 		});
 		expect(m.getUser().identity.name).toBe("Jamie");
 	});

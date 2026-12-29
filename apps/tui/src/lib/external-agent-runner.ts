@@ -13,12 +13,13 @@
  * from stdout. Add a new agent by adding a preset — no core changes.
  */
 
-import { execSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, resolve as resolvePath } from "node:path";
+import { findOutside } from "../../../../packages/core/outside-project.js";
 import { spawnShell } from "../../../../packages/core/shell.js";
 import { pathOutsideFolder } from "../../../../packages/eight/welcome.js";
-import { findOnPath } from "../../../../packages/voice/termux.js";
+import { findAnywhereOnPath, findOnPath } from "../../../../packages/voice/termux.js";
 
 // ============================================================================
 // Public types
@@ -282,7 +283,7 @@ export function resolvePresetBinary(
 		.filter(Boolean)
 		.map((dir) => resolvePath(cwd, dir))
 		.join(delimiter);
-	if (findOnPath(command, { PATH: everywhere })) {
+	if (findAnywhereOnPath(command, { PATH: everywhere })) {
 		return {
 			ok: false,
 			reason: "inside",
@@ -305,15 +306,7 @@ export function listPresetIds(): string[] {
  * check via `command -v`. Returns false on any error.
  */
 export function isInstalled(preset: ExternalAgentPreset): boolean {
-	try {
-		execSync(`command -v "${preset.command}"`, {
-			stdio: "ignore",
-			timeout: 1500,
-		});
-		return true;
-	} catch {
-		return false;
-	}
+	return findOutside(preset.command) !== null;
 }
 
 /**

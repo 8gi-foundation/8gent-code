@@ -93,7 +93,7 @@ describe("sendNativeNotification - no empty alert ever reaches the screen", () =
 		expect(posted).toBe(true);
 		expect(spawn).toHaveBeenCalledTimes(1);
 		const argv = spawn.mock.calls[0][0] as string[];
-		expect(argv[0]).toBe("osascript");
+		expect(argv[0]).toMatch(/^\/.+\/osascript$/);
 		expect(argv[2]).toContain("Deploy blocked");
 	});
 });

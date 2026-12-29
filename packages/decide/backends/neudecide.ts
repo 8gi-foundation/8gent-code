@@ -26,6 +26,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ownFile } from "../../core/outside-project";
 import { type ChoiceAnswer, DecideError, answerFromDistribution, renormalise } from "../types";
 
 /** The model truncates past this, so we do not send it. */
@@ -195,7 +196,7 @@ export function pythonRunner(
 ): NeuDecideRunner {
 	const python = env.EIGHT_NEUDECIDE_PYTHON?.trim() || "python3";
 	return async (wavPath, toolsJson, signal) => {
-		const proc = spawn([python, "-I", "-c", PY, wavPath, toolsJson], {
+		const proc = spawn([ownFile(python), "-I", "-c", PY, wavPath, toolsJson], {
 			stdout: "pipe",
 			stderr: "pipe",
 			cwd: dirname(wavPath),

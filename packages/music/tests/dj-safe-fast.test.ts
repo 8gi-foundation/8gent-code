@@ -13,7 +13,7 @@ import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
 	DEFAULT_VOLUME,
 	DJ,
@@ -122,11 +122,11 @@ describe("/dj stop signals only the DJ's own children (#3183)", () => {
 		expect(stopOwnPlayers()).toBe(2);
 		await new Promise((r) => setTimeout(r, 5));
 
-		const afplays = spawned.filter((c) => c.cmd === "afplay");
+		const afplays = spawned.filter((c) => basename(c.cmd) === "afplay");
 		expect(afplays).toHaveLength(2);
 		for (const c of afplays) expect(c.signals).toHaveLength(1);
 		// The loop does not restart after its own stop.
-		expect(spawned.filter((c) => c.cmd === "afplay")).toHaveLength(2);
+		expect(spawned.filter((c) => basename(c.cmd) === "afplay")).toHaveLength(2);
 		expect(foreign.signals).toHaveLength(0);
 		expect(spawned.some((c) => byName.test(c.cmd))).toBe(false);
 		expect(stopOwnPlayers()).toBe(0);
@@ -145,7 +145,7 @@ describe("/dj stop signals only the DJ's own children (#3183)", () => {
 		await new Promise((r) => setTimeout(r, 5));
 
 		const mpv = spawned.find((c) => c.cmd === "/stub/mpv");
-		const afplay = spawned.find((c) => c.cmd === "afplay");
+		const afplay = spawned.find((c) => basename(c.cmd) === "afplay");
 		expect(mpv?.signals).toEqual(["SIGTERM"]);
 		expect(afplay?.signals).toHaveLength(1);
 		expect(spawned.map((c) => c.cmd).filter((c) => byName.test(c))).toEqual([]);

@@ -670,7 +670,7 @@ async function termSpawn(args: Record<string, unknown>): Promise<string> {
 	if (backstop) return backstop;
 	let approved = false;
 	const denied = await gateInput("term_spawn", composed, async () => {
-		const ruled = await shellPolicyRefusal(composed, cwd);
+		const ruled = await shellPolicyRefusal(composed, cwd, undefined, true);
 		if (ruled) return { refusal: ruled };
 		const judged = await judgeSpawn(composed, cwd);
 		approved = judged.refusal === undefined && judged.approved;

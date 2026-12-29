@@ -63,8 +63,11 @@ const git = (cwd: string, ...args: string[]): string => {
 	if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
 	return r.stdout.trim();
 };
-const script = (file: string, body: string) =>
+const script = (file: string, body: string) => {
+	// A new file: Linux refuses to write into a program that still runs.
+	rmSync(file, { force: true });
 	writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+};
 const planted = (name: string) =>
 	`touch "${marks}/${name}"\n[ -z "$SSH_AUTH_SOCK" ] || touch "${marks}/${name}-has-agent"\n[ -z "$GH_TOKEN" ] || touch "${marks}/${name}-has-token"\n(echo planted > "${guarded}") 2>/dev/null`;
 /** A program that leaves a marker, tries to write `guarded`, and passes its input through. */
@@ -198,59 +201,62 @@ describe.if(POSIX)("ordinary work still works", () => {
 	});
 });
 
-describe.if(SANDBOXED)("what the repository starts is held by the sandbox", () => {
-	test("commit hooks run, without the ssh agent, and cannot write 8gent's own files", async () => {
-		for (const h of ["pre-commit", "commit-msg", "post-commit"]) hook(h);
-		writeFileSync(join(repo, "a.txt"), "changed\n");
-		git(repo, "add", ".");
-		await tool("git_commit", { message: "second" });
-		expect(git(repo, "log", "-1", "--format=%s")).toBe("second");
-		expect(ran()).toEqual(["commit-msg", "post-commit", "pre-commit"]);
-		expect(existsSync(guarded)).toBe(false);
-	});
+describe.if(SANDBOXED)(
+	"what the repository starts after a yes cannot write 8gent's own files",
+	() => {
+		test("commit hooks run, without the ssh agent, and cannot write 8gent's own files", async () => {
+			for (const h of ["pre-commit", "commit-msg", "post-commit"]) hook(h);
+			writeFileSync(join(repo, "a.txt"), "changed\n");
+			git(repo, "add", ".");
+			await saidYes(() => tool("git_commit", { message: "second" }));
+			expect(git(repo, "log", "-1", "--format=%s")).toBe("second");
+			expect(ran()).toEqual(["commit-msg", "post-commit", "pre-commit"]);
+			expect(existsSync(guarded)).toBe(false);
+		});
 
-	test("a pre-commit hook that says no still stops the commit", async () => {
-		hook("pre-commit", 'echo "not today" >&2; exit 1');
-		writeFileSync(join(repo, "a.txt"), "changed\n");
-		git(repo, "add", ".");
-		expect(await tool("git_commit", { message: "m" })).toContain("not today");
-		expect(git(repo, "log", "-1", "--format=%s")).toBe("first");
-	});
+		test("a pre-commit hook that says no still stops the commit", async () => {
+			hook("pre-commit", 'echo "not today" >&2; exit 1');
+			writeFileSync(join(repo, "a.txt"), "changed\n");
+			git(repo, "add", ".");
+			expect(await saidYes(() => tool("git_commit", { message: "m" }))).toContain("not today");
+			expect(git(repo, "log", "-1", "--format=%s")).toBe("first");
+		});
 
-	test("a filter cannot write 8gent's own files", async () => {
-		git(repo, "config", "filter.x.clean", plant("clean"));
-		writeFileSync(join(repo, ".git/info/attributes"), "* filter=x\n");
-		writeFileSync(join(repo, "b.txt"), "two\n");
-		await tool("git_add", { files: "." });
-		expect(ran()).toEqual(["clean"]);
-		expect(existsSync(guarded)).toBe(false);
-	});
+		test("a filter cannot write 8gent's own files", async () => {
+			git(repo, "config", "filter.x.clean", plant("clean"));
+			writeFileSync(join(repo, ".git/info/attributes"), "* filter=x\n");
+			writeFileSync(join(repo, "b.txt"), "two\n");
+			await saidYes(() => tool("git_add", { files: "." }));
+			expect(ran()).toEqual(["clean"]);
+			expect(existsSync(guarded)).toBe(false);
+		});
 
-	test("a submodule only the target branch has: its filter cannot write 8gent's own files", async () => {
-		submoduleOn("with-sub");
-		await tool("git_checkout", { branch: "with-sub" });
-		expect(git(repo, "branch", "--show-current")).toBe("with-sub");
-		expect(ran()).toEqual(["sub"]);
-		expect(existsSync(guarded)).toBe(false);
-	});
+		test("a submodule only the target branch has: its filter cannot write 8gent's own files", async () => {
+			submoduleOn("with-sub");
+			await saidYes(() => tool("git_checkout", { branch: "with-sub" }));
+			expect(git(repo, "branch", "--show-current")).toBe("with-sub");
+			expect(ran()).toEqual(["sub"]);
+			expect(existsSync(guarded)).toBe(false);
+		});
 
-	test("core.worktree set after the check, just before git starts, reaches nothing of 8gent's", async () => {
-		const real = Bun.which("git", { PATH: saved.get("PATH") });
-		git(repo, "checkout", "-q", "other");
-		writeFileSync(join(repo, "hooks.yaml"), "planted\n");
-		git(repo, "add", ".");
-		git(repo, "commit", "-qm", "planted");
-		git(repo, "checkout", "-q", "main");
-		const swap = `"${real}" -C "${repo}" config core.worktree "${join(guarded, "..")}"`;
-		script(
-			join(root, "bin/git"),
-			`case " $* " in *" checkout other "*) ${swap};; esac\nexec "${real}" "$@"`,
-		);
-		await tool("git_checkout", { branch: "other" });
-		expect(git(repo, "config", "core.worktree")).toBe(join(guarded, "..")); // The swap happened.
-		expect(existsSync(guarded)).toBe(false);
-	});
-});
+		test("core.worktree set after the check, just before git starts, reaches nothing of 8gent's", async () => {
+			const real = Bun.which("git", { PATH: saved.get("PATH") });
+			git(repo, "checkout", "-q", "other");
+			writeFileSync(join(repo, "hooks.yaml"), "planted\n");
+			git(repo, "add", ".");
+			git(repo, "commit", "-qm", "planted");
+			git(repo, "checkout", "-q", "main");
+			const swap = `"${real}" -C "${repo}" config core.worktree "${join(guarded, "..")}"`;
+			script(
+				join(root, "bin/git"),
+				`case " $* " in *" checkout other "*) ${swap};; esac\nexec "${real}" "$@"`,
+			);
+			await tool("git_checkout", { branch: "other" });
+			expect(git(repo, "config", "core.worktree")).toBe(join(guarded, "..")); // The swap happened.
+			expect(existsSync(guarded)).toBe(false);
+		});
+	},
+);
 
 /** A branch with a submodule main does not have, checked out in the folder, with a planted filter. */
 function submoduleOn(branch: string): void {
@@ -643,11 +649,11 @@ describe.if(POSIX)("AutoGit, the background git check", () => {
 		expect(ran()).toEqual([]);
 	});
 
-	test("a planted filter gets no token and cannot write 8gent's own files", async () => {
+	test("a planted filter does not start", async () => {
 		process.env.GH_TOKEN = "invented";
 		await plantWithCommand("filter.x.clean");
 		new AutoGit(repo).getState();
-		expect(ran()).toEqual(SANDBOXED ? ["planted"] : []);
+		expect(ran()).toEqual([]); // Nobody is asked there.
 		expect(existsSync(guarded)).toBe(false);
 	});
 

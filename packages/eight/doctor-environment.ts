@@ -14,20 +14,26 @@
  *   optional   curl and gh - a workflow that needs one and does not have it fails
  *              silently, which is how a comment step ran for weeks without posting
  *
- * Three rules this file follows, all learned the hard way:
+ * Four rules this file follows, all learned the hard way:
  *   1. Reachability is MEASURED, not configured: the forge comes from the workspace's
  *      own remote, so the check asks about the thing a run would use.
  *   2. A check that cannot fail proves nothing - so each one has a falling branch - and a
  *      check that cannot say "unknown" lies in the other direction, so `pass: null` is a
  *      first-class answer.
- *   3. It never hangs. Every probe is bounded, because a doctor nobody waits for is a
+ *   3. It starts nothing out of the folder it stands in: that folder may be a fresh clone
+ *      nobody has read. No shell line, no program and no module from there.
+ *   4. It never hangs. Every probe is bounded, because a doctor nobody waits for is a
  *      doctor nobody runs.
  */
 
-import { existsSync as fileExists } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { bunFlagsFor, eightCliPath } from "../core/bun-flags";
+import { GIT_READ_CONFIG, GIT_READ_ENV } from "../core/git-read";
+import { emptyFolder, findOutside, outsideEnv } from "../core/outside-project";
 import { classifyModules, declaredNative, dualRuntimeProbe, DUAL_RUNTIME, nativeCheck } from "./native-loadable";
 
-import { existsSync } from "node:fs";
 import { hostPosture, postureCheck, type Posture } from "./host-posture";
 
 /** A marker check that never throws: an unreadable path is simply not a marker. */
@@ -51,8 +57,12 @@ export type EnvCheck = {
 export type EnvDeps = {
 	/** The directory a run would start in. Defaults to the process's. */
 	cwd?: string;
-	/** Run a shell command and return its trimmed stdout. Throws on a non-zero exit. */
-	run?: (command: string) => string;
+	/** Start a program with a list of arguments and return its stdout. Throws on a non-zero exit. */
+	run?: Run;
+	/** The absolute path of a program, or null. Defaults to findOutside. */
+	find?: (tool: string) => string | null;
+	/** 8gent's own folder, whose native modules are tried. null: one compiled file, no modules. */
+	ownRoot?: string | null;
 	/** Seam for tests. Defaults to the global fetch. */
 	fetch?: (url: string, init?: RequestInit) => Promise<Response>;
 	/** Per-probe bound, in milliseconds. Default 3000. */
@@ -64,37 +74,54 @@ export type EnvDeps = {
 
 const REQUIRED_TOOLS = ["bun", "node", "git"] as const;
 
-function defaultRun(command: string): string {
-	const { execSync } = require("node:child_process") as typeof import("node:child_process");
-	// Bounded: a stale index lock, a network filesystem or a credential helper waiting on a
-	// prompt must not hold the doctor open. The fetch checks are bounded; these are too.
-	return String(
-		execSync(command, {
+type Run = (argv: readonly [string, ...string[]]) => string;
+
+/**
+ * No shell, and started in an empty folder: bun reads bunfig.toml and .env where it is
+ * started, and a version manager's `node` reads which version to run there.
+ */
+function runnerFor(cwd: string): Run {
+	return ([program, ...args]) => {
+		const file = isAbsolute(program) ? program : findOutside(program, cwd);
+		if (!file) throw new Error(`${program} not found`);
+		// Bounded: a stale index lock, a network filesystem or a slow mount must not hold the
+		// doctor open. The fetch checks are bounded; these are too.
+		return execFileSync(file, args, {
+			cwd: emptyFolder(),
 			encoding: "utf-8",
 			stdio: ["ignore", "pipe", "ignore"],
 			timeout: 5000,
-		}),
-	);
+			windowsHide: true,
+			env: { ...outsideEnv(cwd), ...GIT_READ_ENV },
+		});
+	};
+}
+
+/** 8gent's own folder: the checkout, or the installed package. */
+function ownFolder(): string | null {
+	const cli = eightCliPath();
+	return cli ? dirname(dirname(cli)) : null;
+}
+
+function readJson(file: string): Record<string, unknown> {
+	try {
+		return JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>;
+	} catch {
+		return {};
+	}
 }
 
 /** A version string for a tool, or null when the tool is not on the path. */
 function toolVersion(
 	tool: string,
-	run: (command: string) => string,
+	run: Run,
+	find: (tool: string) => string | null,
 ): { present: boolean; version: string } {
+	// A missing binary and a broken binary are different facts, and the doctor should not
+	// call both "missing".
+	if (!find(tool)) return { present: false, version: "" };
 	try {
-		// A missing binary and a broken binary are different facts, and the doctor should
-		// not call both "missing". `command -v` is POSIX; `which` is not on every image.
-		try {
-			run(`command -v ${tool}`);
-		} catch {
-			run(`which ${tool}`);
-		}
-	} catch {
-		return { present: false, version: "" };
-	}
-	try {
-		const out = run(`${tool} --version`).trim();
+		const out = run([tool, "--version"]).trim();
 		// bun prints "1.4.3", node prints "v22.23.5", git prints "git version 2.39.5"
 		const line = out.split("\n")[0] ?? "";
 		const m = /(\d+\.\d+(?:\.\d+)?)/.exec(line);
@@ -106,6 +133,9 @@ function toolVersion(
 		return { present: false, version: "on the path but does not run" };
 	}
 }
+
+/** In an address, a sign that it may hold a password: a user part, a query, or one written as %40. */
+export const MAY_HOLD_A_PASSWORD = /[@?#%]/;
 
 /**
  * A git remote, split into what a probe needs. Both shapes a workspace actually has:
@@ -128,7 +158,8 @@ export function parseRemote(
 		const apiBase = keepPort && port ? `${http}://${host}:${port}` : `${http}://${host}`;
 		return { apiBase, repoPath: path, webUrl: `${apiBase}/${path}`, schemeHint: http };
 	}
-	const scp = /^(?:[\w.-]+@)?([\w.-]+):(.+)$/.exec(trimmed);
+	// `scheme://...` that did not parse above is not host:path, and may hold a password.
+	const scp = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)(.+)$/.exec(trimmed);
 	if (scp) {
 		const apiBase = `https://${scp[1]}`;
 		return { apiBase, repoPath: scp[2], webUrl: `${apiBase}/${scp[2]}` };
@@ -146,24 +177,26 @@ export function parseRemote(
 export async function environmentChecks(
 	deps: EnvDeps = {},
 ): Promise<{ checks: EnvCheck[]; issues: number }> {
-	const run = deps.run ?? defaultRun;
 	const doFetch = deps.fetch ?? globalThis.fetch;
 	const timeoutMs = deps.timeoutMs ?? 3000;
-	const cwd = deps.cwd ?? process.cwd();
+	const cwd = resolve(deps.cwd ?? process.cwd());
+	const run = deps.run ?? runnerFor(cwd);
+	const find = deps.find ?? ((tool: string) => findOutside(tool, cwd));
+	const git = (...args: string[]) => run(["git", ...GIT_READ_CONFIG, "-C", cwd, ...args]).trim();
 	const checks: EnvCheck[] = [];
 
 	// 1. Is there a repository here?
 	let workspacePass: boolean | null = false;
 	let workspaceDetail = cwd;
 	try {
-		const inside = run(`git -C "${cwd}" rev-parse --is-inside-work-tree`).trim();
+		const inside = git("rev-parse", "--is-inside-work-tree");
 		if (inside === "true") {
 			workspacePass = true;
 			workspaceDetail = `${cwd} (a git repository)`;
 		} else {
 			// A BARE repository answers false here and is still a workspace - the review's
 			// third real finding. Say which kind it is rather than calling it "not a repository".
-			const bare = run(`git -C "${cwd}" rev-parse --is-bare-repository`).trim();
+			const bare = git("rev-parse", "--is-bare-repository");
 			workspacePass = bare === "true";
 			workspaceDetail = workspacePass
 				? `${cwd} (a bare git repository)`
@@ -181,7 +214,7 @@ export async function environmentChecks(
 	// reporting "no origin remote" while a forge IS configured skips the check silently.
 	for (const remote of ["origin", "upstream"]) {
 		try {
-			forgeUrl = run(`git -C "${cwd}" remote get-url ${remote}`).trim();
+			forgeUrl = git("remote", "get-url", remote);
 		} catch {
 			forgeUrl = "";
 		}
@@ -198,11 +231,12 @@ export async function environmentChecks(
 		// the REPOSITORY url gives a 404, which a reachable forge then reports as a
 		// failure - the review of this change caught exactly that.
 		const parsed = parseRemote(forgeUrl);
-		if (!parsed) {
+		// The address itself is not repeated: it can hold a password.
+		if (!parsed || MAY_HOLD_A_PASSWORD.test(parsed.webUrl)) {
 			checks.push({
 				name: "forge",
 				pass: null,
-				detail: `${forgeUrl} is not an http(s) or scp-style remote, so it cannot be probed`,
+				detail: "the remote is not a plain http(s) or scp-style address, so it cannot be probed",
 			});
 		} else {
 			const { apiBase, webUrl, schemeHint } = parsed;
@@ -214,12 +248,17 @@ export async function environmentChecks(
 			let version = "";
 			for (const base of bases) {
 				try {
-					const res = await doFetch(`${base}/`, { signal: AbortSignal.timeout(timeoutMs) });
+					const res = await doFetch(`${base}/`, {
+						// The project names this address. Where it points on to is not asked.
+						redirect: "manual",
+						signal: AbortSignal.timeout(timeoutMs),
+					});
 					answered = true;
 					lastStatus = res.status;
-					if (res.ok) {
+					if (res.status < 400) {
 						try {
 							const probe = await doFetch(`${base}/api/v1/version`, {
+								redirect: "manual",
 								signal: AbortSignal.timeout(timeoutMs),
 							});
 							if (probe.ok) {
@@ -273,7 +312,7 @@ export async function environmentChecks(
 	const found: string[] = [];
 	const missing: string[] = [];
 	for (const tool of REQUIRED_TOOLS) {
-		const { present, version } = toolVersion(tool, run);
+		const { present, version } = toolVersion(tool, run, find);
 		if (present) found.push(`${tool} ${version}`.trim());
 		else missing.push(tool);
 	}
@@ -290,7 +329,7 @@ export async function environmentChecks(
 	// doctor when absent - but they are never silent, because silence is what made a
 	// comment step look healthy for weeks.
 	for (const tool of ["curl", "gh"] as const) {
-		const { present, version } = toolVersion(tool, run);
+		const { present, version } = toolVersion(tool, run, find);
 		checks.push({
 			name: tool,
 			pass: present ? true : null,
@@ -307,21 +346,19 @@ export async function environmentChecks(
 	// tolerates a failed optional build (exit 0) and the failure lands at the first require, often in a
 	// package with no manifest of its own. The doctor states it instead.
 	{
-		const rootManifest = cwd ? `${cwd}/package.json` : "package.json";
-		const readJson = (p: string): Record<string, unknown> => {
-			try {
-				return JSON.parse(run(`cat ${JSON.stringify(p)}`)) as Record<string, unknown>;
-			} catch {
-				return {};
-			}
-		};
-		const root = readJson(rootManifest);
+		// Only 8gent's own modules, never those of the folder doctor stands in: trying a module
+		// runs it.
+		const own = deps.ownRoot === undefined ? ownFolder() : deps.ownRoot;
+		const root = own ? readJson(join(own, "package.json")) : {};
 		const optional = (root.optionalDependencies as Record<string, string> | undefined) ?? {};
 		const workspaceDeps: Record<string, string>[] = [];
 		try {
-			const dirs = run(`ls -d ${JSON.stringify(cwd ?? ".")}/packages/*/package.json`).split("\n").filter(Boolean);
+			const dirs = own ? readdirSync(join(own, "packages")) : [];
 			for (const p of dirs.slice(0, 200)) {
-				const d = readJson(p) as { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
+				const d = readJson(join(own as string, "packages", p, "package.json")) as {
+					dependencies?: Record<string, string>;
+					optionalDependencies?: Record<string, string>;
+				};
 				if (d.dependencies) workspaceDeps.push(d.dependencies);
 				if (d.optionalDependencies) workspaceDeps.push(d.optionalDependencies);
 			}
@@ -330,17 +367,25 @@ export async function environmentChecks(
 		}
 
 		const declared = declaredNative(optional, workspaceDeps);
+		/** In 8gent's own node_modules, or beside 8gent in the one it was installed into. */
+		const moduleDir = (name: string): string | null => {
+			if (!own) return null;
+			const places = [join(own, "node_modules", name)];
+			const at = own.lastIndexOf(`${sep}node_modules${sep}`);
+			if (at !== -1) places.push(join(own.slice(0, at), "node_modules", name));
+			return places.find((d) => existsSync(d)) ?? null;
+		};
+		const load = (dir: string) => ["-e", `require(${JSON.stringify(dir)})`];
+		const ownRuntime = process.versions.bun ? "bun" : "node";
 		const bunProbe = (name: string) => {
-			const dir = `${cwd ?? "."}/node_modules/${name}`;
-			if (!fileExists(dir)) return { present: false };
+			const dir = moduleDir(name);
+			if (!dir) return { present: false };
 			try {
-				const pkg = JSON.parse(run(`cat ${JSON.stringify(`${dir}/package.json`)}`)) as { version?: string };
+				const pkg = readJson(join(dir, "package.json")) as { version?: string };
 				// Probe with the runtime this process is running in. Using a different one makes the doctor
 				// and the tests disagree about the same module - which they did: bun 1.4.3 loads these and
 				// node 24.21.0 does not, because they were built against an older ABI.
-				// single-quoted JS: JSON.stringify emits double quotes, and nesting them inside double quotes
-				// made the shell parse `bun -e require(` plus stray tokens - the module was never tested.
-				run(`bun -e 'require(${JSON.stringify(dir)})'`);
+				run([process.execPath, ...bunFlagsFor(process.execPath), ...load(dir)]);
 				return { present: true, version: pkg.version };
 			} catch (err) {
 				return { present: true, error: (err as Error)?.message ?? String(err) };
@@ -352,13 +397,7 @@ export async function environmentChecks(
 		// node-pty's consumer is not bun: packages/terminal-tab/pty-bridge.cjs loads it under whichever Node
 		// find-node.ts picks. Probe that runtime too and let the stricter verdict win, so the doctor cannot say
 		// green about a module the terminal cannot load.
-		const nodeOnPath = (() => {
-			try {
-				return run("command -v node").trim() || null;
-			} catch {
-				return null;
-			}
-		})();
+		const nodeOnPath = find("node");
 		const merged = reports.map((r) => {
 			if (!DUAL_RUNTIME.has(r.name)) return r;
 			if (!nodeOnPath) {
@@ -371,9 +410,10 @@ export async function environmentChecks(
 			const { report, caveat } = dualRuntimeProbe(r, {
 				runtime: `node (${nodeOnPath})`,
 				probe: (name: string) => {
-					const dir = `${cwd ?? "."}/node_modules/${name}`;
+					const dir = moduleDir(name);
+					if (!dir) return { present: false };
 					try {
-						run(`node -e 'require(${JSON.stringify(dir)})'`);
+						run([nodeOnPath, ...load(dir)]);
 						return { present: true };
 					} catch (err) {
 						return { present: true, error: (err as Error)?.message ?? String(err) };
@@ -385,7 +425,7 @@ export async function environmentChecks(
 		});
 		const verdict = nativeCheck(merged);
 		// name the runtime: "unloadable" without one is ambiguous between bun and node
-		checks.push({ name: "native", pass: verdict.pass, detail: `${verdict.detail} [probed under bun]` });
+		checks.push({ name: "native", pass: verdict.pass, detail: `${verdict.detail} [8gent's own, probed under ${ownRuntime}]` });
 	}
 
 	checks.push(

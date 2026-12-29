@@ -7,7 +7,34 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [0.20.53]
+
+0.20.52 was not released. Its changes come with this version.
+
+### Safety in folders you have not read yet
+
+Please update. In versions before 0.20.53, a project folder you got from somewhere else could make 8gent run a file out of it, in some cases as soon as 8gent started there.
+
+- At the start, 8gent no longer asks Python whether a voice is installed. It looks for one when you turn voice on, and it never takes a file of the folder for one. A voice you installed yourself is found as before; one that lives inside the project is not.
+- The programs 8gent starts on its own account, at the start and later, are found outside the project, also when your PATH names that folder. The same goes for the git behind the branch name on the screen and behind the file list after `@`. A git, gh or bun that lives inside the project is no longer used.
+- Settings files of the folder no longer decide which of 8gent's own files are loaded.
+- 8gent no longer takes any of its own packages from the project folder, or from a folder above it. A part that is missing in your version stays off: search in memory then takes a little longer and finds the same.
+- `8gent doctor` tries only 8gent's own native modules. It does not follow a git server to another address, and it does not repeat an address that may hold a password.
+- `8gent runs` sends a token only over https and only to the server it belongs to. `EIGHT_FORGE_TOKEN` is for the address in `EIGHT_FORGE`, or for git.8gi.org when that is not set; `~/.8gi-repo-token` is for git.8gi.org. If your git server is another one, set `EIGHT_FORGE` beside the token. For any other https server only the password git itself keeps for it is used. A server on plain http gets no token, also on this computer. It does not follow a server to another address. When a project's `.env` names `EIGHT_FORGE`, `EIGHT_FORGE_TOKEN` is not sent at all.
+- `8gent review` does not start a program that the folder's git settings name; it stops and says which setting it met. What you give with `--pr` is read as a name, never as a command.
+- 8gent asks before a commit runs hooks that come from the project. With nobody there it does not commit, unless you started it with `--yes`. If a hook or a git setting has changed since then, `--yes` does not count for it. On a computer without a command sandbox, `--yes` does not cover a commit that 8gent types as a command in such a project. Your own hooks folder outside the project and Git LFS as it installs itself need no question.
+- 8gent also asks before git starts a program that the project's settings name: a filter, a merge or diff program, a signing program or a file watch. With nobody there the answer is no, also with `--yes`.
+- The same question comes for every git command 8gent types, also in the background and in a terminal, and for a line that only mentions git, when the project names a program or a hook. With nobody there, such a line is refused, unless `--yes` covers the hook.
+- 8gent asks before it starts a language server, because such a server runs code of the project. A tool server you start with `npx` takes neither the program nor the address of the package server from the project; with `bunx`, `pnpm dlx` or `yarn dlx`, 8gent asks first.
+- With `EIGHT_BROWSER_BACKEND=browser-use` set, and only when another program used 8gent's tools through `8gent mcp-server`, a web address could carry a command that then ran. It is now read as an address and nothing else. We found this ourselves; seen in 0.20.10, 0.20.20, 0.20.30, 0.20.42 and 0.20.52.
+- The project list reads a folder's name as a name, and your name and mail address from git's settings are masked in every folder, also in one whose git folder is broken.
+
+### Known limits
+
+- With Bun 1.4.2 the npm version prints one harmless line when it ends: "Internal error: directory mismatch". The exit code is right.
+- These protections apply when you start 8gent with the `8gent` command. Starting one of its files yourself, or running it from a checkout, does not have all of them.
+- A script, a build or make that calls git itself is not seen.
+- A git setting that the command line itself brings in, such as `GIT_CONFIG_GLOBAL`, is not part of the git question. If you let every command run, it runs too.
 
 ## [0.20.52]
 

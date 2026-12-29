@@ -8,6 +8,7 @@
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { IN_ONE_FILE } from "../../../../packages/core/one-file.js";
 import { handleMouse, onSelectionChange, setSelectionIO } from "./click-targets.js";
 import { type CopyDeps, copyText } from "./copy-answer.js";
 import { installMouse, onMouse } from "./mouse-input.js";
@@ -75,16 +76,23 @@ export function startMouse(): boolean {
 	let lastRaw: () => string = () => "";
 	// Ink keeps its last frame on the instance; the instances map is not in
 	// its exports, so it is loaded by file. Without it, selection copies nothing.
-	try {
-		const req = createRequire(import.meta.url);
-		const dir = path.dirname(req.resolve("ink"));
-		void import(pathToFileURL(path.join(dir, "instances.js")).href).then((m) => {
-			const instances = m.default as WeakMap<object, { lastOutput?: string }>;
-			lastRaw = () => instances.get(process.stdout)?.lastOutput ?? "";
-			lastFrame = () => lastRaw().replace(ANSI, "");
-		});
-	} catch {
-		/* no selection copy */
+	// The one-file program has no such file, and would take one from the folder it starts in.
+	if (!IN_ONE_FILE) {
+		try {
+			const req = createRequire(import.meta.url);
+			const dir = path.dirname(req.resolve("ink"));
+			import(pathToFileURL(path.join(dir, "instances.js")).href)
+				.then((m) => {
+					const instances = m.default as WeakMap<object, { lastOutput?: string }>;
+					lastRaw = () => instances.get(process.stdout)?.lastOutput ?? "";
+					lastFrame = () => lastRaw().replace(ANSI, "");
+				})
+				.catch(() => {
+					/* no selection copy */
+				});
+		} catch {
+			/* no selection copy */
+		}
 	}
 	const rawWrite = process.stdout.write.bind(process.stdout) as (...a: unknown[]) => boolean;
 	let painting = false;

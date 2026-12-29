@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Subprocess, spawn } from "bun";
+import { ownProgram } from "../../../../packages/core/outside-project.js";
 
 // ============================================
 // Types
@@ -329,7 +330,7 @@ export class ADHDAudio {
 			if (!this._playingFile) return;
 
 			try {
-				this.playerProcess = spawn(["afplay", filePath], {
+				this.playerProcess = spawn([ownProgram("afplay"), filePath], {
 					stdout: "ignore",
 					stderr: "ignore",
 					onExit: () => {

@@ -43,6 +43,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
+import { outsideEnv, ownProgram } from "../core/outside-project";
 import { modelOnDevice } from "../providers/local-providers";
 import { setsGitProgram } from "./git-settings";
 import { CLOUD_METADATA_REASON, findMetadataHost } from "./metadata-hosts";
@@ -1689,7 +1690,11 @@ export function everySegmentSafe(command: string, isSafe: (segment: string) => b
 function git(dir: string, args: string[], absent: number[] = []): string | null {
 	let r: ReturnType<typeof spawnSync>;
 	try {
-		r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 2000 });
+		r = spawnSync(ownProgram("git", dir), ["-C", dir, ...args], {
+			encoding: "utf8",
+			timeout: 2000,
+			env: outsideEnv(dir),
+		});
 	} catch {
 		throw new GitStateUnreadable(args.join(" "));
 	}

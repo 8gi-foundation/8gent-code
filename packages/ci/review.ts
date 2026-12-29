@@ -9,7 +9,10 @@
  * like a review. The CI check has to tell "reviewed" from "no reviewer", and a
  * sentence such as "Review unavailable" is not a review.
  */
+import { spawnSync } from "node:child_process";
 import { dropOllamaCloudNames } from "../core/ollama-cloud";
+import { outsideEnv, ownProgram } from "../core/outside-project";
+import { planToolGit } from "../eight/harness/tool-git";
 
 /** The diff the review sends: bounded, so the request has a known cost. */
 const REVIEW_DIFF_LIMIT = 24000;
@@ -31,6 +34,39 @@ verdict is not asked for and would not be believed.
 
 On the last line, write exactly: REVIEW COMPLETE - only if you read the whole diff
 you were given. If you did not finish, do not write it.`;
+
+function output(program: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): string {
+	const r = spawnSync(ownProgram(program, cwd), args, {
+		cwd,
+		encoding: "utf8",
+		env,
+		maxBuffer: 64 * 1024 * 1024,
+		stdio: ["ignore", "pipe", "pipe"],
+		windowsHide: true,
+	});
+	if (r.error || r.status !== 0) throw r.error ?? new Error(r.stderr.trim());
+	return r.stdout;
+}
+
+/**
+ * What `8gent review` reads when it is given no diff: the work not committed yet. Throws where the
+ * folder's own git settings name a program, because a diff would start it.
+ */
+export function workingDiff(cwd: string): string {
+	const read = (args: string[]) => {
+		const plan = planToolGit(args, cwd, outsideEnv(cwd), false);
+		if ("refusal" in plan) throw new Error(plan.refusal);
+		return output("git", plan.args, cwd, plan.env);
+	};
+	const all = read(["diff", "HEAD"]);
+	return all.trim() ? all : read(["diff", "--cached"]);
+}
+
+/** The diff of a pull request, by number, address or branch. No shell reads it. */
+export function pullRequestDiff(pr: string, cwd: string = process.cwd()): string {
+	if (pr.startsWith("-")) throw new Error("--pr needs a number, an address or a branch");
+	return output("gh", ["pr", "diff", pr], cwd, outsideEnv(cwd));
+}
 
 async function tryOllama(diff: string): Promise<string | null> {
 	try {

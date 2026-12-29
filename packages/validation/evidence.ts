@@ -13,10 +13,14 @@
  * - test_result: Test execution results
  */
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { gitRead } from "../core/git-read";
 import type { Step, ToolCallRecord } from "../workflow/plan-validate";
 import { killProcessTree, spawnShell } from "../core/shell";
+import { systemProgram } from "../core/system-program";
+import { readWorkTree } from "../eight/harness/daemon-git";
 
 // ============================================
 // Types
@@ -254,7 +258,7 @@ export class EvidenceCollector {
 
 		try {
 			// Get latest commit info
-			const commitLog = await this.runCommand("git log -1 --oneline");
+			const commitLog = this.git(["log", "-1", "--oneline"]);
 			if (commitLog.output) {
 				evidence.push({
 					type: "git_commit",
@@ -267,7 +271,7 @@ export class EvidenceCollector {
 			}
 
 			// Get diff stats
-			const diffStats = await this.runCommand("git diff HEAD~1 --stat");
+			const diffStats = this.git(["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD~1", "HEAD"]);
 			if (diffStats.output) {
 				evidence.push({
 					type: "diff",
@@ -279,11 +283,24 @@ export class EvidenceCollector {
 			}
 
 			// Get current status
-			const status = await this.runCommand("git status --porcelain");
+			// Not `git status`: it starts the filters the project names.
+			let wt: ReturnType<typeof readWorkTree>;
+			try {
+				wt = readWorkTree(this.config.workingDirectory, { collapseUntracked: true });
+			} catch {
+				return evidence; // an older git cannot be asked safely: no line rather than a wrong one
+			}
+			const changed = wt
+				? [
+						...[...wt.staged].map(([f, k]) => `${k}  ${f}`),
+						...[...wt.unstaged].map(([f, k]) => ` ${k} ${f}`),
+						...wt.untracked.map((f) => `?? ${f}`),
+					]
+				: ["not a git repository"];
 			evidence.push({
 				type: "git_status",
 				description: "Git working tree status",
-				data: status.output.trim() || "(clean)",
+				data: changed.join("\n") || "(clean)",
 				timestamp: new Date(),
 				verified: true,
 			});
@@ -308,7 +325,8 @@ export class EvidenceCollector {
 		const targetDir = dirPath || this.config.workingDirectory;
 
 		try {
-			const result = await this.runCommand(`ls -la "${targetDir}"`);
+			const ls = spawnSync(systemProgram("ls"), ["-la", targetDir], { encoding: "utf8" });
+			const result = { output: `${ls.stdout ?? ""}${ls.stderr ?? ""}`, exitCode: ls.status ?? 1 };
 			evidence.push({
 				type: "directory_listing",
 				description: `Directory listing: ${targetDir}`,
@@ -419,6 +437,12 @@ export class EvidenceCollector {
 
 		// Deduplicate
 		return [...new Set(paths)];
+	}
+
+	/** One git read by 8gent itself: past the project's programs, with git's own starts off. */
+	private git(args: string[]): { output: string; exitCode: number } {
+		const r = gitRead(this.config.workingDirectory, args, 30_000);
+		return { output: `${r.stdout ?? ""}${r.stderr ?? ""}`, exitCode: r.status ?? 1 };
 	}
 
 	/**

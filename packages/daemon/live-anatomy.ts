@@ -19,6 +19,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { ownMermaid } from "../core/one-file";
 import { isErrorToolResult } from "../eight/honesty";
 import { scrub } from "../eight/secret-scanner";
 import type { EventBus, EventName } from "./events";
@@ -501,10 +502,7 @@ let mermaidJs: string | null = null;
 
 function mermaidScript(): Response {
 	try {
-		mermaidJs ??= readFileSync(
-			Bun.resolveSync("mermaid/dist/mermaid.min.js", import.meta.dir),
-			"utf8",
-		);
+		mermaidJs ??= readFileSync(ownMermaid() ?? "", "utf8");
 	} catch {
 		return new Response("mermaid is not installed next to the daemon", { status: 503 });
 	}

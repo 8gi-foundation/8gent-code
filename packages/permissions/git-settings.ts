@@ -47,6 +47,10 @@ function startsNothing(name: string, value: string | undefined): boolean {
 	return false;
 }
 
+/** Whether a settings file that says this names a program, or decides where git connects. */
+export const namesGitProgram = (name: string, value: string): boolean =>
+	PROGRAM_SETTING.test(name) && !startsNothing(name, value);
+
 const asks = (name: string, value: string | undefined): boolean =>
 	UNREADABLE.test(name) || (PROGRAM_SETTING.test(name) && !startsNothing(name, value));
 

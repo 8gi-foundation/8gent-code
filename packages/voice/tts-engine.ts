@@ -9,6 +9,7 @@
  * Uses Bun.spawn for non-blocking subprocess management.
  */
 
+import { findOutside, ownProgram, ownPython } from "../core/outside-project";
 import { TERMUX_TTS_HINT, findOnPath, isAndroidHost, voiceOutputOn } from "./termux.js";
 
 // ============================================
@@ -51,7 +52,7 @@ export class MacOSTTSProvider implements TTSProvider {
 		const rate = options?.rate ?? 200;
 		const safe = text.slice(0, 2000);
 
-		const args = ["say", "-v", voice, "-r", String(rate), safe];
+		const args = [ownProgram("say"), "-v", voice, "-r", String(rate), safe];
 		const proc = Bun.spawn(args, { stdout: "ignore", stderr: "ignore" });
 		this.currentProcess = proc;
 
@@ -79,16 +80,7 @@ export class MacOSTTSProvider implements TTSProvider {
 	}
 
 	async isAvailable(): Promise<boolean> {
-		try {
-			const proc = Bun.spawn(["which", "say"], {
-				stdout: "pipe",
-				stderr: "ignore",
-			});
-			const code = await proc.exited;
-			return code === 0;
-		} catch {
-			return false;
-		}
+		return findOutside("say") !== null;
 	}
 
 	voices(): string[] {
@@ -196,12 +188,15 @@ export class KittenTTSProvider implements TTSProvider {
 			`m = KittenTTS("${KittenTTSProvider.MODEL}")`,
 			`m.generate_to_file("${escaped}", "${outPath}", voice="${voice}")`,
 			"import subprocess",
-			`subprocess.run(["afplay", "${outPath}"])`,
+			`subprocess.run([${JSON.stringify(ownProgram("afplay"))}, "${outPath}"])`,
 			"import os",
 			`os.remove("${outPath}")`,
 		].join("; ");
 
-		const proc = Bun.spawn(["python3", "-c", script], {
+		const python = ownPython();
+		const proc = Bun.spawn([python.command, "-c", script], {
+			cwd: python.cwd,
+			env: python.env,
 			stdout: "ignore",
 			stderr: "ignore",
 		});
@@ -214,7 +209,7 @@ export class KittenTTSProvider implements TTSProvider {
 				} catch {}
 				// Also kill afplay in case it's playing the generated audio
 				try {
-					Bun.spawn(["killall", "afplay"], {
+					Bun.spawn([ownProgram("killall"), "afplay"], {
 						stdout: "ignore",
 						stderr: "ignore",
 					});
@@ -237,13 +232,16 @@ export class KittenTTSProvider implements TTSProvider {
 		}
 		// Kill any lingering afplay from kitten output
 		try {
-			Bun.spawn(["killall", "afplay"], { stdout: "ignore", stderr: "ignore" });
+			Bun.spawn([ownProgram("killall"), "afplay"], { stdout: "ignore", stderr: "ignore" });
 		} catch {}
 	}
 
 	async isAvailable(): Promise<boolean> {
 		try {
-			const proc = Bun.spawn(["python3", "-c", "import kittentts"], {
+			const python = ownPython();
+			const proc = Bun.spawn([python.command, "-c", "import kittentts"], {
+				cwd: python.cwd,
+				env: python.env,
 				stdout: "ignore",
 				stderr: "ignore",
 			});

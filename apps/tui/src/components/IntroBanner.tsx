@@ -30,7 +30,7 @@
  * Brand amber per BRAND.md. No purple / pink / violet.
  */
 
-import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -58,6 +58,7 @@ import {
 } from "../lib/intro-converge.js";
 import { motionEnabled } from "../lib/motion.js";
 import { drawsColour, glyphs } from "../lib/term-caps.js";
+import { findOutside, ownProgram } from "../../../../packages/core/outside-project.js";
 
 // ============================================
 // Audio
@@ -107,12 +108,7 @@ let exitHooksInstalled = false;
 
 /** True if `ffplay` is on $PATH, needed for a smooth afade fade-out. */
 function hasFfplay(): boolean {
-	try {
-		execSync("command -v ffplay", { stdio: "ignore", timeout: 1500 });
-		return true;
-	} catch {
-		return false;
-	}
+	return findOutside("ffplay") !== null;
 }
 
 function stopIntroSound(): void {
@@ -152,7 +148,7 @@ function fadeOutIntroSound(durationMs = 2400): void {
 	const fadeSec = Math.max(0.5, durationMs / 1000);
 	try {
 		const fadeProc = spawn(
-			"ffplay",
+			ownProgram("ffplay"),
 			[
 				"-nodisp",
 				"-autoexit",
@@ -223,7 +219,7 @@ function playIntroSound(): void {
 	try {
 		installIntroExitHooks();
 		stopIntroSound();
-		const proc = spawn("afplay", ["-v", String(INTRO_VOLUME), path], { stdio: "ignore" });
+		const proc = spawn(ownProgram("afplay"), ["-v", String(INTRO_VOLUME), path], { stdio: "ignore" });
 		const clear = () => {
 			if (introProc === proc) {
 				introProc = null;

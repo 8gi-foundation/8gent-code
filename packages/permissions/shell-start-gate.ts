@@ -19,6 +19,7 @@ export async function shellPolicyRefusal(
 	command: string,
 	cwd: string,
 	agentId = "primary",
+	terminal = false,
 ): Promise<string | null> {
 	const { readPrefixesFor } = await import("../eight/read-chain");
 	const { blockedToolMessage } = await import("./write-content-gate");
@@ -28,8 +29,11 @@ export async function shellPolicyRefusal(
 		cwd,
 		...(prefixes ? { allowedAbsolutePrefixes: prefixes } : {}),
 	});
-	if (policy.allowed) return null;
-	return blockedToolMessage("run_command", false, undefined, policy.reason, policy.alternative);
+	if (!policy.allowed)
+		return blockedToolMessage("run_command", false, undefined, policy.reason, policy.alternative);
+	// A git in the line may start programs or hooks of this project: the question run_command has.
+	const { typedGitRefusal } = await import("../eight/harness/tool-git");
+	return typedGitRefusal(command, cwd, { terminal });
 }
 
 export async function shellStartGate(

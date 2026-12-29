@@ -23,6 +23,7 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newModelId } from "../core/model-id";
+import { findOutside } from "../core/outside-project";
 
 // ============================================================================
 // Capability detection (run once)
@@ -34,12 +35,7 @@ interface Capabilities {
 	osascript: boolean;
 }
 
-function which(bin: string): string | null {
-	const r = spawnSync("/usr/bin/which", [bin], { encoding: "utf-8" });
-	if (r.status !== 0) return null;
-	const out = r.stdout.trim();
-	return out.length > 0 ? out : null;
-}
+const which = (bin: string): string | null => findOutside(bin);
 
 let _caps: Capabilities | null = null;
 function caps(): Capabilities {

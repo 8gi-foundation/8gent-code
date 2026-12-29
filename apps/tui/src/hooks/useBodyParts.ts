@@ -22,11 +22,11 @@
  * session, and resets on every restart by design. No persistence.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import { existsSync } from "node:fs";
-import { execSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { findOutside } from "../../../../packages/core/outside-project";
 
 export type BodyPart = "hands" | "eyes" | "handeyes";
 export type BodyPartState = "disabled" | "idle" | "inFlight";
@@ -40,12 +40,7 @@ export interface BodyPartsState {
 const PULSE_FLASH_MS = 150;
 
 function hasCliclick(): boolean {
-	try {
-		execSync("command -v cliclick", { stdio: "ignore" });
-		return true;
-	} catch {
-		return false;
-	}
+	return findOutside("cliclick") !== null;
 }
 
 function hasAxBridge(): boolean {

@@ -9,10 +9,11 @@
  *   - ensureNodeFor                (one-shot helper for spawn flows)
  */
 
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { ownProgram } from "../core/outside-project.js";
 import { installRuntime } from "./installer.js";
 import {
 	getRuntimeDir,
@@ -33,7 +34,12 @@ export {
 	resolvedNodeBinPath,
 	satisfiesMinVersion,
 } from "./node-runtime.js";
-export type { NodeVersion, PlatformAsset, RuntimeLocator, RuntimeReadyOpts } from "./node-runtime.js";
+export type {
+	NodeVersion,
+	PlatformAsset,
+	RuntimeLocator,
+	RuntimeReadyOpts,
+} from "./node-runtime.js";
 export { installRuntime, planInstall } from "./installer.js";
 export type { InstallInput, InstallPlan, InstallResult } from "./installer.js";
 export {
@@ -73,7 +79,7 @@ export const MANAGED_NODE_VERSION = "22.14.0";
 export async function ensureNodeFor(minVersion: string): Promise<string | null> {
 	// Step 1: check user's Node.
 	try {
-		const { stdout } = await execFileAsync("node", ["--version"], {
+		const { stdout } = await execFileAsync(ownProgram("node"), ["--version"], {
 			timeout: 3000,
 		});
 		const parsed = parseNodeVersion(stdout);
@@ -99,9 +105,7 @@ export async function ensureNodeFor(minVersion: string): Promise<string | null> 
 		minVersion,
 	});
 	if (result.action === "failed") {
-		throw new Error(
-			`failed to install Node ${MANAGED_NODE_VERSION}: ${result.error ?? "unknown"}`,
-		);
+		throw new Error(`failed to install Node ${MANAGED_NODE_VERSION}: ${result.error ?? "unknown"}`);
 	}
 	return binDir;
 }

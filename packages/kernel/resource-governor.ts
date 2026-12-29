@@ -22,7 +22,8 @@
  * conservative built-in defaults apply.
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { ownProgram } from "../core/outside-project";
 import { type UsageMonitor, getUsageMonitor } from "../providers/usage-monitor";
 import { estimateCostUsd } from "../telemetry/cost";
 
@@ -286,7 +287,10 @@ function readLoadAvg(): number {
 
 function readMacThermal(): ThermalState {
 	try {
-		const out = execSync("pmset -g therm", { timeout: 1500, encoding: "utf-8" });
+		const out = execFileSync(ownProgram("pmset"), ["-g", "therm"], {
+			timeout: 1500,
+			encoding: "utf-8",
+		});
 		// CPU_Speed_Limit < 100 means the machine is throttling under thermal load.
 		const m = out.match(/CPU_Speed_Limit\s*=\s*(\d+)/);
 		if (m) {

@@ -192,7 +192,9 @@ describe("a text slot stays inside the single prompt argument", () => {
 			const argv = spawn.mock.calls[0][0] as unknown as string[];
 			// Safe Bun flags, then 8gent's own CLI by absolute path (#4013).
 			const flags = safeBunFlags();
-			expect(argv.slice(0, 1 + flags.length)).toEqual(["bun", ...flags]);
+			// Found by its absolute path, never by the bare name.
+			expect(argv[0]).toMatch(/[\\/]bun(\.exe)?$/);
+			expect(argv.slice(1, 1 + flags.length)).toEqual(flags);
 			const rest = argv.slice(1 + flags.length);
 			expect(rest[0]).toBe("run");
 			const cli = eightCliPath();

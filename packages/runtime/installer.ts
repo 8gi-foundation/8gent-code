@@ -34,6 +34,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ownFile } from "../core/outside-project";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
@@ -227,7 +228,7 @@ async function extractArchive(
 
 function runCmd(command: string, args: string[]): Promise<void> {
 	return new Promise((resolve, reject) => {
-		const proc = spawn(command, args, { stdio: "ignore" });
+		const proc = spawn(ownFile(command), args, { stdio: "ignore" });
 		proc.on("error", (err) => reject(err));
 		proc.on("close", (code) => {
 			if (code === 0) resolve();

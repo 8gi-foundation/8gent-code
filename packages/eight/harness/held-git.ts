@@ -10,14 +10,19 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { ownFile } from "../../core/outside-project";
+import { type NoteReader, mustStay } from "../../memory/synced-note";
 import { heldCallText, heldCallUnasked } from "../../permissions/held-call";
 import { lookNow } from "../../permissions/held-files";
-import { RunCommandSandboxRequired, wrapRunCommandArgv } from "../../permissions/run-command-sandbox";
-import { type NoteReader, mustStay } from "../../memory/synced-note";
+import {
+	RunCommandSandboxRequired,
+	wrapRunCommandArgv,
+} from "../../permissions/run-command-sandbox";
 import { type ToolGitPlan, planToolGit } from "./tool-git";
 
 const TIMEOUT_MS = 10_000;
-const READS = /^git (status|diff)((?: (?:-s|-b|-sb|--short|--branch|--porcelain|--staged|--cached|--stat|--name-only|--name-status))*)$/;
+const READS =
+	/^git (status|diff)((?: (?:-s|-b|-sb|--short|--branch|--porcelain|--staged|--cached|--stat|--name-only|--name-status))*)$/;
 
 /** The plain git status or diff this call asks for, or null. */
 function readArgs(toolName: string, args: Record<string, unknown>): string[] | null {
@@ -65,7 +70,7 @@ export function heldGit(
 	if ("refusal" in plan) return heldCallUnasked(toolName);
 	let argv: string[];
 	try {
-		argv = wrapRunCommandArgv("git", plan.args);
+		argv = wrapRunCommandArgv(ownFile("git", cwd), plan.args);
 	} catch (err) {
 		if (err instanceof RunCommandSandboxRequired) return err.message;
 		throw err;

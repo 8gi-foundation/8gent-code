@@ -59,7 +59,7 @@ That one is the only entry the gate waives for user data. Run `bun scripts/local
 
 - `web_fetch` reads any URL the model chooses. A URL can carry text, so it can send. It goes through the network policy in `packages/permissions/policy-engine.ts` and the deny list in `go-deny-list.ts`. The gate cannot see these hosts because they are not in the source.
 - `open` with a web link, asked for by a chat on macOS (`packages/permissions/open-one.ts`), opens that link with the Mac's app for it, usually the browser. The link can carry text too. The person is asked every time, in every mode, with the whole link shown; unattended means no. The gate cannot see these hosts either.
-- `run_command` runs the person's own shell. A command that talks to the network is the person's command, under the run-command sandbox.
+- `run_command` runs the person's own shell. A command that talks to the network is the person's command. The sandbox does not stop a command from using the network.
 - OpenTelemetry in `packages/telemetry/otel.ts` makes trace and span ids only. It has no exporter and no endpoint.
 
 ## Ollama cloud models

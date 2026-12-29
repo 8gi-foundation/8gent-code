@@ -196,11 +196,6 @@ export const PLAN_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 	"gh_pr_list",
 	"gh_pr_view",
 	"gh_issue_list",
-	"lsp_goto_definition",
-	"lsp_find_references",
-	"lsp_hover",
-	"lsp_document_symbols",
-	"lsp_diagnostics",
 	"read_image",
 	"describe_image",
 	// Read-only: renders into an OS temp dir, writes nothing to the workspace (#4080).

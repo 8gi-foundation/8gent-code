@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { useEffect, useState } from "react";
 import { GIT_READ_CONFIG, GIT_READ_ENV } from "../../../../packages/core/git-read.js";
+import { outsideEnv, ownProgram } from "../../../../packages/core/outside-project.js";
 import { keepIfSame } from "../lib/keep-if-same.js";
 
 const execFileAsync = promisify(execFile);
@@ -44,9 +45,9 @@ export type GitRunner = (
 
 const defaultRunner: GitRunner = async (args) => {
 	try {
-		const out = await execFileAsync("git", [...GIT_READ_CONFIG, ...args], {
+		const out = await execFileAsync(ownProgram("git"), [...GIT_READ_CONFIG, ...args], {
 			timeout: 5_000,
-			env: { ...process.env, ...GIT_READ_ENV },
+			env: { ...outsideEnv(), ...GIT_READ_ENV },
 		});
 		return { stdout: out.stdout, stderr: out.stderr, code: 0 };
 	} catch (err: any) {

@@ -47,6 +47,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { ownProgram } from "../core/outside-project";
 import { systemProgram } from "../core/system-program";
 import { mcpServerPids } from "../mcp/transport";
 import type { TurnResult } from "./capped-turn";
@@ -465,7 +466,7 @@ async function git(
 		...(tree ? [`--work-tree=${tree}`] : []),
 	];
 	const env = gitEnv(deps.cfg, place, opts);
-	const proc = Bun.spawn(["git", ...pre, ...args], {
+	const proc = Bun.spawn([ownProgram("git", place.dir), ...pre, ...args], {
 		cwd: place.dir,
 		stdin: "ignore",
 		stdout: "pipe",
@@ -654,7 +655,7 @@ function cwdIn(dir: string): number[] {
 			} catch {}
 		}
 	} else if (process.platform === "darwin") {
-		const r = spawnSync("lsof", ["-a", "-d", "cwd", "-F", "pn"], {
+		const r = spawnSync(ownProgram("lsof"), ["-a", "-d", "cwd", "-F", "pn"], {
 			encoding: "utf8",
 			timeout: 10_000,
 		});

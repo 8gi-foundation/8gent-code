@@ -79,7 +79,11 @@ export function dotenvDeclaredKeys(files: string[]): Set<string> {
 		} catch {
 			continue;
 		}
-		for (const m of text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*[=:]/gm))
+		// Bun takes any white space around a name, a line break before the "=" too. A name found in
+		// a value as well is one too many, which is the safe side.
+		for (const m of text
+			.replace(/^\s*#.*$/gm, "")
+			.matchAll(/([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]/g))
 			keys.add(m[1] as string);
 	}
 	return keys;

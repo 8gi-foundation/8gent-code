@@ -14,10 +14,11 @@
  * └── rejected/     # Failed (kept for forensics)
  */
 
-import { execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { outsideEnv, ownFile, ownProgram } from "../core/outside-project";
 import { type AbstractedSkill, abstractSkill } from "./abstractor.js";
 import { type ScanResult, type Verdict, scanSkill } from "./scanner/security-scanner.js";
 
@@ -401,9 +402,11 @@ export class QuarantineManager {
 		switch (type) {
 			case "github":
 				// Clone with depth 1
-				execSync(`git clone --depth 1 "${source}" "${targetDir}/source"`, {
-					stdio: "pipe",
-				});
+				execFileSync(
+					ownProgram("git"),
+					["clone", "--depth", "1", "--", source, path.join(targetDir, "source")],
+					{ stdio: "pipe", cwd: targetDir, env: outsideEnv() },
+				);
 				break;
 
 			case "local": {
@@ -418,14 +421,17 @@ export class QuarantineManager {
 
 			case "npm": {
 				// Download npm package
-				execSync(`cd "${targetDir}" && npm pack "${source}" --pack-destination .`, {
+				execFileSync(ownFile("npm"), ["pack", source, "--pack-destination", "."], {
 					stdio: "pipe",
+					cwd: targetDir,
+					env: outsideEnv(),
 				});
 				// Extract
 				const tarball = fs.readdirSync(targetDir).find((f) => f.endsWith(".tgz"));
 				if (tarball) {
 					execSync(`cd "${targetDir}" && tar -xzf "${tarball}" && mv package source`, {
 						stdio: "pipe",
+						env: outsideEnv(),
 					});
 				}
 				break;
@@ -440,7 +446,7 @@ export class QuarantineManager {
 		try {
 			const output = execSync(
 				`find "${dir}" -type f -exec sha256sum {} \\; | sort | sha256sum | cut -d' ' -f1`,
-				{ stdio: "pipe" },
+				{ stdio: "pipe", env: outsideEnv() },
 			);
 			return output.toString().trim().slice(0, 16);
 		} catch {

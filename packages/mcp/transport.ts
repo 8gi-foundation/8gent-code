@@ -7,6 +7,8 @@
  */
 
 import { type Subprocess, spawn } from "bun";
+import { outsideEnv, ownFile } from "../core/outside-project";
+import { launchArgs } from "./launch";
 
 // ── Interface ────────────────────────────────────────────────────
 
@@ -110,8 +112,12 @@ export class StdioTransport implements Transport {
 
 	async start(): Promise<void> {
 		this.proc = spawn({
-			cmd: [this.command, ...this.args],
-			env: serverEnv(this.env),
+			// With a folder of its own (an extension) nothing of the project is near.
+			cmd: [
+				ownFile(this.command, this.cwd),
+				...(this.cwd ? this.args : launchArgs(this.command, this.args)),
+			],
+			env: serverEnv(this.env, outsideEnv(this.cwd)),
 			...(this.cwd ? { cwd: this.cwd } : {}),
 			stdin: "pipe",
 			stdout: "pipe",

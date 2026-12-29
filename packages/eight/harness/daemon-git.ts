@@ -36,6 +36,7 @@ import {
 	readlinkSync,
 } from "node:fs";
 import * as path from "node:path";
+import { ownProgram } from "../../core/outside-project";
 import { buildChildEnv } from "./child-env";
 
 type Env = Record<string, string | undefined>;
@@ -81,12 +82,16 @@ export function assertDaemonGit(source: Env = process.env): void {
 	const key = source.PATH ?? "";
 	let ok = versionOk.get(key);
 	if (ok === undefined) {
-		const r = spawnSync("git", [...DAEMON_GIT_CONFIG, "--version"], {
-			encoding: "utf8",
-			timeout: 3000,
-			env: daemonGitEnv(source),
-			stdio: ["ignore", "pipe", "ignore"],
-		});
+		const r = spawnSync(
+			ownProgram("git", undefined, source.PATH),
+			[...DAEMON_GIT_CONFIG, "--version"],
+			{
+				encoding: "utf8",
+				timeout: 3000,
+				env: daemonGitEnv(source),
+				stdio: ["ignore", "pipe", "ignore"],
+			},
+		);
 		const m = /(\d+)\.(\d+)/.exec(r.stdout ?? "");
 		if (r.error || r.status !== 0 || !m) ok = "git did not report its version";
 		else {
@@ -114,7 +119,7 @@ export function daemonGit(
 	timeout = 5000,
 ): DaemonGitResult {
 	assertDaemonGit(source);
-	const r = spawnSync("git", [...DAEMON_GIT_CONFIG, ...args], {
+	const r = spawnSync(ownProgram("git", cwd, source.PATH), [...DAEMON_GIT_CONFIG, ...args], {
 		cwd,
 		encoding: "utf8",
 		timeout,

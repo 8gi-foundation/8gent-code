@@ -16,10 +16,11 @@
  * Install:    pip install moshi && python3 -c "from huggingface_hub import snapshot_download; snapshot_download('kyutai/moshiko-pytorch-bf16')"
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ownProgram, ownPython } from "../core/outside-project";
 
 const MOSHI_HF_REPO = "kyutai/moshiko-pytorch-bf16";
 const MOSHI_HF_CACHE_PATH = join(
@@ -61,24 +62,29 @@ export interface BackendCapabilities {
 
 export { MOSHI_HF_REPO };
 
-function tryExec(cmd: string): boolean {
+function starts(command: string, args: string[] = []): boolean {
 	try {
-		execSync(cmd, { stdio: "ignore", timeout: 5000 });
+		const { cwd, env } = ownPython();
+		execFileSync(ownProgram(command), args, { stdio: "ignore", timeout: 5000, cwd, env });
 		return true;
 	} catch {
 		return false;
 	}
 }
 
+/** True when the person's own Python has this module. Never the folder 8gent stands in. */
+export const pythonHas = (module: string): boolean =>
+	starts("python3", ["-c", `import ${module}`]);
+
 export async function detectCapabilities(): Promise<BackendCapabilities> {
 	const platform = process.platform;
 	const arch = process.arch;
 	const hasAppleSilicon = platform === "darwin" && arch === "arm64";
 
-	const hasMLX = hasAppleSilicon && tryExec('python3 -c "import mlx"');
-	const hasMoshiInstalled = tryExec('python3 -c "import moshi"');
+	const hasMLX = hasAppleSilicon && pythonHas("mlx");
+	const hasMoshiInstalled = pythonHas("moshi");
 	const hasMoshiModel = existsSync(MOSHI_HF_CACHE_PATH);
-	const hasCUDA = tryExec("nvidia-smi");
+	const hasCUDA = starts("nvidia-smi");
 	const hasNIMKey = !!process.env.NVIDIA_NIM_KEY;
 
 	return {

@@ -7,10 +7,10 @@
  * Supports: open, state, screenshot, click, type, eval, task, scroll, wait, close, sessions
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { outsideEnv, ownProgram } from "../core/outside-project";
 import { buildChildEnv } from "../eight/harness/child-env";
 
-const BROWSER_USE = "browser-use";
 const DEFAULT_TIMEOUT = 30_000;
 
 /**
@@ -19,23 +19,13 @@ const DEFAULT_TIMEOUT = 30_000;
  */
 function run(args: string[], timeout = DEFAULT_TIMEOUT): string {
 	try {
-		const result = execSync(
-			[BROWSER_USE, ...args]
-				.map((a) => {
-					// Quote args that contain spaces
-					if (a.includes(" ") && !a.startsWith('"') && !a.startsWith("'")) {
-						return `"${a.replace(/"/g, '\\"')}"`;
-					}
-					return a;
-				})
-				.join(" "),
-			{
-				timeout,
-				encoding: "utf-8",
-				stdio: ["pipe", "pipe", "pipe"],
-				env: buildChildEnv() as NodeJS.ProcessEnv,
-			},
-		);
+		// No shell: an address or a task is one argument, whatever stands in it.
+		const result = execFileSync(ownProgram("browser-use"), args, {
+			timeout,
+			encoding: "utf-8",
+			stdio: ["pipe", "pipe", "pipe"],
+			env: { ...buildChildEnv(), PATH: outsideEnv().PATH } as unknown as NodeJS.ProcessEnv,
+		});
 		return result.trim();
 	} catch (err: any) {
 		const stderr = err.stderr?.toString().trim();

@@ -10,6 +10,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { outsideEnv } from "../core/outside-project";
 import { findManagedDjTool } from "./dj-tools";
 
 export const DJ_AUDIO_MAX_BYTES = 3 * 1024 * 1024;
@@ -43,7 +44,10 @@ function whichYtDlp(): string | null {
 	if (pinned && existsSync(pinned)) return pinned;
 	const own = findManagedDjTool("yt-dlp");
 	if (own) return own;
-	const r = spawnSync("/bin/sh", ["-c", 'command -v "$1"', "sh", "yt-dlp"], { encoding: "utf8" });
+	const r = spawnSync("/bin/sh", ["-c", 'command -v "$1"', "sh", "yt-dlp"], {
+		encoding: "utf8",
+		env: outsideEnv(),
+	});
 	return r.status === 0 ? r.stdout.trim().split("\n")[0] || null : null;
 }
 

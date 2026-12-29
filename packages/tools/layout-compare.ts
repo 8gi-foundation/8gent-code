@@ -23,6 +23,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { outsideProject } from "../core/outside-project";
 import { type Band, type LayoutMeasure, measureLayout } from "../eight/layout-measure";
 import { cachedHeadlessShells } from "../render/chrome";
 
@@ -72,7 +73,7 @@ export function findChrome(
 	// binary on PATH qualifies.
 	candidates.push(...cachedHeadlessShells(env.HOME?.trim() || os.homedir()));
 	if (process.platform === "linux") {
-		for (const dir of (env.PATH ?? "").split(path.delimiter)) {
+		for (const dir of outsideProject(env.PATH ?? "", workspace).split(path.delimiter)) {
 			for (const name of [
 				"google-chrome",
 				"google-chrome-stable",

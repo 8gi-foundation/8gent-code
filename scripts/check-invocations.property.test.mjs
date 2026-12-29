@@ -251,7 +251,8 @@ describe("the invocation checker, over generated repositories", () => {
 			throw new Error(`the checker disagreed with the generator:\n  ${wrong.slice(0, 6).join("\n  ")}`);
 		}
 		expect(wrong).toHaveLength(0);
-	});
+		// One process per repository, about 46 ms each: 9.2 s on our build server, over the usual 5 s.
+	}, 60_000);
 
 	test("prints the seed when it disagrees, so a failure can be reproduced", () => {
 		// The suite above includes the seed in the message it throws, and the

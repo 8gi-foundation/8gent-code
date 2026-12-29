@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import * as nodePath from "node:path";
 import { safeBunFlags } from "../core/bun-flags";
 import { askOneYes } from "../core/one-yes";
+import { outsideProject } from "../core/outside-project";
 import { sanitizeForDisplay } from "./changelog-view";
 
 export interface ExecResult {
@@ -230,7 +231,8 @@ export function resolveExecutable(
 	const key = Object.keys(o.env).find((k) =>
 		o.platform === "win32" ? k.toLowerCase() === "path" : k === "PATH",
 	);
-	const raw = key ? (o.env[key] ?? "") : "";
+	const list = key ? (o.env[key] ?? "") : "";
+	const raw = o.platform === process.platform ? outsideProject(list) : list;
 	const delim = o.platform === "win32" ? ";" : ":";
 	const file = o.platform === "win32" && !/\.(exe|com)$/i.test(name) ? `${name}.exe` : name;
 	for (const entry of raw.split(delim)) {
@@ -363,7 +365,10 @@ export interface UpdateCheckoutOptions {
  * (the same flags every other 8gent bun child gets).
  */
 export function bunStep(d: CheckoutDeps, dir: string, args: string[]): Promise<ExecResult> {
-	const flags = safeBunFlags(d.platform as NodeJS.Platform);
+	// `bun install` loads no file of ours, and from Bun 1.4.4 on it refuses the tsconfig flag.
+	const flags = safeBunFlags(d.platform as NodeJS.Platform).filter(
+		(f) => args[0] !== "install" || !f.startsWith("--tsconfig-override"),
+	);
 	return d.exec(d.bun, [...flags, ...args], {
 		cwd: dir,
 		timeoutMs: T_INSTALL,

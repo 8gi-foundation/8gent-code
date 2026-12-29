@@ -12,6 +12,7 @@
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BunPlugin } from "bun";
+import { ownFilesOnly } from "./lib/own-files-only";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const compat = join(root, "packages", "node-compat");
@@ -71,7 +72,7 @@ for (const t of [
 		naming: `${t.name}.js`,
 		target: "node",
 		external: t.external,
-		plugins: [alias],
+		plugins: [alias, ownFilesOnly()],
 	});
 	if (!result.success) {
 		for (const log of result.logs) console.error(log);

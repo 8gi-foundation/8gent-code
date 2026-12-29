@@ -25,6 +25,7 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { ownProgram } from "../core/outside-project.js";
 import { pathOutsideFolder } from "../eight/welcome.js";
 import { DEFAULT_DIR, type WindowSession, saveSession } from "./session-store.js";
 
@@ -151,7 +152,7 @@ export async function spawnInWindow(opts: SpawnInWindowOpts): Promise<WindowSess
 	});
 	const osa = buildOsascript(wrapper);
 
-	await execFileAsync("osascript", ["-e", osa]);
+	await execFileAsync(ownProgram("osascript"), ["-e", osa]);
 
 	const pidText = await waitForFile(pidFile, opts.pidTimeoutMs ?? 5000);
 	const pid = pidText ? Number.parseInt(pidText, 10) : 0;
@@ -188,7 +189,7 @@ export async function spawnInWindow(opts: SpawnInWindowOpts): Promise<WindowSess
 export async function focusWindow(_sessionId: string): Promise<void> {
 	const osa = `tell application "Terminal" to activate`;
 	try {
-		await execFileAsync("osascript", ["-e", osa]);
+		await execFileAsync(ownProgram("osascript"), ["-e", osa]);
 	} catch {
 		/* activation is best-effort */
 	}

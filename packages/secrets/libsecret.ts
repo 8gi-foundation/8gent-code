@@ -10,6 +10,7 @@
  * account credentials. Use SecretVault on Linux only as a fallback when
  * libsecret is unavailable.
  */
+import { ownProgram } from "../core/outside-project";
 
 const DEFAULT_SERVICE = "8gent-secrets";
 const INDEX_KEY = "__index__";
@@ -79,7 +80,7 @@ export class LibsecretVault {
 
 		const proc = Bun.spawn(
 			[
-				"secret-tool",
+				ownProgram("secret-tool"),
 				"store",
 				"--label",
 				`8gent-secrets:${account}`,
@@ -138,7 +139,7 @@ export class LibsecretVault {
 		args: string[],
 	): Promise<{ success: boolean; stdout: string; stderr: string }> {
 		try {
-			const proc = Bun.spawn(["secret-tool", ...args], {
+			const proc = Bun.spawn([ownProgram("secret-tool"), ...args], {
 				stdout: "pipe",
 				stderr: "pipe",
 			});

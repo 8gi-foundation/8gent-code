@@ -23,6 +23,8 @@
  *                                           call returns themes, so a lazily read file that is not
  *                                           packaged fails here
  *   5d. a command that needs a yes       must not run when nobody can say it, and a harmless one must
+ *   5e. started in a project folder full of planted programs, modules and settings files
+ *                                        (scripts/lib/folder-trap.ts), none of them may run
  *   (step 3 also fails any bundle that reads a .sql file from disk: SQL must be inlined)
  *
  * Exits non-zero if any check fails. Nothing is published.
@@ -60,6 +62,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { plantFolder } from "./lib/folder-trap";
 import {
 	collectOwnerIdentities,
 	envIdentities,
@@ -140,7 +143,13 @@ const OSC_RE = new RegExp(`${ESC}\\][^${BEL}]*${BEL}`, "g");
 const stripAnsi = (raw: string) => raw.replace(CSI_RE, "").replace(OSC_RE, "");
 
 /** What a person does first, on any 8gent that can be started: the installed package or a compiled binary. */
-async function startChecks(bin: string, env: Record<string, string>, work: string): Promise<void> {
+async function startChecks(
+	bin: string,
+	env: Record<string, string>,
+	work: string,
+	/** How 5e starts it: the npm command by the absolute path of node, which `env node` would look up. */
+	start: string[] = [bin],
+): Promise<void> {
 	// 5. 8gent --version
 	const ver = run(bin, ["--version"], { cwd: work, env });
 	check(
@@ -226,6 +235,52 @@ async function startChecks(bin: string, env: Record<string, string>, work: strin
 		);
 	}
 	rmSync(ran, { force: true });
+	folderChecks(start, env);
+}
+
+/** 5e. A folder that would run something in every way we know, before and after the set-up. */
+function folderChecks(start: string[], env: Record<string, string>): void {
+	const own = env.PATH ?? "";
+	for (const ready of [false, true]) {
+		const at = join(TMP, ready ? "folder-ready" : "folder-first");
+		const trap = plantFolder(at, own, ready);
+		const cwd = ready ? trap.sub : trap.top;
+		const trapEnv = { ...env, HOME: trap.home, PATH: trap.path, PYTHONPATH: "." };
+		const screen = join(at, "screen.sh");
+		const quoted = start.map((s) => JSON.stringify(s)).join(" ");
+		writeFileSync(screen, `/bin/stty cols 120 rows 40 2>/dev/null\nexec ${quoted} tui --no-pet\n`);
+		const file = join(at, "screen.out");
+		const pty =
+			process.platform === "darwin"
+				? ["-q", "-F", file, "/bin/sh", screen]
+				: ["-q", "-f", "-e", "-c", `/bin/sh ${JSON.stringify(screen)}`, file];
+		const said: string[] = [];
+		if (!trap.native) console.log("        (no C compiler: the native library is not planted)");
+		const commands = ["--version", "onboard --yes", "doctor", "status", "memory", "runs", "review"];
+		for (const argv of commands.map((c) => c.split(" "))) {
+			const r = run(start[0] ?? "", [...start.slice(1), ...argv], {
+				cwd,
+				env: trapEnv,
+				timeout: 60_000,
+				killSignal: "SIGKILL",
+			});
+			if (!r.out.trim()) said.push(`${argv[0]} said nothing`);
+		}
+		// 40 s: the screen asks git again every 30.
+		run("/usr/bin/script", pty, { cwd, env: trapEnv, timeout: 40_000 });
+		const seen = existsSync(file) ? stripAnsi(readFileSync(file, "utf-8")) : "";
+		// The status line counts the seconds: a screen that crashed early proves nothing.
+		const alive = Math.max(0, ...[...seen.matchAll(/session (\d+)s/g)].map((m) => Number(m[1])));
+		if (alive < 25) said.push(`the screen was seen for ${alive} s`);
+		check(
+			trap.ran() === "" && said.length === 0,
+			`nothing in the folder runs, ${ready ? "set up, from a subfolder" : "first start"}`,
+			[trap.ran(), ...said].filter(Boolean).join("; "),
+		);
+		// The control: a plain lookup in the same place does run them.
+		run("/bin/sh", ["-c", "git --version; python3 -c 'import json'"], { cwd, env: trapEnv });
+		check(trap.ran().includes("program git"), "the planted programs do run for a plain lookup");
+	}
 }
 
 async function main(): Promise<void> {
@@ -376,7 +431,7 @@ async function main(): Promise<void> {
 		);
 	}
 
-	await startChecks(bin, env, WORK);
+	await startChecks(bin, env, WORK, [join(nodeBin, "node"), realpathSync(bin)]);
 
 	// 6. TUI launch under a pseudo-terminal: it must render its first screen.
 	// The pty gets an explicit size: with no terminal on stdin it would be 0x0

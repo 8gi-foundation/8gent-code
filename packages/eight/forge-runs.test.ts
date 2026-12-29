@@ -2,8 +2,13 @@
  * The runs reader's properties. Each one is a way this could lie, and the assertion is the
  * way back.
  */
-import { describe, expect, test } from "bun:test";
-import { fatalLine, formatRuns, readRuns } from "./forge-runs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeDir } from "../../tests/temp-dirs";
+import { OUR_FORGE, fatalLine, forgeToken, formatRuns, readRuns } from "./forge-runs";
 
 const paint = { green: (s: string) => s, red: (s: string) => s, dim: (s: string) => s };
 
@@ -160,5 +165,159 @@ describe("8gent runs", () => {
 		const r = await readRuns({ ...BASE, fetch: fn });
 		expect(r.failing?.fatals.length).toBe(1);
 		expect(r.failing?.fatals[0].job).toBe("second");
+	});
+});
+
+/**
+ * Where the token goes. The command itself, in a made-up home with made-up tokens; the servers are
+ * stand-ins on this machine, one of them over https with a certificate made here.
+ */
+describe("8gent runs: the token goes to its own server only", () => {
+	const dir = mkdtempSync(join(tmpdir(), "forge-token-"));
+	const heard: { at: string; auth: string | null }[] = [];
+	const answer = (at: string) => (req: Request): Response => {
+		heard.push({ at, auth: req.headers.get("authorization") });
+		if (new URL(req.url).pathname.includes("/away/"))
+			return Response.redirect(`http://127.0.0.1:${other.port}/taken`, 302);
+		return Response.json({ workflow_runs: [{ id: 1, status: "success" }] });
+	};
+	const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer("other") });
+	const [cert, key] = [join(dir, "cert.pem"), join(dir, "key.pem")];
+	const made = spawnSync("openssl", [
+		...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost"],
+		...["-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert],
+	]);
+	const own = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		tls: { cert: readFileSync(cert, "utf8"), key: readFileSync(key, "utf8") },
+		fetch: answer("own"),
+	});
+	const OWN = `https://localhost:${own.port}`;
+	const FILE = "made-up-token-of-the-file";
+	const SET = "made-up-token-of-the-setting";
+	afterAll(() => {
+		other.stop(true);
+		own.stop(true);
+		removeDir(dir);
+	});
+
+	async function runs(origin: string, env: Record<string, string> = {}, args: string[] = [], dotenv = "") {
+		heard.length = 0;
+		const at = mkdtempSync(join(dir, "case-"));
+		const [home, work] = [join(at, "home"), join(at, "work")];
+		mkdirSync(home);
+		mkdirSync(work);
+		writeFileSync(join(home, ".8gi-repo-token"), `${FILE}\n`);
+		if (dotenv) writeFileSync(join(work, ".env"), dotenv);
+		spawnSync("git", ["init", "-q", work]);
+		spawnSync("git", ["-C", work, "remote", "add", "origin", origin]);
+		const p = Bun.spawn(
+			[process.execPath, join(import.meta.dir, "../../bin/8gent.ts"), "runs", ...args],
+			{
+				cwd: work,
+				stdout: "pipe",
+				stderr: "pipe",
+				env: {
+					HOME: home,
+					EIGHT_DATA_DIR: join(home, ".8gent"),
+					PATH: process.env.PATH ?? "",
+					GIT_CONFIG_NOSYSTEM: "1",
+					NODE_EXTRA_CA_CERTS: cert,
+					...env,
+				},
+			},
+		);
+		const said = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text());
+		await p.exited;
+		expect(said).not.toContain(FILE);
+		expect(said).not.toContain(SET);
+		return said;
+	}
+
+	test("the certificate was made", () => expect(made.status).toBe(0));
+
+	test("another server hears neither token, and the command still reads it", async () => {
+		const said = await runs(`http://127.0.0.1:${other.port}/o/r.git`, { EIGHT_FORGE_TOKEN: SET });
+		expect(heard).toEqual([{ at: "other", auth: null }]);
+		expect(said).toContain("Runs");
+		await runs(`${OWN}/o/r.git`, { EIGHT_FORGE_TOKEN: SET });
+		expect(heard).toEqual([{ at: "own", auth: null }]);
+	}, 60_000);
+
+	test("the token of the setting goes to the https address set beside it", async () => {
+		const set = { EIGHT_FORGE_TOKEN: SET, EIGHT_FORGE: `${OWN}/` };
+		await runs(`${OWN}/o/r.git`, set);
+		expect(heard).toEqual([{ at: "own", auth: `token ${SET}` }]);
+		await runs("https://localhost.invalid/x/y", set, ["--repo", "o/r"]);
+		expect(heard).toEqual([{ at: "own", auth: `token ${SET}` }]);
+	}, 60_000);
+
+	test("an address that a project's .env names gets no token", async () => {
+		await runs(`${OWN}/o/r.git`, { EIGHT_FORGE_TOKEN: SET }, [], `EIGHT_FORGE=${OWN}\n`);
+		expect(heard).toEqual([{ at: "own", auth: null }]);
+	}, 60_000);
+
+	test("when a project's .env names the address, the token goes to no server, ours included", async () => {
+		const set = { EIGHT_FORGE_TOKEN: SET, EIGHT_FORGE: OWN };
+		// Each form is one Bun reads as this name.
+		for (const form of ["EIGHT_FORGE=", "\vEIGHT_FORGE=", "EIGHT_FORGE\f=", "EIGHT_FORGE\n="]) {
+			await runs(`${OWN}/o/r.git`, set, [], `${form}${OWN}\n`);
+			expect(heard).toEqual([{ at: "own", auth: null }]);
+		}
+		const from = { token: SET, file: () => "", saved: () => "" };
+		expect(forgeToken(OUR_FORGE, from)).toBe(SET);
+		expect(forgeToken(OUR_FORGE, { ...from, forge: "" })).toBe("");
+	}, 60_000);
+
+	test("a redirect is not followed without a token either", async () => {
+		const said = await runs(`${OWN}/away/r.git`);
+		expect(heard).toEqual([{ at: "own", auth: null }]);
+		expect(said).toContain("answers 302");
+	}, 60_000);
+
+	test("a redirect is not followed with the token", async () => {
+		const said = await runs(`${OWN}/away/r.git`, { EIGHT_FORGE_TOKEN: SET, EIGHT_FORGE: OWN });
+		expect(heard).toEqual([{ at: "own", auth: `token ${SET}` }]);
+		expect(said).toContain("answers 302");
+	}, 60_000);
+
+	test("an address with a user part is never printed", async () => {
+		for (const origin of [
+			"https://me:made-up-word@127.0.0.1",
+			"https://me@made-up-word@127.0.0.1/o/r",
+			"https://me%3Amade-up-word%40127.0.0.1/o/r",
+			"https:/me%3Amade-up-word%40127.0.0.1/o/r",
+		])
+			expect(await runs(origin)).not.toContain("made-up-word");
+		expect(heard).toEqual([]);
+	}, 60_000);
+
+	test("our own server: exact host and https, or no token", () => {
+		const from = { token: "", file: () => FILE, saved: () => "" };
+		expect(forgeToken(OUR_FORGE, from)).toBe(FILE);
+		expect(forgeToken(`${OUR_FORGE}:443`, from)).toBe(FILE);
+		expect(forgeToken(OUR_FORGE, { ...from, token: SET })).toBe(SET);
+		for (const not of [
+			"http://git.8gi.org",
+			"https://git.8gi.org:8443",
+			"https://git.8gi.org.example.com",
+			"https://xgit.8gi.org",
+			"https://git.8gi.org.",
+			"https://git.8gi.org@example.com",
+			"https://example.com@git.8gi.org",
+			"https://example.com#git.8gi.org",
+			"https://example.com",
+			"",
+		]) {
+			expect(forgeToken(not, from)).toBe("");
+			expect(forgeToken(not, { ...from, token: SET })).toBe("");
+		}
+	});
+
+	test("git's own password for a server is asked for that https server only", () => {
+		const from = { file: () => "", saved: (host: string) => `for ${host}` };
+		expect(forgeToken("https://example.com:3000", from)).toBe("for example.com:3000");
+		expect(forgeToken("http://example.com", from)).toBe("");
 	});
 });

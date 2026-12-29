@@ -693,10 +693,10 @@ describe("caps", () => {
 			/not found/,
 		);
 		expect(() => resolveBinary("ffmpeg", work, undefined, ".")).toThrow(/not found/);
-		// absolute entry inside the workspace is refused
+		// absolute entry inside the workspace is skipped too
 		expect(() =>
 			resolveBinary("ffmpeg", work, undefined, join(work, "node_modules", ".bin")),
-		).toThrow(/inside the working directory/);
+		).toThrow(/not found/);
 		// symlink out of a clean dir into the workspace is refused too
 		mkdirSync(join(base, "clean"));
 		symlinkSync(fake, join(base, "clean", "ffmpeg"));

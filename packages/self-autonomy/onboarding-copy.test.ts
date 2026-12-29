@@ -59,8 +59,6 @@ describe("foundOnMachine", () => {
 			ollamaModels: [],
 			githubUsername: "ada",
 			preferredProvider: null,
-			hasPython: false,
-			hasKittenTTS: false,
 		});
 		const lines = foundOnMachine(m.getUser()).trimEnd().split("\n");
 		expect(lines).toEqual([
@@ -81,8 +79,6 @@ describe("foundOnMachine", () => {
 			],
 			githubUsername: null,
 			preferredProvider: "ollama",
-			hasPython: false,
-			hasKittenTTS: false,
 		});
 		const block = foundOnMachine(m.getUser());
 		expect(block).toContain("Ada Lovelace");
@@ -134,8 +130,6 @@ describe("the name question", () => {
 			ollamaModels: [],
 			githubUsername: null,
 			preferredProvider: null,
-			hasPython: false,
-			hasKittenTTS: false,
 		});
 		expect(m.getClarificationArea()).toBeNull();
 		expect(m.getClarificationQuestion()).toBeNull();

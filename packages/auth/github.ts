@@ -10,6 +10,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { findOutside, outsideEnv, ownProgram } from "../core/outside-project.js";
 import { systemProgram } from "../core/system-program";
 import { decodeJwt } from "./clerk.js";
 import type { TokenPayload } from "./types.js";
@@ -288,13 +289,7 @@ export function extractGitHubUsername(accessToken: string): string | null {
  * Check if the `gh` CLI is installed and in PATH.
  */
 async function checkGhCli(): Promise<boolean> {
-	try {
-		const proc = Bun.spawn(["which", "gh"], { stdout: "pipe", stderr: "pipe" });
-		const exitCode = await proc.exited;
-		return exitCode === 0;
-	} catch {
-		return false;
-	}
+	return findOutside("gh") !== null;
 }
 
 /**
@@ -303,7 +298,8 @@ async function checkGhCli(): Promise<boolean> {
  */
 async function configureGhCliWithToken(token: string): Promise<boolean> {
 	try {
-		const proc = Bun.spawn(["gh", "auth", "login", "--with-token"], {
+		const proc = Bun.spawn([ownProgram("gh"), "auth", "login", "--with-token"], {
+			env: outsideEnv(),
 			stdin: new Blob([token]),
 			stdout: "pipe",
 			stderr: "pipe",

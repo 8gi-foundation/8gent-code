@@ -8,7 +8,8 @@
  *
  * A tool that starts a program the project can choose is not listed: write_file can plant one. That
  * is why git_add and the lsp_* tools ask. git status and git diff run when the repository names no
- * program (eight/harness/held-git.ts); git_log and git_branch start none whatever it names.
+ * program (eight/harness/held-git.ts), and git_branch is asked about when it names one that checks
+ * signatures. git_log starts none whatever it names: its switches leave signatures unread.
  */
 
 import { shownName } from "../core/shown-name";

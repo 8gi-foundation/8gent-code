@@ -8,6 +8,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { findOutside, outsideEnv, ownFile } from "../core/outside-project";
+import { getPermissionManager } from "../permissions";
 
 // ============================================
 // Types
@@ -158,6 +160,9 @@ const LSP_SERVERS: Record<string, LSPServerConfig> = {
 // LSP Client
 // ============================================
 
+/** The servers and folders a person said yes to while this 8gent runs. */
+const agreed = new Set<string>();
+
 export class LSPClient {
 	private process: ChildProcess | null = null;
 	private language: string;
@@ -199,8 +204,24 @@ export class LSPClient {
 			);
 		}
 
-		this.process = spawn(config.command, config.args, {
+		// A language server runs code of the project: its TypeScript, its Python, its build scripts.
+		const started = `${this.language} ${this.workspaceRoot}`;
+		if (!agreed.has(started)) {
+			const yes = await getPermissionManager().askThisCall(
+				"Start a language server",
+				`${config.command} runs code this project brings with it (${this.workspaceRoot}). Say yes only if you trust the project.`,
+				[config.command, ...config.args].join(" "),
+			);
+			if (!yes)
+				throw new Error(
+					`The ${this.language} language server was not started: it runs code of this project, and nobody said yes to it. Read the files instead.`,
+				);
+			agreed.add(started);
+		}
+
+		this.process = spawn(ownFile(config.command, this.workspaceRoot), config.args, {
 			cwd: this.workspaceRoot,
+			env: outsideEnv(this.workspaceRoot),
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 
@@ -655,13 +676,7 @@ export class LSPClient {
 	}
 
 	private async checkServerExists(command: string): Promise<boolean> {
-		const { execSync } = await import("node:child_process");
-		try {
-			execSync(`which ${command}`, { stdio: "ignore" });
-			return true;
-		} catch {
-			return false;
-		}
+		return findOutside(command) !== null;
 	}
 
 	private getInstallInstructions(language: string): string {

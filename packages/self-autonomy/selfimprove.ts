@@ -33,6 +33,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { resolveHome } from "../core/home";
+import { outsideEnv, ownProgram } from "../core/outside-project";
+import { projectPrograms } from "../eight/harness/tool-git";
 
 type Env = Record<string, string | undefined>;
 
@@ -301,7 +303,15 @@ function gitApply(cwd: string, patchFile: string, checkOnly: boolean): boolean {
 		...(checkOnly ? ["--check"] : []),
 		patchFile,
 	];
-	return spawnSync("git", args, { cwd, stdio: "ignore", timeout: 30_000 }).status === 0;
+	return (
+		projectPrograms("apply", cwd)?.length === 0 &&
+		spawnSync(ownProgram("git", cwd), args, {
+			cwd,
+			stdio: "ignore",
+			timeout: 30_000,
+			env: outsideEnv(cwd),
+		}).status === 0
+	);
 }
 
 // ── checks ───────────────────────────────────────────────────────────────

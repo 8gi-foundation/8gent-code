@@ -8,6 +8,7 @@
  */
 
 import { createConnection } from "node:net";
+import { ownProgram } from "../core/outside-project";
 
 export type PortProbe =
 	| { kind: "daemon"; uptimeSeconds: number; sessions: number | null }
@@ -40,10 +41,13 @@ function tcpAccepts(port: number, timeoutMs: number): Promise<boolean> {
 /** Best effort: "bun (pid 1234)" for whatever listens on the port, or null. */
 export function describePortHolder(port: number): string | null {
 	try {
-		const out = Bun.spawnSync(["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], {
-			stdout: "pipe",
-			stderr: "ignore",
-		}).stdout.toString();
+		const out = Bun.spawnSync(
+			[ownProgram("lsof"), "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"],
+			{
+				stdout: "pipe",
+				stderr: "ignore",
+			},
+		).stdout.toString();
 		const pid = /^p(\d+)/m.exec(out)?.[1];
 		const cmd = /^c(.+)$/m.exec(out)?.[1];
 		return pid ? `${cmd ?? "a process"} (pid ${pid})` : null;

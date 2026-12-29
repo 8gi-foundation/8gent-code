@@ -193,6 +193,7 @@ const SETUP_PROVIDER_NAMES: Record<string, string> = {
 };
 import { findPlanFile } from "../../../packages/ai/plan-file.js";
 import { safeBunFlags } from "../../../packages/core/bun-flags.js";
+import { ownProgram } from "../../../packages/core/outside-project.js";
 import {
 	autoSwitchTarget,
 	hostedKeyedProviders,
@@ -818,7 +819,7 @@ function speakAgentReply(role: string | undefined, text: string): void {
 	const safe = trimmed.replace(/"/g, '\\"').slice(0, 600);
 	try {
 		const { spawn } = require("node:child_process");
-		const proc = spawn("say", ["-v", voice, safe], {
+		const proc = spawn(ownProgram("say"), ["-v", voice, safe], {
 			stdio: "ignore",
 			detached: true,
 		});
@@ -897,7 +898,7 @@ function speakOnboardingLine(
 					: (resolveSpeechVoice({ platform: process.platform, settingsVoice, installed }).voice ??
 						FALLBACK_SYSTEM_VOICE);
 			const { spawn } = require("node:child_process");
-			const proc = spawn("say", ["-v", voice, safe], {
+			const proc = spawn(ownProgram("say"), ["-v", voice, safe], {
 				stdio: "ignore",
 				detached: true,
 			});
@@ -5385,12 +5386,12 @@ export function App({
 							{ runTuiUpdate, launcherContext, makeTwoStepConfirm },
 							{ runUpdateCommand },
 							resume,
-							{ spawn: spawnProc },
+							{ npmStarter },
 						] = await Promise.all([
 							import("./lib/update-command.js"),
 							import("../../../packages/eight/cli-maintenance.js"),
 							import("../../../packages/eight/update-resume.js"),
-							import("node:child_process"),
+							import("../../../packages/eight/self-update.js"),
 						]);
 						const ctx = launcherContext();
 						if (!updateConfirmRef.current)
@@ -5410,12 +5411,7 @@ export function App({
 									confirm: updateConfirmRef.current ?? undefined,
 									// A person typed /update. npm runs without the terminal so Ink is not garbled.
 									interactive: true,
-									run: (cmd, cmdArgs, opts) =>
-										new Promise<number>((resolve) => {
-											const p = spawnProc(cmd, cmdArgs, { stdio: "ignore", shell: opts.shell });
-											p.on("exit", (c) => resolve(c ?? 1));
-											p.on("error", () => resolve(127));
-										}),
+									run: npmStarter("ignore"),
 								}),
 							relaunch: (req) => {
 								resume.writeResumeRequest(req);
@@ -6277,7 +6273,7 @@ export function App({
 					}
 					try {
 						const result = Bun.spawnSync(
-							["bun", ...safeBunFlags(), "run", debugScript, ...debugCmd.split(" ")],
+							[ownProgram("bun"), ...safeBunFlags(), "run", debugScript, ...debugCmd.split(" ")],
 							{
 								cwd: process.cwd(),
 								env: { ...process.env, NO_COLOR: "1" }, // strip ANSI for clean display
@@ -6414,7 +6410,7 @@ export function App({
 													const loopPlay = () => {
 														// A machine with no afplay: stop looping, stay up (#4721).
 														try {
-															spawn(["afplay", cachePath], {
+															spawn([ownProgram("afplay"), cachePath], {
 																stdout: "ignore",
 																stderr: "ignore",
 																onExit: () => {
