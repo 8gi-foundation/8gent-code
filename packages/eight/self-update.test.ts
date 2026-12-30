@@ -635,10 +635,11 @@ describe("release found without api.github.com (#4698)", () => {
 		expect(readdirSync(dir)).toEqual([]);
 		const text = lines.join("\n");
 		// The update says what it has before it asks what exists, so the install-marker line comes first. With
-		// no marker on disk it says so instead of guessing - absence is not a pass - and the channel line
+		// no marker on disk it says so and falls back to the version built into the binary; the channel line
 		// still says how this copy was installed.
 		expect(lines[0]).toContain("installed: no install marker");
-		expect(lines[0]).toContain("will not guess");
+		expect(lines[0]).toContain("built into this binary");
+		expect(lines[0]).not.toContain("will not guess");
 		expect(lines[1]).toBe(
 			"8gent v0.20.4, installed with npm (updates from the GitHub release package).",
 		);

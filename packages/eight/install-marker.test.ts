@@ -83,8 +83,11 @@ describe("what a person is told", () => {
 		expect(line).toContain("rollback available: v0.20.48");
 	});
 
-	test("an absent marker refuses to guess a version", () => {
-		expect(describeInstalled({ kind: "absent" })).toContain("will not guess");
+	test("an absent marker says the binary's built-in version is used", () => {
+		const line = describeInstalled({ kind: "absent" });
+		expect(line).toContain("no install marker");
+		expect(line).toContain("built into this binary");
+		expect(line).not.toContain("will not guess");
 	});
 
 	test("an unreadable marker carries its reason", () => {

@@ -98,8 +98,8 @@ export function parseMarker(text: string): ReadResult {
 }
 
 /**
- * What a person is told before anything is fetched. When the marker is unreadable this says so instead of guessing a
- * version - the same rule as everywhere else: absence is not a pass.
+ * What a person is told before anything is fetched. When the marker is absent or unreadable this says so and leaves the
+ * version to the running binary, which always carries its own version.
  */
 export function describeInstalled(r: ReadResult): string {
 	switch (r.kind) {
@@ -110,8 +110,8 @@ export function describeInstalled(r: ReadResult): string {
 			return bits.join(", ");
 		}
 		case "absent":
-			return "no install marker - this copy cannot say which version it is, so an update will not guess";
+			return "no install marker - using the version built into this binary";
 		case "unreadable":
-			return `install marker is unreadable (${r.why}) - an update will not guess which version is installed`;
+			return `install marker is unreadable (${r.why}) - using the version built into this binary`;
 	}
 }
